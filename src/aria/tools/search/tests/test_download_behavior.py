@@ -1,0 +1,226 @@
+"""End-to-end tests for the download and transcription entry points."""
+
+import json
+import os
+from unittest.mock import Mock, patch
+
+import httpx
+
+from aria.tools.search import download, get_youtube_video_transcription
+from aria.tools.search.tests._download_helpers import (
+    _needs_markitdown,
+    _response_data,
+    _response_error,
+)
+
+
+class TestGetFileFromURL:
+    """Test the main download function."""
+
+    @_needs_markitdown
+    @patch("aria.tools.search._download_internals.httpx.Client")
+    def test_download_html_success(self, mock_client):
+        """Test successful HTML download."""
+        # Mock HTTP response
+        mock_response = Mock()
+        mock_response.text = "<html><body>Test</body></html>"
+        mock_response.headers = {"content-type": "text/html"}
+        mock_response.raise_for_status = Mock()
+
+        mock_client_instance = Mock()
+        mock_client_instance.get.return_value = mock_response
+        mock_client_instance.__enter__ = Mock(return_value=mock_client_instance)
+        mock_client_instance.__exit__ = Mock(return_value=False)
+        mock_client.return_value = mock_client_instance
+
+        # Download file
+        result_json = download("Testing file download", "https://example.com")
+        data = _response_data(result_json)
+
+        # Verify response structure
+        assert data["file_path"] is not None
+        assert os.path.exists(data["file_path"])
+
+        # Verify metadata
+        metadata = data["metadata"]
+        assert metadata["url"] == "https://example.com"
+        assert metadata["content_type"] == "text/html"
+        assert metadata["format"] == "html"
+        assert metadata["parsed"] is True  # HTML is parsed to markdown by default
+        assert "timestamp" in metadata
+
+        # Verify file content
+        with open(data["file_path"]) as f:
+            content = f.read()
+            assert "Test" in content
+
+    def test_download_invalid_url(self):
+        """Test download with invalid URL."""
+        result_json = download("Testing file download", "not-a-url")
+        err = _response_error(result_json)
+
+        assert "Invalid URL format" in err
+
+    def test_download_empty_url(self):
+        """Test download with empty URL."""
+        result_json = download("Testing file download", "")
+        err = _response_error(result_json)
+
+        assert "URL cannot be empty" in err
+
+    def test_json_response_structure(self):
+        """Test that JSON response has correct structure."""
+        result_json = download("Testing file download", "invalid-url")
+        data = json.loads(result_json)
+
+        # Check required fields
+        assert "status" in data
+        assert "tool" in data
+        assert "reason" in data
+        assert "timestamp" in data
+        assert "error" in data
+
+    @patch("aria.tools.search._download_internals.httpx.Client")
+    def test_download_with_different_formats(self, mock_client):
+        """Test download with different output formats."""
+        mock_response = Mock()
+        mock_response.text = "<html><body>Test</body></html>"
+        mock_response.headers = {"content-type": "text/html"}
+        mock_response.raise_for_status = Mock()
+
+        mock_client_instance = Mock()
+        mock_client_instance.get.return_value = mock_response
+        mock_client_instance.__enter__ = Mock(return_value=mock_client_instance)
+        mock_client_instance.__exit__ = Mock(return_value=False)
+        mock_client.return_value = mock_client_instance
+
+        for fmt in ["auto", "text", "html"]:
+            result_json = download(
+                "Testing file download", "https://example.com", output=fmt
+            )
+            data = _response_data(result_json)
+            assert os.path.exists(data["file_path"])
+
+
+class TestIntegration:
+    """Integration tests with real HTTP requests."""
+
+    def test_real_download_example_com(self):
+        """Test real download from example.com."""
+        result_json = download("Testing file download", "https://www.example.com")
+        data = _response_data(result_json)
+
+        assert data["file_path"] is not None
+        assert os.path.exists(data["file_path"])
+
+        # Verify file has content
+        file_size = data["metadata"]["file_size"]
+        assert file_size > 0
+
+        # Verify we can read the file
+        with open(data["file_path"]) as f:
+            content = f.read()
+            assert len(content) > 0
+            assert "Example Domain" in content
+
+    def test_real_download_with_auto_format(self):
+        """Test real download with auto format detection."""
+        result_json = download(
+            "Testing file download", "https://www.example.com", output="auto"
+        )
+        data = _response_data(result_json)
+
+        assert data["metadata"]["format"] in ["html", "text", "markdown"]
+
+
+class TestYouTubeTranscription:
+    """Test YouTube video transcription."""
+
+    @patch("aria.tools.search.youtube._save_content_to_file")
+    @patch("aria.tools.search.youtube.YouTubeTranscriptApi")
+    def test_youtube_transcription_success(self, mock_api_class, mock_save):
+        """Test successful YouTube transcription."""
+        mock_api = Mock()
+        mock_snippets = [Mock(duration=1.0, text=f"Snippet {i}.") for i in range(5)]
+        mock_transcript = Mock(snippets=mock_snippets)
+        mock_api.fetch.return_value = mock_transcript
+        mock_api_class.return_value = mock_api
+
+        mock_save.return_value = ("/tmp/mock_file.txt", {"file_size": 20})
+
+        result = get_youtube_video_transcription(
+            reason="Testing YouTube transcription",
+            url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        )
+
+        data = _response_data(result)
+        assert data["file_path"] == "/tmp/mock_file.txt"
+        assert data["metadata"]["video_id"] == "dQw4w9WgXcQ"
+        assert data["metadata"]["transcript_segments"] == 5
+        assert data["metadata"]["estimated_duration"] == 5.0
+
+        mock_api_class.assert_called_once()
+        mock_api.fetch.assert_called_once_with(
+            "dQw4w9WgXcQ", languages=["en"]
+        )  # Should match video ID with default language
+        mock_save.assert_called_once()
+        # The persisted text is paragraphed prose built from snippets, not
+        # the library's one-line-per-fragment TextFormatter output.
+        saved_text = mock_save.call_args.args[0]
+        assert "Snippet 0. Snippet 1. Snippet 2." in saved_text
+        assert "\n\n" in saved_text
+
+    def test_youtube_transcription_invalid_url(self):
+        """Test YouTube transcription with invalid URL."""
+        result = get_youtube_video_transcription(
+            "Testing YouTube transcription", "not-a-url"
+        )
+        err = _response_error(result)
+        assert "Invalid URL format" in err
+
+
+class TestEdgeCases:
+    """Test edge cases and error conditions."""
+
+    @patch("aria.tools.search._download_internals.httpx.Client")
+    def test_get_file_with_http_error(self, mock_client_class):
+        """Test handling of HTTP errors."""
+        mock_response = Mock()
+        mock_response.status_code = 404
+        error = httpx.HTTPStatusError(
+            "Not found", request=Mock(), response=mock_response
+        )
+        mock_response.raise_for_status.side_effect = error
+
+        mock_client = Mock()
+        mock_client.get.return_value = mock_response
+        mock_client.__enter__ = Mock(return_value=mock_client)
+        mock_client.__exit__ = Mock(return_value=False)
+        mock_client_class.return_value = mock_client
+
+        result = download("Testing file download", "https://example.com/notfound")
+        payload = json.loads(result)
+        assert payload["status"] == "error"
+
+    def test_get_file_with_invalid_format(self):
+        """Test download with invalid output format."""
+        result = download(
+            "Testing file download",
+            "https://example.com",
+            output="invalid_format",
+        )
+        err = _response_error(result)
+        assert "Unsupported format" in err
+
+    @patch("aria.tools.search._download_internals.httpx.Client")
+    def test_get_file_generic_exception(self, mock_client_class):
+        """Test handling of generic exceptions."""
+        mock_client = Mock()
+        mock_client.get.side_effect = Exception("Unexpected error")
+        mock_client.__enter__ = Mock(return_value=mock_client)
+        mock_client.__exit__ = Mock(return_value=False)
+        mock_client_class.return_value = mock_client
+
+        result = download("Testing file download", "https://example.com")
+        err = _response_error(result)
+        assert "Failed to fetch" in err

@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, text
 
 from aria.config.database import SQLite
 from aria.config.folders import Storage
+from aria.helpers.format import format_size
 
 app = typer.Typer(
     help="Storage — reclaim orphaned element files on disk.",
@@ -81,15 +82,6 @@ def sweep_orphans() -> tuple[int, int]:
     return deleted, sum(size for _, size in orphans)
 
 
-def _format_size(n: int) -> str:
-    """Render a byte count as a human-readable size string."""
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1024:
-            return f"{n:.1f} {unit}"
-        n /= 1024  # type: ignore[assignment]
-    return f"{n:.1f} TB"
-
-
 @app.command("sweep")
 def sweep_cmd(
     yes: bool = typer.Option(
@@ -114,10 +106,10 @@ def sweep_cmd(
     total = sum(size for _, size in orphans)
     console.print(
         f"Found [yellow]{len(orphans)}[/yellow] orphaned file(s) "
-        f"([yellow]{_format_size(total)}[/yellow]):"
+        f"([yellow]{format_size(total)}[/yellow]):"
     )
     for rel, size in orphans:
-        console.print(f"  {rel}  ({_format_size(size)})")
+        console.print(f"  {rel}  ({format_size(size)})")
 
     if dry_run:
         return
@@ -129,5 +121,5 @@ def sweep_cmd(
 
     console.print(
         f"[green]✓[/green] Deleted {deleted} of {len(orphans)} orphaned file(s) "
-        f"({_format_size(reclaimed)} reclaimed)."
+        f"({format_size(reclaimed)} reclaimed)."
     )

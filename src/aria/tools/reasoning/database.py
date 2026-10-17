@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 from loguru import logger
 from sqlalchemy import select
@@ -297,7 +298,7 @@ class ReasoningDatabase:
             if agent_id:
                 stmt = stmt.where(ReasoningSessionModel.agent_id == agent_id)
 
-            result: CursorResult = session.execute(stmt)  # type: ignore[assignment]
+            result = cast(CursorResult[Any], session.execute(stmt))
             count = result.rowcount
 
             session.commit()

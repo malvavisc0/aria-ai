@@ -18,6 +18,7 @@ import wave
 
 import chainlit as cl
 import numpy as np
+from chainlit.element import Element
 from chainlit.types import ThreadDict
 from loguru import logger
 from sqlalchemy import select
@@ -432,13 +433,13 @@ async def process_audio() -> None:
 
     audio_bytes = await _text_to_speech(_strip_markdown_for_tts(answer))
     if audio_bytes and output is not None:
-        existing = list(output.elements or [])
+        existing: list[Element] = list(output.elements or [])
         existing.append(
-            cl.Audio(  # type: ignore[arg-type]
+            cl.Audio(
                 content=audio_bytes,
                 auto_play=True,
                 mime="audio/wav",
             )
         )
-        output.elements = existing  # type: ignore[attr-defined]
+        setattr(output, "elements", existing)
         await output.update()

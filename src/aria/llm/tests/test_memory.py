@@ -12,7 +12,7 @@ duplicates.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Sequence
+from typing import Any, Sequence, cast
 
 import pytest
 from llama_index.core.base.embeddings.base import BaseEmbedding
@@ -68,11 +68,11 @@ class _RecordingVectorStore(BasePydanticVectorStore):
         return None
 
     async def async_add(self, nodes: Sequence[BaseNode], **_: Any) -> list[str]:
-        self._nodes.extend(nodes)  # type: ignore[arg-type]
+        self._nodes.extend(cast(Sequence[TextNode], nodes))
         return [n.node_id for n in nodes]
 
     def add(self, nodes: Sequence[BaseNode], **_: Any) -> list[str]:
-        self._nodes.extend(nodes)  # type: ignore[arg-type]
+        self._nodes.extend(cast(Sequence[TextNode], nodes))
         return [n.node_id for n in nodes]
 
     def query(self, *args: Any, **kwargs: Any) -> Any:
@@ -94,7 +94,7 @@ class TestIdempotentVectorBlock:
         store = _RecordingVectorStore()
         block = IdempotentVectorMemoryBlock(
             name="vector_memory",
-            vector_store=store,  # type: ignore[arg-type]
+            vector_store=store,
             embed_model=_FakeEmbedding(),
         )
         msgs = [_msg(MessageRole.USER, "hi")]
@@ -109,7 +109,7 @@ class TestIdempotentVectorBlock:
         store = _RecordingVectorStore()
         block = IdempotentVectorMemoryBlock(
             name="vector_memory",
-            vector_store=store,  # type: ignore[arg-type]
+            vector_store=store,
             embed_model=_FakeEmbedding(),
         )
         await block._aput([])
@@ -125,7 +125,7 @@ class TestIdempotentVectorBlock:
         store = _RecordingVectorStore()
         block = IdempotentVectorMemoryBlock(
             name="vector_memory",
-            vector_store=store,  # type: ignore[arg-type]
+            vector_store=store,
             embed_model=_FakeEmbedding(),
         )
         await block._aput(
@@ -144,7 +144,7 @@ class TestIdempotentVectorBlock:
         store = _RecordingVectorStore()
         block = IdempotentVectorMemoryBlock(
             name="vector_memory",
-            vector_store=store,  # type: ignore[arg-type]
+            vector_store=store,
             embed_model=_FakeEmbedding(),
         )
         msg = _msg(MessageRole.USER, "hi")
@@ -163,7 +163,7 @@ class TestIdempotentVectorBlock:
         store = _RecordingVectorStore()
         block = IdempotentVectorMemoryBlock(
             name="vector_memory",
-            vector_store=store,  # type: ignore[arg-type]
+            vector_store=store,
             embed_model=_FakeEmbedding(),
         )
         msg = _msg(MessageRole.USER, "hi")
@@ -193,13 +193,13 @@ class TestIdempotentVectorBlock:
         base_store = _RecordingVectorStore()
         base_block = VectorMemoryBlock(
             name="vector_memory",
-            vector_store=base_store,  # type: ignore[arg-type]
+            vector_store=base_store,
             embed_model=_FakeEmbedding(),
         )
         idem_store = _RecordingVectorStore()
         idem_block = IdempotentVectorMemoryBlock(
             name="vector_memory",
-            vector_store=idem_store,  # type: ignore[arg-type]
+            vector_store=idem_store,
             embed_model=_FakeEmbedding(),
         )
 
@@ -222,7 +222,7 @@ class TestIdempotentVectorBlock:
         store = _RecordingVectorStore()
         block = IdempotentVectorMemoryBlock(
             name="vector_memory",
-            vector_store=store,  # type: ignore[arg-type]
+            vector_store=store,
             embed_model=_FakeEmbedding(),
         )
         user = _msg(MessageRole.USER, "same turn")
@@ -246,7 +246,7 @@ class TestVectorRetrievalQuery:
         store = _RecordingVectorStore()
         block = IdempotentVectorMemoryBlock(
             name="vector_memory",
-            vector_store=store,  # type: ignore[arg-type]
+            vector_store=store,
             embed_model=_FakeEmbedding(),
         )
         return store, block
@@ -291,7 +291,7 @@ class TestBackgroundFlushMemory:
 
         manage = slow_manage
         inner = Memory.from_defaults(session_id="t1", token_limit=10_000)
-        inner._manage_queue = manage.__get__(inner, Memory)  # type: ignore[method-assign]
+        inner._manage_queue = manage.__get__(inner, Memory)
         return inner, manage
 
     @pytest.mark.asyncio
@@ -354,7 +354,7 @@ class TestBackgroundFlushMemory:
                 await asyncio.sleep(0.05)
 
         inner = Memory.from_defaults(session_id="t1", token_limit=10_000)
-        inner._manage_queue = counting_manage.__get__(inner, Memory)  # type: ignore[method-assign]
+        inner._manage_queue = counting_manage.__get__(inner, Memory)
         wrapper = BackgroundFlushMemory(inner)
 
         wrapper._schedule_manage()
@@ -396,7 +396,7 @@ class TestBackgroundFlushMemory:
             await asyncio.sleep(0.05)
 
         inner = Memory.from_defaults(session_id="t1", token_limit=10_000)
-        inner._manage_queue = slow_manage.__get__(inner, Memory)  # type: ignore[method-assign]
+        inner._manage_queue = slow_manage.__get__(inner, Memory)
         wrapper = BackgroundFlushMemory(inner)
 
         await wrapper.aput(_msg(MessageRole.USER, "a"))
@@ -415,7 +415,7 @@ class TestBackgroundFlushMemory:
             raise RuntimeError("boom")
 
         inner = Memory.from_defaults(session_id="t1", token_limit=10_000)
-        inner._manage_queue = failing_manage.__get__(inner, Memory)  # type: ignore[method-assign]
+        inner._manage_queue = failing_manage.__get__(inner, Memory)
         wrapper = BackgroundFlushMemory(inner)
 
         await wrapper.aput(_msg(MessageRole.USER, "a"))
@@ -429,7 +429,7 @@ class TestBackgroundFlushMemory:
         store = _RecordingVectorStore()
         block = IdempotentVectorMemoryBlock(
             name="vector_memory",
-            vector_store=store,  # type: ignore[arg-type]
+            vector_store=store,
             embed_model=_FakeEmbedding(),
         )
         inner = Memory.from_defaults(

@@ -50,7 +50,7 @@ class TestWhisperCppManager:
     async def test_transcribe_posts_wav_to_inference(self) -> None:
         mgr = self._manager()
         fake = _FakeAsyncClient()
-        mgr._client = fake  # type: ignore[assignment]
+        setattr(mgr, "_client", fake)
         result = await mgr.transcribe(b"\x00\x01")
         assert result == "hello world"
         args, kwargs = fake.post.call_args
@@ -68,7 +68,7 @@ class TestWhisperCppManager:
         mgr = self._manager()
         fake = _FakeAsyncClient()
         fake.post.side_effect = httpx.ConnectError("boom")
-        mgr._client = fake  # type: ignore[assignment]
+        setattr(mgr, "_client", fake)
         assert await mgr.transcribe(b"\x00\x01") == ""
 
     @pytest.mark.asyncio
@@ -116,7 +116,7 @@ class TestWhisperCppManager:
     async def test_stop_closes_client(self) -> None:
         mgr = self._manager()
         fake = _FakeAsyncClient()
-        mgr._client = fake  # type: ignore[assignment]
+        setattr(mgr, "_client", fake)
         mgr._process = MagicMock()
         await mgr.stop()
         fake.aclose.assert_awaited_once()
@@ -165,7 +165,7 @@ class TestKokoroManager:
     async def test_synthesize_posts_json_to_synthesize(self) -> None:
         mgr = self._manager()
         fake = _FakeAsyncClient(content=b"RIFFwav")
-        mgr._client = fake  # type: ignore[assignment]
+        setattr(mgr, "_client", fake)
         result = await mgr.synthesize("Hello")
         assert result == b"RIFFwav"
         args, kwargs = fake.post.call_args
@@ -192,7 +192,7 @@ class TestKokoroManager:
         mgr = self._manager()
         fake = _FakeAsyncClient()
         fake.post.side_effect = httpx.ConnectError("boom")
-        mgr._client = fake  # type: ignore[assignment]
+        setattr(mgr, "_client", fake)
         assert await mgr.synthesize("Hello") == b""
 
     @pytest.mark.asyncio
@@ -244,7 +244,7 @@ class TestKokoroManager:
     async def test_stop_closes_client(self) -> None:
         mgr = self._manager()
         fake = _FakeAsyncClient()
-        mgr._client = fake  # type: ignore[assignment]
+        setattr(mgr, "_client", fake)
         mgr._process = MagicMock()
         await mgr.stop()
         fake.aclose.assert_awaited_once()

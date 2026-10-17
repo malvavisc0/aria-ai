@@ -307,9 +307,13 @@ class StatefulAgentWorkflow(AgentWorkflow):
 
 
 # Reuse base step metadata so overridden methods stay discoverable.
-StatefulAgentWorkflow.run_agent_step._step_config = (  # type: ignore[assignment]
-    AgentWorkflow.run_agent_step._step_config  # type: ignore[attr-defined]
+setattr(
+    StatefulAgentWorkflow.run_agent_step,
+    "_step_config",
+    getattr(AgentWorkflow.run_agent_step, "_step_config"),
 )
-StatefulAgentWorkflow.call_tool._step_config = (  # type: ignore[assignment]
-    AgentWorkflow.call_tool._step_config  # type: ignore[attr-defined]
+setattr(
+    StatefulAgentWorkflow.call_tool,
+    "_step_config",
+    getattr(AgentWorkflow.call_tool, "_step_config"),
 )

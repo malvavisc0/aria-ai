@@ -1,6 +1,8 @@
 """Comprehensive tests for calculate_max_safe_context function."""
 
-from aria.helpers.nvidia import calculate_max_safe_context
+from typing import cast
+
+from aria.helpers.vram_estimation import calculate_max_safe_context
 
 
 class TestCalculateMaxSafeContext:
@@ -222,28 +224,28 @@ class TestCalculateMaxSafeContext:
 
     def test_non_integer_free_vram_float(self):
         """Test with float free VRAM (should fail type check)."""
-        result = calculate_max_safe_context(8192.5, 0, False)  # type: ignore
+        result = calculate_max_safe_context(cast(int, 8192.5), 0, False)
         assert result == 0
 
     def test_non_integer_model_size_float(self):
         """Test with float model size (should fail type check)."""
-        result = calculate_max_safe_context(8192, 1024.5, False)  # type: ignore
+        result = calculate_max_safe_context(8192, cast(int, 1024.5), False)
         assert result == 0
 
     def test_non_integer_free_vram_string(self):
         """Test with string free VRAM (should fail type check)."""
-        result = calculate_max_safe_context("8192", 0, False)  # type: ignore
+        result = calculate_max_safe_context(cast(int, "8192"), 0, False)
         assert result == 0
 
     def test_non_integer_model_size_string(self):
         """Test with string model size (should fail type check)."""
-        result = calculate_max_safe_context(8192, "1024", False)  # type: ignore
+        result = calculate_max_safe_context(8192, cast(int, "1024"), False)
         assert result == 0
 
     def test_none_values(self):
         """Test with None values."""
-        assert calculate_max_safe_context(None, 0, False) == 0  # type: ignore
-        assert calculate_max_safe_context(8192, None, False) == 0  # type: ignore
+        assert calculate_max_safe_context(cast(int, None), 0, False) == 0
+        assert calculate_max_safe_context(8192, cast(int, None), False) == 0
 
     # ========================================================================
     # Realistic Scenario Tests

@@ -93,7 +93,7 @@ class LocalStorageClient(BaseStorageClient):
         """Enter async context manager."""
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+    async def __aexit__(self, _exc_type, _exc_val, _exc_tb) -> None:
         """Exit async context manager."""
         await self.close()
 

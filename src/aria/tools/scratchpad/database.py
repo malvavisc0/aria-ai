@@ -1,6 +1,7 @@
 """Database operations for standalone scratchpad persistence."""
 
 from datetime import UTC, datetime
+from typing import Any, cast
 
 from loguru import logger
 from sqlalchemy import select
@@ -150,7 +151,7 @@ class ScratchpadDatabase:
                 )
                 .values(is_active=False, updated_at=now)
             )
-            result: CursorResult = session.execute(stmt)  # type: ignore[assignment]
+            result = cast(CursorResult[Any], session.execute(stmt))
             count = result.rowcount
             session.commit()
             logger.debug(f"Scratchpad cleared {count} items for agent {agent_id}")

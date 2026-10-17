@@ -258,7 +258,7 @@ class _DependenciesPage(QWizardPage):
         row.addWidget(QLabel(text))
         if show_download:
             btn = QPushButton("Download")
-            btn.clicked.connect(lambda checked=False, t=target: self._on_download(t))
+            btn.clicked.connect(lambda _checked=False, t=target: self._on_download(t))
             row.addWidget(btn)
         self._status_layout.addLayout(row)
 

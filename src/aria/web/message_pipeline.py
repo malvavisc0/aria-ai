@@ -144,7 +144,10 @@ async def _stream_and_finalize(
         session_id=message.thread_id,
         user_id=str(user.identifier) if user else "",
     ):
-        handler = _state.agents_workflow.run(  # type: ignore[union-attr]
+        workflow = _state.agents_workflow
+        if workflow is None:
+            raise AppStateNotInitializedError("Agent workflow is not initialized")
+        handler = workflow.run(
             user_msg=prompt,
             memory=memory,
             max_iterations=ChatConfig.max_iteration,
@@ -159,7 +162,7 @@ async def _stream_and_finalize(
             partial = getattr(output, "answer_text", "")
             if _run_succeeded:
                 clean_answer = strip_model_sources(answer_text)
-                output.answer_text = clean_answer  # type: ignore[attr-defined]
+                setattr(output, "answer_text", clean_answer)
                 await _apply_render_elements(output, clean_answer, answer_text)
                 try:
                     await output.send()

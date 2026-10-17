@@ -213,7 +213,7 @@ def _time_limit(seconds: int):
 
     if is_main_thread:
         # Use signal-based timeout in main thread
-        def signal_handler(signum, frame):
+        def signal_handler(_signum, _frame):
             raise TimeoutError(f"Execution exceeded {seconds} second(s)")
 
         old_handler = signal.signal(signal.SIGALRM, signal_handler)
@@ -301,11 +301,15 @@ def _capture_execution_output(
     except BaseException as exc:
         # Persist output even on exception (e.g. SystemExit) so the
         # agent can read any stdout/stderr produced before the error.
-        exc.stdout_file = write_tool_output(  # type: ignore[attr-defined]
-            "python", "stdout", stdout_capture.getvalue()
+        setattr(
+            exc,
+            "stdout_file",
+            write_tool_output("python", "stdout", stdout_capture.getvalue()),
         )
-        exc.stderr_file = write_tool_output(  # type: ignore[attr-defined]
-            "python", "stderr", stderr_capture.getvalue()
+        setattr(
+            exc,
+            "stderr_file",
+            write_tool_output("python", "stderr", stderr_capture.getvalue()),
         )
         raise
     finally:

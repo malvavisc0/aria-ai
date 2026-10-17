@@ -4,7 +4,7 @@ import ast
 import os
 import traceback
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from loguru import logger
 
@@ -90,12 +90,7 @@ def _python_check(
     file: str | None,
 ) -> str:
     """Validate Python syntax without executing."""
-    if code is not None:
-        filename: str = "<block>"
-        source: str = code
-    else:
-        filename = file  # type: ignore[assignment]
-        source = _read_file_safely(file)  # type: ignore[arg-type]
+    filename, source = _resolve_execution_source(code, file)
 
     logger.info(f"Checking Python syntax for: {filename}")
 
@@ -230,6 +225,16 @@ def _system_exit_response(
     )
 
 
+def _resolve_execution_source(
+    code: str | None,
+    file: str | None,
+) -> tuple[str, str]:
+    """Return the ``(filename, source)`` pair for a python() call."""
+    if file is not None:
+        return file, _read_file_safely(file)
+    return "<block>", cast(str, code)
+
+
 def _python_execute(
     reason: str,
     code: str | None,
@@ -240,13 +245,7 @@ def _python_execute(
     """Execute Python code or file."""
     is_file = file is not None
     source_kind = "file" if is_file else "code"
-
-    if is_file:
-        filename = file
-        source = _read_file_safely(file)
-    else:
-        filename = "<block>"
-        source = code
+    filename, source = _resolve_execution_source(code, file)
 
     logger.info(f"Executing Python {source_kind}: {filename} (timeout={timeout}s)")
 
@@ -256,7 +255,7 @@ def _python_execute(
         )
     _validate_timeout(timeout)
 
-    if is_file:
+    if file is not None:
         filename = os.path.abspath(file) if os.path.exists(file) else file
 
     safe_globals = _create_safe_globals()
@@ -264,10 +263,10 @@ def _python_execute(
 
     try:
         stdout_file, stderr_file = _capture_execution_output(
-            source,  # type: ignore[arg-type]
+            source,
             safe_globals,
             timeout,
-            filename,  # type: ignore[arg-type]
+            filename,
             args,
         )
 

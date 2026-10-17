@@ -44,3 +44,18 @@ def file_error_response(reason: str, exc: Exception) -> str:
         reason=reason,
         exc=exc,
     )
+
+
+def _ok(tool: str, reason: str, result: dict[str, Any], **metadata) -> str:
+    """Build a standard success response."""
+    return tool_response(tool=tool, reason=reason, data=result, **metadata)
+
+
+def _err(tool: str, reason: str, message: str, **metadata) -> str:
+    """Build a standard error response from a message string."""
+    return tool_error_response(
+        tool=tool,
+        reason=reason,
+        exc=RuntimeError(message),
+        **metadata,
+    )

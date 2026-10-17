@@ -177,10 +177,10 @@ def _isolate_data_dirs(tmp_path, monkeypatch):
     process_logs = aria_home / "logs" / "processes"
     process_logs.mkdir(parents=True, exist_ok=True)
 
-    _process_funcs = _get_cached_module("aria.tools.process.functions")
-    if _process_funcs is not None:
-        monkeypatch.setattr(_process_funcs, "_STATE_FILE", process_state)
-        monkeypatch.setattr(_process_funcs, "_LOG_DIR", process_logs)
+    _process_state = _get_cached_module("aria.tools.process.state")
+    if _process_state is not None:
+        monkeypatch.setattr(_process_state, "_STATE_FILE", process_state)
+        monkeypatch.setattr(_process_state, "_LOG_DIR", process_logs)
 
         _test_process = _get_cached_module("aria.tools.process.tests.test_process")
         if _test_process is not None:

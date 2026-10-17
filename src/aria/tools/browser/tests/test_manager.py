@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+from aria.tools.browser.content import is_navigation_failed
 from aria.tools.browser.manager import LightpandaManager
 
 
@@ -185,27 +186,21 @@ async def test_click_returns_recovery_error_after_crash() -> None:
 
 
 def test_navigation_failed_on_empty_content() -> None:
-    assert LightpandaManager._is_navigation_failed("", "https://example.com")
-    assert LightpandaManager._is_navigation_failed("   ", "https://example.com")
+    assert is_navigation_failed("", "https://example.com")
+    assert is_navigation_failed("   ", "https://example.com")
 
 
 def test_navigation_failed_on_about_blank() -> None:
-    assert LightpandaManager._is_navigation_failed("some content", "about:blank")
+    assert is_navigation_failed("some content", "about:blank")
 
 
 def test_navigation_failed_on_error_patterns() -> None:
-    assert LightpandaManager._is_navigation_failed(
-        "Navigation failed", "https://example.com"
-    )
-    assert LightpandaManager._is_navigation_failed(
-        "net::ERR_CONNECTION_REFUSED", "https://example.com"
-    )
+    assert is_navigation_failed("Navigation failed", "https://example.com")
+    assert is_navigation_failed("net::ERR_CONNECTION_REFUSED", "https://example.com")
 
 
 def test_navigation_not_failed_on_valid_content() -> None:
-    assert not LightpandaManager._is_navigation_failed(
-        "Hello World", "https://example.com"
-    )
+    assert not is_navigation_failed("Hello World", "https://example.com")
 
 
 def test_persist_content_writes_file(tmp_path: Path) -> None:

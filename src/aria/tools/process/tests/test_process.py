@@ -9,7 +9,7 @@ import time
 import pytest
 
 from aria.tools.process import process
-from aria.tools.process.functions import (
+from aria.tools.process.state import (
     _STATE_FILE,
     _cleanup_logs,
     _load_processes,

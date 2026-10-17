@@ -15,8 +15,9 @@ transparently before every API call.
 import copy
 import json
 import re
-from typing import Any, Iterable, List, Sequence, cast
+from typing import TYPE_CHECKING, Any, Iterable, List, Sequence, cast
 
+import httpx
 from llama_index.core.base.llms.types import (
     ChatMessage,
     ChatResponse,
@@ -323,6 +324,21 @@ class SanitizedOpenAILike(OpenAILike):
     This subclass intercepts ``achat``, ``chat``, and ``astream_chat``
     to clean up any malformed arguments before they reach the API.
     """
+
+    if TYPE_CHECKING:
+
+        def __init__(
+            self,
+            async_http_client: httpx.AsyncClient | None = None,
+            **kwargs: Any,
+        ) -> None:
+            """Re-declare ``async_http_client`` for callers and type checkers.
+
+            Type checkers synthesize ``OpenAILike.__init__`` from its
+            pydantic model fields, hiding the ``async_http_client``
+            parameter that the hand-written ``OpenAI.__init__`` (inherited
+            at runtime) accepts and assigns to ``self._async_http_client``.
+            """
 
     def chat(self, messages: Sequence[ChatMessage], **kwargs: Any) -> "ChatResponse":
         messages = _reorder_system_messages(_sanitize_messages(messages))

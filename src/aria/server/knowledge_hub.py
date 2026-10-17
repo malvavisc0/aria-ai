@@ -6,9 +6,11 @@ import asyncio
 import json
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from chromadb.api.types import QueryResult
 from llama_index.core.node_parser import SentenceSplitter
 from loguru import logger
 from sqlalchemy import delete as sa_delete
@@ -200,8 +202,8 @@ class KnowledgeHubIndexer:
             collection.delete(where={"source": rel})
             collection.add(
                 ids=ids,
-                embeddings=embeddings,  # type: ignore[arg-type]
-                metadatas=metadatas,  # type: ignore[arg-type]
+                embeddings=embeddings,
+                metadatas=metadatas,
                 documents=chunks,
             )
 
@@ -290,16 +292,16 @@ class KnowledgeHubIndexer:
         if _state.embeddings is None or _state.vector_db is None:
             return []
         emb = await _state.embeddings.aget_text_embedding(q)
+        vector_db = _state.vector_db
 
-        def _query_chroma() -> dict[str, Any]:
-            return _state.vector_db.get_or_create_collection(_COLLECTION).query(  # type: ignore[union-attr]
+        def _query_chroma() -> QueryResult:
+            return vector_db.get_or_create_collection(_COLLECTION).query(
                 query_embeddings=[emb], n_results=top_k
             )
 
-        res = await asyncio.to_thread(_query_chroma)
-        results = res or {}
+        results = await asyncio.to_thread(_query_chroma)
         docs: list[str] = (results.get("documents") or [[]])[0]
-        metas: list[dict[str, Any]] = (results.get("metadatas") or [[]])[0]  # type: ignore[assignment]
+        metas: list[Mapping[str, Any]] = (results.get("metadatas") or [[]])[0]
         dists: list[float] = (results.get("distances") or [[]])[0]
         return [
             {"text": d, "source": m.get("source"), "distance": dist}

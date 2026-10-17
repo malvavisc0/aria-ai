@@ -7,7 +7,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from aria.config.folders import Workspace
 from aria.web import session as pipeline
+from aria.web.attachments import _IMAGE_EXTENSIONS
 
 
 class _FakeMemory:
@@ -285,7 +287,7 @@ class TestExtractFilePaths:
         return SimpleNamespace(elements=elements, thread_id=thread_id)
 
     def test_image_paths_included(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(pipeline.WorkspaceConfig, "path", tmp_path)
+        monkeypatch.setattr(Workspace, "path", tmp_path)
         img = tmp_path / "scan.png"
         img.write_bytes(b"\x89PNG")
         msg = self._message(
@@ -296,7 +298,7 @@ class TestExtractFilePaths:
         assert Path(paths[0]).read_bytes() == b"\x89PNG"
 
     def test_non_image_paths_included(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(pipeline.WorkspaceConfig, "path", tmp_path)
+        monkeypatch.setattr(Workspace, "path", tmp_path)
         doc = tmp_path / "notes.txt"
         doc.write_text("hi")
         msg = self._message(
@@ -310,5 +312,5 @@ class TestExtractFilePaths:
         drift that made gif a dead-end and hid .tif from vision."""
         from aria.tools.documents.functions import IMAGE_EXTENSIONS
 
-        assert pipeline._IMAGE_EXTENSIONS == IMAGE_EXTENSIONS | {".gif"}
-        assert ".tif" in pipeline._IMAGE_EXTENSIONS
+        assert _IMAGE_EXTENSIONS == IMAGE_EXTENSIONS | {".gif"}
+        assert ".tif" in _IMAGE_EXTENSIONS

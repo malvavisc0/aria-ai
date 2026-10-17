@@ -8,6 +8,7 @@ import json
 import stat
 import tempfile
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 import pytest
@@ -21,13 +22,12 @@ from aria.tools.files._internals import (
     validate_and_resolve_two_files,
 )
 from aria.tools.files.exceptions import FileOperationError, FileSecurityError
-from aria.tools.files.unified_read import (
+from aria.tools.files.listing import (
     _build_directory_tree,
-    _count_lines_efficiently,
     _count_tree_items,
     _format_permissions_symbolic,
-    _read_lines_streaming,
 )
+from aria.tools.files.read_ops import _count_lines_efficiently, _read_lines_streaming
 from aria.tools.files.write_operations import (
     _atomic_write,
     _modify_lines_streaming,
@@ -95,7 +95,7 @@ class TestValidateInputs:
     def test_non_string_filename(self):
         """Test validation with non-string filename."""
         with pytest.raises(FileSecurityError, match="Invalid file name"):
-            _validate_inputs(123)  # type: ignore[arg-type]
+            _validate_inputs(cast(str, 123))
 
     def test_path_traversal_attempt(self):
         """Test validation detects path traversal."""

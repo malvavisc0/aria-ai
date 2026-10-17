@@ -20,6 +20,7 @@ importable from the main project venv (for tests) without the dependency.
 from __future__ import annotations
 
 import argparse
+import importlib
 import io
 import json
 import sys
@@ -115,8 +116,17 @@ def _encode_wav(samples: Any, sample_rate: int) -> bytes:
 
     Returns:
         WAV file bytes.
+
+    Raises:
+        RuntimeError: If ``soundfile`` is missing from this interpreter.
     """
-    import soundfile as sf  # type: ignore[import-not-found]  # kokoro tool env only
+    try:
+        sf = importlib.import_module("soundfile")
+    except ImportError as exc:
+        raise RuntimeError(
+            "soundfile is not installed in this interpreter. Run this "
+            "script under the kokoro tool's Python."
+        ) from exc
 
     buf = io.BytesIO()
     sf.write(buf, samples, sample_rate, format="WAV", subtype="PCM_16")
@@ -137,7 +147,7 @@ def _load_kokoro(model_path: Path, voices_path: Path) -> Any:
         RuntimeError: If the dependency is missing or the model fails to load.
     """
     try:
-        from kokoro_onnx import Kokoro  # type: ignore[import-not-found]
+        Kokoro = importlib.import_module("kokoro_onnx").Kokoro
     except ImportError as exc:
         raise RuntimeError(
             "kokoro_onnx is not installed in this interpreter. Run this "

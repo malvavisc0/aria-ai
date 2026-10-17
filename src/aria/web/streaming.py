@@ -271,7 +271,7 @@ async def stream_agent_response(
         for tool_step in pending_tool_steps.values():
             await tool_step.update()
         if answer_parts:
-            output.answer_text = "".join(answer_parts).strip()  # type: ignore[attr-defined]
+            setattr(output, "answer_text", "".join(answer_parts).strip())
         raise
 
     emitted, _content_emitted, has_thinking = await _finalize_stream(

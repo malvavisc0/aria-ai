@@ -14,7 +14,7 @@ from aria.tools.files.decorators import (
     with_input_validation,
 )
 from aria.tools.files.exceptions import FileOperationError
-from aria.tools.files.unified_read import _count_lines_efficiently
+from aria.tools.files.read_ops import _count_lines_efficiently
 
 # ---------------------------------------------------------------------------
 # Explicit schemas exposed to the LLM (mirrors ShellToolSchema pattern).
@@ -367,11 +367,10 @@ def edit_file(
     )
 
     # Calculate lines affected
-    if operation == "delete":
-        lines_affected = length
+    if new_lines is not None:
+        lines_affected = len(new_lines)
     else:
-        # insert or replace — new_lines is guaranteed non-None
-        lines_affected = len(new_lines)  # type: ignore[arg-type]
+        lines_affected = length
 
     # Build and return response
     data = {

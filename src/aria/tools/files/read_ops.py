@@ -1,0 +1,156 @@
+"""Chunked file reading and line counting."""
+
+from pathlib import Path
+
+from loguru import logger
+
+from aria.tools import Reason
+from aria.tools.decorators import tool_function
+from aria.tools.files._internals import _secure_resolve_path
+from aria.tools.files._responses import _err, _ok
+from aria.tools.files.decorators import with_file_operation_error_handling
+from aria.tools.files.exceptions import FileOperationError
+
+
+def _read_lines_streaming(file_path: Path, offset: int, length: int) -> list[str]:
+    """Read lines from file using streaming.
+
+    Lines exceeding ``MAX_LINE_LENGTH`` are truncated with a notice so the
+    agent knows to read the file with a smaller ``length`` or use other
+    tools for the full content.
+
+    Args:
+        file_path: Path to the file
+        offset: Starting line number (0-indexed)
+        length: Number of lines to read (0 = read all remaining)
+
+    Returns:
+        List[str]: Lines read from file (without newline characters)
+    """
+    from aria.tools.files.constants import MAX_LINE_LENGTH
+
+    lines = []
+    try:
+        with open(file_path, encoding="utf-8") as f:
+            for i, line in enumerate(f):
+                if i < offset:
+                    continue
+                if length > 0 and i >= offset + length:
+                    break
+                text = line.rstrip("\n\r")
+                if len(text) > MAX_LINE_LENGTH:
+                    text = (
+                        text[:MAX_LINE_LENGTH] + f"\n[...line {i} truncated — "
+                        f"{len(text) - MAX_LINE_LENGTH:,} chars omitted. "
+                        f"Use a smaller length to read this file.]"
+                    )
+                lines.append(text)
+        return lines
+    except OSError as exc:
+        raise FileOperationError(f"Failed to read file: {exc}") from exc
+
+
+def _count_lines_efficiently(file_path: Path) -> int:
+    """Memory-efficient line counting for large files.
+
+    Reads file in chunks to avoid loading entire file into memory.
+    Counts the number of lines the same way iteration over a text file
+    does: every ``\\n`` starts a new line, and a final chunk that does
+    not end with ``\\n`` still counts as its own line.
+
+    Args:
+        file_path: Path to the file to count lines for
+
+    Returns:
+        int: Number of lines in the file (0 for empty files)
+
+    Raises:
+        FileOperationError: If path is a directory or file cannot be read
+    """
+    if file_path.is_dir():
+        raise FileOperationError(f"Path is a directory, not a file: {file_path}")
+
+    count = 0
+    last_byte = b""
+    try:
+        with open(file_path, "rb") as f:
+            for chunk in iter(lambda: f.read(8192), b""):
+                count += chunk.count(b"\n")
+                last_byte = chunk[-1:]
+        # If the file is non-empty and doesn't end with a newline,
+        # there is one more line that was not counted.
+        if last_byte and last_byte != b"\n":
+            count += 1
+        return count
+    except OSError as exc:
+        raise FileOperationError(
+            f"Failed to read file for line counting: {exc}"
+        ) from exc
+
+
+@tool_function(
+    "read_file",
+    error_handler=with_file_operation_error_handling,
+)
+def read_file(
+    reason: Reason,
+    file_name: str,
+    offset: int | None = 0,
+    length: int | None = 0,
+    max_lines: int | None = 200,
+) -> str:
+    """Read file contents in chunks. Never reads an entire file at once.
+
+    Output is chunked via offset/length parameters.
+
+    Returns:
+        JSON with lines/content, total_lines, has_more, next_offset.
+    """
+    offset_value = 0 if offset is None else offset
+    length_value = 0 if length is None else length
+    max_lines_value = 200 if max_lines is None else max_lines
+
+    logger.info(
+        f"Reading file: {file_name} (offset={offset_value}, length={length_value})"
+    )
+
+    try:
+        resolved_path = _secure_resolve_path(file_name)
+
+        total_lines = _count_lines_efficiently(resolved_path)
+
+        # Always enforce chunked reading — cap lines to max_lines_value
+        if offset_value == 0 and length_value == 0:
+            lines_to_read = min(total_lines, max_lines_value)
+        else:
+            lines_to_read = length_value if length_value > 0 else max_lines_value
+            lines_to_read = min(lines_to_read, max_lines_value)
+
+        lines = _read_lines_streaming(resolved_path, offset_value, lines_to_read)
+        lines_returned = len(lines)
+        next_offset = offset_value + lines_returned
+        has_more = next_offset < total_lines
+
+        return _ok(
+            tool="read_file",
+            reason=reason,
+            result={
+                "file_name": file_name,
+                "lines": lines,
+                "offset": offset_value,
+                "lines_returned": lines_returned,
+                "total_lines": total_lines,
+                "has_more": has_more,
+                "next_offset": next_offset if has_more else None,
+                "mode": "chunked",
+            },
+            file_name=file_name,
+        )
+
+    except Exception as exc:
+        return _err(
+            tool="read_file",
+            reason=reason,
+            message=str(exc),
+            file_name=file_name,
+        )

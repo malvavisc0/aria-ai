@@ -102,6 +102,21 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 "src/aria/gui/ui/*.py" = ["F401"]
 
+# Framework registrations (`@app.*` typer commands, `@cl.*` Chainlit hooks)
+# and three known false positives (a storage-client compatibility parameter,
+# a string-annotation type, and a TYPE_CHECKING-only ``__init__`` param that
+# re-declares a hidden runtime parameter) look unused to vulture; tests and
+# generated Qt UI are excluded. The default run is expected to be empty.
+[tool.vulture]
+min_confidence = 80
+exclude = ["*/tests/*", "*/gui/ui/*"]
+ignore_decorators = ["@app.*", "@cl.*"]
+ignore_names = [
+    "async_http_client",
+    "content_disposition",
+    "ChatResponseAsyncGen",
+]
+
 [tool.basedpyright]
 include = ["src/aria"]
 exclude = ["src/aria/gui"]

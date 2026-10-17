@@ -1,0 +1,390 @@
+"""Action handlers for the process manager tool.
+
+Implements the lifecycle actions (start, stop, status, logs, list,
+restart, signal).
+"""
+
+import os
+import signal
+from typing import cast
+
+from loguru import logger
+
+from aria.server.process_utils import is_process_running, stop_process
+from aria.tools import tool_response
+from aria.tools.process import state
+from aria.tools.process.launch import (
+    _build_process_env,
+    _launch_process,
+    _read_log_tail,
+    _register_process,
+    _resolve_run_target,
+    _resolve_working_dir,
+    _schedule_timeout,
+    _start_response,
+    _validate_start_preconditions,
+)
+from aria.tools.process.state import (
+    _cleanup_logs,
+    _load_processes,
+    _save_processes,
+)
+
+
+def _action_start(
+    reason: str,
+    name: str | None,
+    command: str | None,
+    args: list[str] | None,
+    timeout: int | None,
+    working_dir: str | None,
+    env: dict[str, str] | None,
+    use_shell: bool,
+) -> str:
+    """Start a new background process."""
+    entries = _load_processes()
+    pre = _validate_start_preconditions(reason, name, command, entries)
+    if isinstance(pre, str):
+        return pre
+    entries = pre
+    name = cast(str, name)
+    command = cast(str, command)
+
+    try:
+        resolved_dir = _resolve_working_dir(working_dir)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": str(exc)},
+        )
+
+    proc_env = _build_process_env(env)
+    run_target, full_command = _resolve_run_target(command, args, use_shell)
+
+    state._LOG_DIR.mkdir(parents=True, exist_ok=True)
+    stdout_log = state._LOG_DIR / f"{name}.log"
+    stderr_log = state._LOG_DIR / f"{name}.err"
+
+    try:
+        proc = _launch_process(
+            run_target, use_shell, resolved_dir, proc_env, stdout_log, stderr_log
+        )
+        _register_process(
+            entries,
+            name=name,
+            proc=proc,
+            command=command,
+            full_command=full_command,
+            args=args,
+            resolved_dir=resolved_dir,
+            use_shell=use_shell,
+            env=env,
+            stdout_log=stdout_log,
+            stderr_log=stderr_log,
+        )
+        _schedule_timeout(name, proc.pid, timeout)
+        logger.info(f"Started process '{name}': {full_command} (PID: {proc.pid})")
+        return _start_response(
+            name, proc.pid, full_command, resolved_dir, use_shell, timeout, reason
+        )
+    except FileNotFoundError:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": f"Command not found: {command}"},
+        )
+    except Exception as exc:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": f"Failed to start process: {exc}"},
+        )
+
+
+def _action_stop(reason: str, name: str | None) -> str:
+    """Stop a running process."""
+    if not name:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": "Missing required 'name' parameter."},
+        )
+
+    entries = _load_processes()
+    entry = entries.get(name)
+    if entry is None:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": f"Process '{name}' not found."},
+        )
+
+    pid = entry.get("pid")
+    if pid is None or not is_process_running(pid):
+        # Already dead — clean up state
+        entries.pop(name, None)
+        _save_processes(entries)
+        _cleanup_logs(name)
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": f"Process '{name}' is not running."},
+        )
+
+    stop_process(pid, timeout=5)
+
+    entries.pop(name, None)
+    _save_processes(entries)
+    _cleanup_logs(name)
+
+    logger.info(f"Stopped process '{name}' (PID: {pid})")
+    return tool_response(
+        tool="process",
+        reason=reason,
+        data={
+            "action": "stop",
+            "name": name,
+            "pid": pid,
+            "message": f"Process '{name}' stopped",
+        },
+    )
+
+
+def _action_status(reason: str, name: str | None) -> str:
+    """Get process status."""
+    if not name:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": "Missing required 'name' parameter."},
+        )
+
+    entries = _load_processes()
+    entry = entries.get(name)
+    if entry is None:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": f"Process '{name}' not found."},
+        )
+
+    pid = entry.get("pid")
+    running = pid is not None and is_process_running(pid)
+
+    return tool_response(
+        tool="process",
+        reason=reason,
+        data={
+            "action": "status",
+            "name": name,
+            "pid": pid,
+            "status": "running" if running else "exited",
+            "command": entry.get("command", ""),
+            "working_dir": entry.get("working_dir", ""),
+            "started_at": entry.get("started_at", ""),
+        },
+    )
+
+
+def _action_logs(reason: str, name: str | None) -> str:
+    """Get recent output from a process by reading log files.
+
+    Returns the tail of stdout/stderr log files. Works across CLI
+    invocations since output is written to disk.
+    """
+    if not name:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": "Missing required 'name' parameter."},
+        )
+
+    entries = _load_processes()
+    entry = entries.get(name)
+    if entry is None:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": f"Process '{name}' not found."},
+        )
+
+    stdout = _read_log_tail(entry.get("stdout_log", ""))
+    stderr = _read_log_tail(entry.get("stderr_log", ""))
+
+    return tool_response(
+        tool="process",
+        reason=reason,
+        data={
+            "action": "logs",
+            "name": name,
+            "stdout": stdout,
+            "stderr": stderr,
+        },
+    )
+
+
+def _action_list(reason: str) -> str:
+    """List all managed processes."""
+    entries = _load_processes()
+    result_entries = []
+    for name, entry in entries.items():
+        pid = entry.get("pid")
+        running = pid is not None and is_process_running(pid)
+        result_entries.append(
+            {
+                "name": name,
+                "pid": pid,
+                "status": "running" if running else "exited",
+                "command": entry.get("command", ""),
+                "working_dir": entry.get("working_dir", ""),
+                "started_at": entry.get("started_at", ""),
+            }
+        )
+
+    return tool_response(
+        tool="process",
+        reason=reason,
+        data={
+            "action": "list",
+            "count": len(result_entries),
+            "processes": result_entries,
+        },
+    )
+
+
+def _action_restart(
+    reason: str,
+    name: str | None,
+    timeout: int | None,
+    working_dir: str | None,
+    env: dict[str, str] | None,
+    use_shell: bool,
+) -> str:
+    """Restart a process (stop then start with same or new config)."""
+    if not name:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": "Missing required 'name' parameter."},
+        )
+
+    entries = _load_processes()
+    entry = entries.get(name)
+    if entry is None:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": f"Process '{name}' not found. Use 'start' instead."},
+        )
+
+    original_raw_command = entry.get("raw_command", entry.get("command", ""))
+    original_raw_args = entry.get("raw_args")
+    original_working_dir = entry.get("working_dir", "")
+    original_use_shell = entry.get("use_shell", False)
+    original_env = entry.get("env")
+
+    pid = entry.get("pid")
+    if pid and is_process_running(pid):
+        stop_process(pid, timeout=5)
+
+    entries.pop(name, None)
+    _save_processes(entries)
+    _cleanup_logs(name)
+
+    restart_working_dir = working_dir or original_working_dir
+    restart_env = env if env is not None else original_env
+    restart_shell = use_shell if use_shell else original_use_shell
+
+    return _action_start(
+        reason=reason,
+        name=name,
+        command=original_raw_command,
+        args=original_raw_args,
+        timeout=timeout,
+        working_dir=restart_working_dir,
+        env=restart_env,
+        use_shell=restart_shell,
+    )
+
+
+_SIGNAL_MAP = {
+    "SIGTERM": signal.SIGTERM,
+    "SIGINT": signal.SIGINT,
+    "SIGHUP": signal.SIGHUP,
+    "SIGUSR1": signal.SIGUSR1,
+    "SIGUSR2": signal.SIGUSR2,
+    "SIGKILL": signal.SIGKILL,
+}
+
+
+def _action_signal(reason: str, name: str | None, signal_name: str | None) -> str:
+    """Send a signal to a running process."""
+    if not name:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": "Missing required 'name' parameter."},
+        )
+    if not signal_name:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={
+                "error": "Missing required 'signal_name' parameter. "
+                f"Valid: {', '.join(_SIGNAL_MAP.keys())}",
+            },
+        )
+
+    sig_upper = signal_name.upper()
+    if not sig_upper.startswith("SIG"):
+        sig_upper = f"SIG{sig_upper}"
+
+    sig = _SIGNAL_MAP.get(sig_upper)
+    if sig is None:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={
+                "error": f"Unknown signal '{signal_name}'. "
+                f"Valid: {', '.join(_SIGNAL_MAP.keys())}",
+            },
+        )
+
+    entries = _load_processes()
+    entry = entries.get(name)
+    if entry is None:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": f"Process '{name}' not found."},
+        )
+
+    pid = entry.get("pid")
+    if pid is None or not is_process_running(pid):
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": f"Process '{name}' is not running."},
+        )
+
+    try:
+        os.kill(pid, sig)
+        logger.info(f"Sent {sig_upper} to process '{name}' (PID: {pid})")
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={
+                "action": "signal",
+                "name": name,
+                "signal": sig_upper,
+                "pid": pid,
+                "message": f"Sent {sig_upper} to '{name}'",
+            },
+        )
+    except OSError as exc:
+        return tool_response(
+            tool="process",
+            reason=reason,
+            data={"error": f"Failed to send signal: {exc}"},
+        )

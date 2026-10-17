@@ -216,12 +216,11 @@ def _kv_cache_budget() -> _KVBudget:
     from aria.config.api import Vllm as VllmConfig
     from aria.config.models import Chat
     from aria.helpers.memory import detect_system_ram, get_model_file_size
-    from aria.helpers.nvidia import (
+    from aria.helpers.nvidia import get_free_vram_per_gpu, get_per_gpu_vram_mb
+    from aria.helpers.vram_estimation import (
         _estimate_kv_cache_mb,
         cudagraph_reserve_mb,
         estimate_per_gpu_memory_mb,
-        get_free_vram_per_gpu,
-        get_per_gpu_vram_mb,
     )
     from aria.server.vllm import VllmServerManager
 

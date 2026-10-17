@@ -37,10 +37,10 @@ class _Lazy:
         self._factory = factory
         self._value: Any = _SENTINEL
 
-    def __set_name__(self, owner: type, name: str) -> None:
+    def __set_name__(self, _owner: type, name: str) -> None:
         self._attr = name
 
-    def __get__(self, obj: Any, objtype: type | None = None) -> Any:
+    def __get__(self, obj: Any, _objtype: type | None = None) -> Any:
         if self._value is _SENTINEL:
             self._value = self._factory()
         return self._value

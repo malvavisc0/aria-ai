@@ -12,134 +12,37 @@ by Chainlit when the application starts and stops. It manages:
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 from pathlib import Path
 from typing import Protocol
 
-from chromadb import PersistentClient as ChromaDBPersistentClient
 from loguru import logger
-from sqlalchemy import create_engine
 
 from aria.config.api import KnowledgeHub
 from aria.config.api import Vllm as VllmConfig
-from aria.config.database import ChromaDB as ChromaDBConfig
-from aria.config.database import SQLite as SQLiteConfig
-from aria.config.folders import LOG_FORMAT
-from aria.config.folders import Data as DataConfig
 from aria.config.folders import Debug as DebugConfig
 from aria.config.models import Chat as ChatConfig
-from aria.config.models import Embeddings as EmbeddingsConfig
-from aria.llm import get_agent_workflow, get_chat_llm, get_embeddings_model
 from aria.server.vllm import VllmServerManager
+from aria.web.logging_setup import _init_logging, _remove_log_sinks, _sinks
+from aria.web.startup_infra import (
+    _cleanup_orphaned_collections,
+    _init_agent_workflows,
+    _init_database,
+    _init_storage_mount,
+    _init_vector_db,
+    _load_embeddings_sync,
+    _sweep_orphaned_storage,
+    _warn_low_history_ratio,
+)
 from aria.web.state import _state
 from aria.web.tracing import init_tracing
-
-_HEALTH_ENDPOINTS = ("/health",)
-
-
-class _LogSinks:
-    log_sink_id: int | None = None
-    tool_call_sink_id: int | None = None
-
-
-_sinks = _LogSinks()
-
-
-class _HealthCheckFilter(logging.Filter):
-    """Logging filter to suppress health check endpoint requests.
-
-    Filters out noisy health check requests from uvicorn access logs
-    to reduce log verbosity while still capturing other access logs.
-    """
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        msg = record.getMessage()
-        return not any(ep in msg for ep in _HEALTH_ENDPOINTS)
-
-
-def _init_logging() -> None:
-    """Configure loguru file sinks and stdlib logger filters."""
-
-    logger.remove()
-
-    log_path = DebugConfig.logs_path
-    # Always store INFO+ to avoid DEBUG log spam (WebSocket frames, etc.)
-    _sinks.log_sink_id = logger.add(
-        log_path,
-        rotation="10 MB",
-        level="INFO",  # Never store DEBUG to keep logs clean
-        format=LOG_FORMAT,
-    )
-
-    # Dedicated sink for tool-call debug logs (keeps main log clean).
-    # Filter uses the bound "tool_call" extra field set by log_tool_call
-    # decorator — precise match instead of fragile string search.
-    _sinks.tool_call_sink_id = logger.add(
-        DebugConfig.logs_path.parent / "tools.log",
-        rotation="10 MB",
-        level="DEBUG",
-        filter=lambda r: r["extra"].get("tool_call", False),
-        format="{time:YYYY-MM-DD HH:mm:ss.SSS} | {level:<8} | {message}",
-    )
-    logging.getLogger("uvicorn.access").addFilter(_HealthCheckFilter())
-    # Suppress WebSocket frame debug logs (TEXT/PING/PONG/keepalive spam)
-    for _ws_logger_name in (
-        "websockets",
-        "uvicorn.protocol.websockets",
-        "uvicorn.protocols.websockets",
-    ):
-        logging.getLogger(_ws_logger_name).setLevel(logging.WARNING)
-
-
-def _init_storage_mount() -> None:
-    """Mount the local storage directory as a static file server.
-
-    Inserts a route at the START of Chainlit's router so that
-    ``/storage/`` requests are served before the catch-all SPA
-    route intercepts them and returns HTML.
-    """
-    from pathlib import PurePosixPath
-
-    from chainlit.server import app
-    from starlette.requests import Request
-    from starlette.responses import FileResponse, Response
-    from starlette.routing import Route
-
-    from aria.config.folders import Storage as StorageConfig
-
-    storage_dir = StorageConfig.path
-    storage_dir.mkdir(parents=True, exist_ok=True)
-
-    async def storage_endpoint(request: Request) -> Response:
-        """Serve files from the local storage directory."""
-        rel = request.path_params.get("file_path", "")
-        safe = PurePosixPath("/", rel)
-        file_path = storage_dir / str(safe).lstrip("/")
-        if file_path.is_file():
-            return FileResponse(str(file_path))
-        from starlette.responses import JSONResponse
-
-        return JSONResponse({"detail": "Not found"}, status_code=404)
-
-    # Insert the storage route at the BEGINNING of the router
-    # so it matches before Chainlit's catch-all SPA route.
-    storage_route = Route(
-        "/storage/{file_path:path}",
-        endpoint=storage_endpoint,
-        name="local-storage",
-    )
-    app.router.routes.insert(0, storage_route)
-
-    logger.info(f"Mounted /storage route → {storage_dir}")
-
-
-def _init_database() -> None:
-    """Create the SQLite engine and ensure all tables exist."""
-    from aria.db.models import Base
-
-    _state.db_engine = create_engine(SQLiteConfig.db_url)
-    Base.metadata.create_all(_state.db_engine)
+from aria.web.vllm_lifecycle import (
+    _cancel_embed_task,
+    _consume_skip_vllm_sentinel,
+    _init_chat_llm,
+    _probe_remote_vllm,
+    _stop_vllm_servers,
+)
 
 
 def _is_chat_vllm_healthy(timeout: float = 2.0) -> bool:
@@ -205,138 +108,195 @@ def _init_vllm_servers() -> None:
     logger.info("All vLLM servers ready")
 
 
-async def _probe_remote_vllm(api_url: str, timeout: float = 10.0) -> bool:
-    """Best-effort health probe of a remote vLLM endpoint.
-
-    Returns True if the endpoint responded (any HTTP status), False if the
-    connection could not be established.  A non-200 is still considered
-    "reachable" — the server is up even if still loading models.
-    """
-    import httpx
-
-    health_url = api_url.rstrip("/") + "/health"
+async def _start_local_vllm_with_embeddings(embed_task) -> bool:
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            await client.get(health_url)
-        logger.info(f"Remote vLLM endpoint reachable at {health_url}")
+        logger.info("Starting vLLM inference servers...")
+        await asyncio.to_thread(_init_vllm_servers)
         return True
     except Exception as e:
-        logger.warning(f"Remote vLLM health probe failed for {health_url}: {e}")
+        await _cancel_embed_task(embed_task)
+        await _abort_startup(e, "vLLM")
         return False
 
 
-def _init_chat_llm() -> None:
-    """Initialize the chat LLM client (requires vLLM to be healthy)."""
-    _state.llm = get_chat_llm(
-        api_base=ChatConfig.api_url,
-        model=ChatConfig.model,
-        api_key=VllmConfig.api_key,
+async def _start_remote_vllm_with_embeddings(embed_task) -> bool:
+    logger.info(
+        "Remote vLLM mode — skipping local server startup "
+        f"(endpoint: {ChatConfig.api_url})"
     )
+    if await _probe_remote_vllm(ChatConfig.api_url):
+        return True
+    await _cancel_embed_task(embed_task)
+    await _abort_startup(
+        RuntimeError(f"Remote vLLM endpoint not reachable at {ChatConfig.api_url}"),
+        "vLLM",
+    )
+    return False
 
 
-def _load_embeddings_sync() -> None:
-    """Load the embeddings model in-process (CPU-only, no vLLM dependency).
+async def _init_critical_infra() -> None:
+    from chainlit.config import FILES_DIRECTORY
 
-    The embeddings model must be pre-downloaded to a local path (via
-    ``aria models download --model embeddings``).  We fail fast when it is
-    missing rather than silently falling back to a HuggingFace download,
-    which on constrained devices can OOM or hang and stall startup
-    indefinitely.
+    FILES_DIRECTORY.mkdir(parents=True, exist_ok=True)
+    DebugConfig.path.mkdir(parents=True, exist_ok=True)
+    DebugConfig.startup_error_path.unlink(missing_ok=True)
+
+    init_tracing()
+    _init_logging()
+    logger.info("Starting Aria web UI...")
+
+    _init_storage_mount()
+    logger.info("Initializing database...")
+    _init_database()
+    await _sweep_orphaned_storage()
+
+
+async def _finalize_subsystems(embed_task) -> bool:
+    """Await the embeddings load, returning True on success.
+
+    Embeddings are required — without them ``AppState.is_initialized()``
+    never returns True and every message fails with a confusing
+    "not fully initialized" error.  Fail fast instead of limping along.
     """
-    from pathlib import Path
+    try:
+        await embed_task
+        logger.info("Embeddings model loaded")
+        return True
+    except Exception as e:
+        logger.error(f"Embeddings model failed to load: {e}")
+        await _abort_startup(e, "embeddings")
+        return False
 
-    model_ref = EmbeddingsConfig.model_path or EmbeddingsConfig.model
-    model_path = Path(model_ref) if model_ref else None
 
-    if model_path and model_path.is_dir():
-        resolved = str(model_path)
+def _log_reindex_result(task: asyncio.Task[dict[str, object]]) -> None:
+    """Report the fire-and-forget startup reindex outcome."""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc:
+        logger.error(f"Knowledge hub startup reindex failed: {exc}")
+        return
+    result = task.result()
+    indexed = result.get("indexed", 0)
+    skipped = result.get("skipped", [])
+    skipped_count = len(skipped) if isinstance(skipped, list) else 0
+    if indexed or skipped_count:
+        logger.info(
+            f"Knowledge hub ready — indexed {indexed} chunk(s)"
+            + (f", skipped {skipped_count} file(s)" if skipped_count else "")
+        )
     else:
-        raise RuntimeError(
-            f"Embeddings model not found locally at '{model_ref}'. "
-            "Pre-download it before starting the server: "
-            "aria models download --model embeddings"
-        )
-
-    _state.embeddings = get_embeddings_model(model_name=resolved)
+        logger.info("Knowledge hub ready — no new files to index")
 
 
-def _init_vector_db() -> None:
-    """Initialize the ChromaDB persistent vector database.
-
-    Validates the path is accessible before creating the client.
-    If the database is corrupted (a ``ChromaError``), removes the
-    directory and retries with a fresh instance.  Transient/non-corruption
-    errors are **not** wiped — nuking the vector DB on any failure would
-    destroy all threads' embeddings.
-    """
-    from chromadb.errors import ChromaError
-
-    db_path = ChromaDBConfig.db_path
-    db_path.mkdir(parents=True, exist_ok=True)
-
-    # Verify the directory is writable
-    test_file = db_path / ".aria_write_test"
+async def _safe_init_chat_llm() -> bool:
+    """Initialize chat LLM client, returning True on success."""
     try:
-        test_file.touch()
-        test_file.unlink()
-    except OSError as e:
-        raise RuntimeError(f"ChromaDB path '{db_path}' is not writable: {e}") from e
+        logger.info("Initializing chat LLM client...")
+        _init_chat_llm()
+        return True
+    except Exception as e:
+        logger.warning(f"Chat LLM client failed to initialize: {e}.")
+        return False
 
+
+async def _safe_init_vector_db() -> None:
     try:
-        _state.vector_db = ChromaDBPersistentClient(path=str(db_path))
-    except ChromaError as e:
-        logger.warning(
-            f"ChromaDB corrupted ({e}). Resetting database at '{db_path}'..."
-        )
-        import shutil
-
-        shutil.rmtree(db_path, ignore_errors=True)
-        db_path.mkdir(parents=True, exist_ok=True)
-        _state.vector_db = ChromaDBPersistentClient(path=str(db_path))
-        logger.info("ChromaDB reset successfully with fresh database")
+        logger.info("Initializing vector database...")
+        _init_vector_db()
+    except Exception as e:
+        logger.warning(f"Vector database failed to initialize: {e}.")
 
 
-def _cleanup_orphaned_collections() -> None:
-    """Remove ChromaDB collections for threads that no longer exist in SQLite.
+async def _safe_init_agent_workflows() -> None:
+    try:
+        logger.info("Initializing agent workflows...")
+        _init_agent_workflows()
+    except Exception as e:
+        logger.warning(f"Agent workflows failed to initialize: {e}.")
 
-    This prevents unbounded disk growth from deleted/expired conversations.
-    Should be called after both the database and vector_db are initialized.
+
+async def _safe_init_browser() -> None:
+    try:
+        await _init_browser()
+    except Exception as e:
+        logger.warning(f"Browser failed to start: {e}.")
+
+
+async def _safe_init_voice() -> None:
+    try:
+        await _init_voice()
+    except Exception as e:
+        logger.warning(f"Voice failed to start: {e}.")
+
+
+async def on_app_startup_handler() -> None:
+    """Initialize the application on startup.
+
+    Called by Chainlit when the application starts. Orchestrates a
+    sequence of initialization steps. Critical infrastructure
+    (logging, storage, database, vLLM startup) failures are fatal and
+    trigger a full rollback. Non-critical subsystems (vector database,
+    browser) are best-effort.
     """
-    if _state.vector_db is None or _state.db_engine is None:
+    # Phase 1 – Critical infrastructure
+    try:
+        await _init_critical_infra()
+    except Exception as e:
+        await _abort_startup(e, "critical")
+
+    _warn_low_history_ratio()
+
+    # Phase 2 – vLLM startup
+    logger.info("Loading embeddings model (concurrent with vLLM)...")
+    embed_task = asyncio.create_task(asyncio.to_thread(_load_embeddings_sync))
+
+    if VllmConfig.remote:
+        _vllm_ready = await _start_remote_vllm_with_embeddings(embed_task)
+    else:
+        _vllm_ready = await _start_local_vllm_with_embeddings(embed_task)
+
+    # Phase 3 – Remaining subsystems
+    _embeddings_ready = await _finalize_subsystems(embed_task)
+    if not _embeddings_ready:
         return
 
-    from sqlalchemy import text
+    _llm_ready = False
+    if _vllm_ready:
+        _llm_ready = await _safe_init_chat_llm()
 
-    try:
-        collections = _state.vector_db.list_collections()
-        if not collections:
-            return
+    await _safe_init_vector_db()
 
-        # Get all existing thread IDs from SQLite
-        with _state.db_engine.connect() as conn:
-            result = conn.execute(text("SELECT id FROM threads"))
-            active_thread_ids = {row[0] for row in result}
+    _cleanup_orphaned_collections()
 
-        # Remove collections whose name isn't a known thread
-        orphaned = [c.name for c in collections if c.name not in active_thread_ids]
+    if _llm_ready and _state.llm is not None:
+        await _safe_init_agent_workflows()
 
-        for name in orphaned:
-            _state.vector_db.delete_collection(name)
+    await _safe_init_browser()
+    await _safe_init_voice()
 
-        if orphaned:
-            logger.info(f"Cleaned up {len(orphaned)} orphaned ChromaDB collections")
-    except Exception as e:
-        logger.warning(f"ChromaDB collection cleanup failed: {e}")
+    if KnowledgeHub.enabled:
+        from aria.server.knowledge_hub import KnowledgeHubIndexer
+        from aria.tools.database import get_tools_database
 
+        get_tools_database().create_tables()
+        logger.info(
+            f"Knowledge hub enabled — indexing '{KnowledgeHub.dir}' "
+            f"in the background (use the 'Knowledge' slash-action to ground "
+            f"answers in your documents)"
+        )
+        task = asyncio.create_task(KnowledgeHubIndexer().reindex())
+        task.add_done_callback(_log_reindex_result)
+    else:
+        logger.info(
+            "Knowledge hub disabled — set ARIA_KNOWLEDGE_ENABLED=true to "
+            "index your documents for grounded answers"
+        )
 
-def _init_agent_workflows() -> None:
-    """Create the agent workflow and prompt enhancer."""
-    from aria.agents import get_prompt_enhancer_agent
-
-    llm = _state.llm
-    assert llm is not None
-    _state.agents_workflow = get_agent_workflow(llm=llm)
-    _state.prompt_enhancer = get_prompt_enhancer_agent(llm=llm)
+    _state.startup_complete = True
+    _state.startup_event.set()
+    DebugConfig.startup_error_path.unlink(missing_ok=True)
+    logger.info("Aria web UI startup complete")
 
 
 async def _init_browser() -> None:
@@ -518,275 +478,6 @@ async def _abort_startup(exc: Exception, phase: str) -> None:
     raise SystemExit(1) from exc
 
 
-async def _start_local_vllm_with_embeddings(embed_task) -> bool:
-    try:
-        logger.info("Starting vLLM inference servers...")
-        await asyncio.to_thread(_init_vllm_servers)
-        return True
-    except Exception as e:
-        await _cancel_embed_task(embed_task)
-        await _abort_startup(e, "vLLM")
-        return False
-
-
-async def _start_remote_vllm_with_embeddings(embed_task) -> bool:
-    logger.info(
-        "Remote vLLM mode — skipping local server startup "
-        f"(endpoint: {ChatConfig.api_url})"
-    )
-    if await _probe_remote_vllm(ChatConfig.api_url):
-        return True
-    await _cancel_embed_task(embed_task)
-    await _abort_startup(
-        RuntimeError(f"Remote vLLM endpoint not reachable at {ChatConfig.api_url}"),
-        "vLLM",
-    )
-    return False
-
-
-async def _cancel_embed_task(embed_task) -> None:
-    embed_task.cancel()
-    try:
-        await embed_task
-    except (asyncio.CancelledError, Exception):
-        pass
-
-
-async def _init_critical_infra() -> None:
-    from chainlit.config import FILES_DIRECTORY
-
-    FILES_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    DebugConfig.path.mkdir(parents=True, exist_ok=True)
-    DebugConfig.startup_error_path.unlink(missing_ok=True)
-
-    init_tracing()
-    _init_logging()
-    logger.info("Starting Aria web UI...")
-
-    _init_storage_mount()
-    logger.info("Initializing database...")
-    _init_database()
-    await _sweep_orphaned_storage()
-
-
-async def _sweep_orphaned_storage() -> None:
-    """Reclaim element files on disk with no matching DB row.
-
-    Stranded files accumulate when a thread/element is deleted while the
-    ``objectKey`` column is NULL (the C1 bug). Runs off-thread (sync fs +
-    SQLite I/O) so it never blocks startup. Failures are logged, never
-    fatal — a partial sweep is better than aborting the server.
-    """
-    try:
-        deleted, bytes_reclaimed = await asyncio.to_thread(_run_storage_sweep)
-        if deleted:
-            from aria.cli.storage import _format_size
-
-            logger.info(
-                f"Storage sweep reclaimed {deleted} orphaned file(s) "
-                f"({_format_size(bytes_reclaimed)})"
-            )
-    except Exception as e:
-        logger.warning(f"Storage sweep failed (non-fatal): {e}")
-
-
-def _run_storage_sweep() -> tuple[int, int]:
-    """Thin wrapper so the import stays local to the sweep path."""
-    from aria.cli.storage import sweep_orphans
-
-    return sweep_orphans()
-
-
-def _warn_low_history_ratio() -> None:
-    """Warn if CHAT_HISTORY_TOKEN_RATIO is set below 0.30.
-
-    A low ratio drives the embedding waterfall to flush on every turn,
-    costing ~18s/batch on the UI critical path.  Existing ``.env`` files
-    that still set ``0.10`` (the old default) silently override the new
-    ``0.50`` default and keep the freeze.
-    """
-    ratio = EmbeddingsConfig.chat_history_token_ratio
-    if ratio < 0.30:
-        logger.warning(
-            f"CHAT_HISTORY_TOKEN_RATIO={ratio:.2f} is below 0.30 — "
-            "this drives per-turn embedding flushes (~18s/batch) on the "
-            "UI thread.  Set CHAT_HISTORY_TOKEN_RATIO=0.50 in ~/.aria/.env. "
-            "See docs/fix-chat-resume-freeze.md."
-        )
-
-
-async def _finalize_subsystems(embed_task) -> bool:
-    """Await the embeddings load, returning True on success.
-
-    Embeddings are required — without them ``AppState.is_initialized()``
-    never returns True and every message fails with a confusing
-    "not fully initialized" error.  Fail fast instead of limping along.
-    """
-    try:
-        await embed_task
-        logger.info("Embeddings model loaded")
-        return True
-    except Exception as e:
-        logger.error(f"Embeddings model failed to load: {e}")
-        await _abort_startup(e, "embeddings")
-        return False
-
-
-def _log_reindex_result(task: asyncio.Task[dict[str, object]]) -> None:
-    """Report the fire-and-forget startup reindex outcome."""
-    if task.cancelled():
-        return
-    exc = task.exception()
-    if exc:
-        logger.error(f"Knowledge hub startup reindex failed: {exc}")
-        return
-    result = task.result()
-    indexed = result.get("indexed", 0)
-    skipped = result.get("skipped", [])
-    skipped_count = len(skipped) if isinstance(skipped, list) else 0
-    if indexed or skipped_count:
-        logger.info(
-            f"Knowledge hub ready — indexed {indexed} chunk(s)"
-            + (f", skipped {skipped_count} file(s)" if skipped_count else "")
-        )
-    else:
-        logger.info("Knowledge hub ready — no new files to index")
-
-
-async def _safe_init_chat_llm() -> bool:
-    """Initialize chat LLM client, returning True on success."""
-    try:
-        logger.info("Initializing chat LLM client...")
-        _init_chat_llm()
-        return True
-    except Exception as e:
-        logger.warning(f"Chat LLM client failed to initialize: {e}.")
-        return False
-
-
-async def _safe_init_vector_db() -> None:
-    try:
-        logger.info("Initializing vector database...")
-        _init_vector_db()
-    except Exception as e:
-        logger.warning(f"Vector database failed to initialize: {e}.")
-
-
-async def _safe_init_agent_workflows() -> None:
-    try:
-        logger.info("Initializing agent workflows...")
-        _init_agent_workflows()
-    except Exception as e:
-        logger.warning(f"Agent workflows failed to initialize: {e}.")
-
-
-async def _safe_init_browser() -> None:
-    try:
-        await _init_browser()
-    except Exception as e:
-        logger.warning(f"Browser failed to start: {e}.")
-
-
-async def _safe_init_voice() -> None:
-    try:
-        await _init_voice()
-    except Exception as e:
-        logger.warning(f"Voice failed to start: {e}.")
-
-
-async def on_app_startup_handler() -> None:
-    """Initialize the application on startup.
-
-    Called by Chainlit when the application starts. Orchestrates a
-    sequence of initialization steps. Critical infrastructure
-    (logging, storage, database, vLLM startup) failures are fatal and
-    trigger a full rollback. Non-critical subsystems (vector database,
-    browser) are best-effort.
-    """
-    # Phase 1 – Critical infrastructure
-    try:
-        await _init_critical_infra()
-    except Exception as e:
-        await _abort_startup(e, "critical")
-
-    _warn_low_history_ratio()
-
-    # Phase 2 – vLLM startup
-    logger.info("Loading embeddings model (concurrent with vLLM)...")
-    embed_task = asyncio.create_task(asyncio.to_thread(_load_embeddings_sync))
-
-    if VllmConfig.remote:
-        _vllm_ready = await _start_remote_vllm_with_embeddings(embed_task)
-    else:
-        _vllm_ready = await _start_local_vllm_with_embeddings(embed_task)
-
-    # Phase 3 – Remaining subsystems
-    _embeddings_ready = await _finalize_subsystems(embed_task)
-    if not _embeddings_ready:
-        return
-
-    _llm_ready = False
-    if _vllm_ready:
-        _llm_ready = await _safe_init_chat_llm()
-
-    await _safe_init_vector_db()
-
-    _cleanup_orphaned_collections()
-
-    if _llm_ready and _state.llm is not None:
-        await _safe_init_agent_workflows()
-
-    await _safe_init_browser()
-    await _safe_init_voice()
-
-    if KnowledgeHub.enabled:
-        from aria.server.knowledge_hub import KnowledgeHubIndexer
-        from aria.tools.database import get_tools_database
-
-        get_tools_database().create_tables()
-        logger.info(
-            f"Knowledge hub enabled — indexing '{KnowledgeHub.dir}' "
-            f"in the background (use the 'Knowledge' slash-action to ground "
-            f"answers in your documents)"
-        )
-        task = asyncio.create_task(KnowledgeHubIndexer().reindex())
-        task.add_done_callback(_log_reindex_result)
-    else:
-        logger.info(
-            "Knowledge hub disabled — set ARIA_KNOWLEDGE_ENABLED=true to "
-            "index your documents for grounded answers"
-        )
-
-    _state.startup_complete = True
-    _state.startup_event.set()
-    DebugConfig.startup_error_path.unlink(missing_ok=True)
-    logger.info("Aria web UI startup complete")
-
-
-def _consume_skip_vllm_sentinel() -> bool:
-    sentinel = DataConfig.path / "skip_vllm_shutdown"
-    if not sentinel.is_file():
-        return False
-    try:
-        sentinel.unlink()
-    except OSError:
-        pass
-    return True
-
-
-def _stop_vllm_servers(skip_vllm: bool) -> None:
-    if not _state.vllm_manager:
-        return
-    try:
-        _state.vllm_manager.stop_all(skip_vllm=skip_vllm)
-        if skip_vllm:
-            logger.info("vLLM servers left running (--skip-vllm)")
-        else:
-            logger.info("All vLLM servers stopped")
-    except Exception as e:
-        logger.error(f"Error stopping vLLM servers: {e}")
-
-
 async def _stop_browser() -> None:
     if not _state.browser_manager:
         return
@@ -816,15 +507,6 @@ def _reset_app_state() -> None:
     if _state.db_engine:
         _state.db_engine.dispose()
         _state.db_engine = None
-
-
-def _remove_log_sinks() -> None:
-    if _sinks.log_sink_id is not None:
-        logger.remove(_sinks.log_sink_id)
-        _sinks.log_sink_id = None
-    if _sinks.tool_call_sink_id is not None:
-        logger.remove(_sinks.tool_call_sink_id)
-        _sinks.tool_call_sink_id = None
 
 
 async def _cancel_digest_task() -> None:

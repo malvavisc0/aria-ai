@@ -341,7 +341,7 @@ def _detect_model_sizes() -> dict[str, int]:
 
 def _compute_kv_offload_size(chat_ctx: int) -> str:
     """Estimate the KV-offload size (GiB) when auto-offload is active."""
-    from aria.helpers.nvidia import _estimate_kv_cache_mb
+    from aria.helpers.vram_estimation import _estimate_kv_cache_mb
 
     kv_mb = _estimate_kv_cache_mb(
         Chat.model_path or "",
@@ -357,7 +357,7 @@ def _compute_optimized(
     hw: HardwareInfo, model_sizes: dict[str, int]
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Calculate optimized env values and human-readable reasons."""
-    from aria.helpers.nvidia import calculate_max_safe_context
+    from aria.helpers.vram_estimation import calculate_max_safe_context
 
     max_free_vram = max(hw.free_vram_list) if hw.free_vram_list else 0
     chat_ctx = calculate_max_safe_context(

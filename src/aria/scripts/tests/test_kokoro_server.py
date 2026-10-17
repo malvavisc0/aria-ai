@@ -19,32 +19,32 @@ def _make_handler(kokoro: Any, path: str, body: bytes = b"") -> Any:
     """Create a handler instance (skipping BaseHTTPRequestHandler.__init__)
     with the minimum attributes needed to exercise do_GET/do_POST."""
     handler_cls = server_mod._build_handler(kokoro)
-    h = handler_cls.__new__(handler_cls)  # type: ignore[arg-type]
-    h.path = path  # type: ignore[attr-defined]
-    h.headers = {"Content-Length": str(len(body))}  # type: ignore[attr-defined]
-    h.rfile = io.BytesIO(body)  # type: ignore[attr-defined]
-    h.wfile = io.BytesIO()  # type: ignore[attr-defined]
-    h._response_code: int | None = None  # type: ignore[attr-defined]
-    h._headers: dict[str, str] = {}  # type: ignore[attr-defined]
+    h: Any = handler_cls.__new__(handler_cls)
+    h.path = path
+    h.headers = {"Content-Length": str(len(body))}
+    h.rfile = io.BytesIO(body)
+    h.wfile = io.BytesIO()
+    h._response_code = None
+    h._headers = {}
 
     def _send_response(code: int) -> None:
-        h._response_code = code  # type: ignore[attr-defined]
+        h._response_code = code
 
     def _send_header(key: str, value: str) -> None:
-        h._headers[key] = value  # type: ignore[attr-defined]
+        h._headers[key] = value
 
     def _end_headers() -> None:
         pass
 
     def _send_error(code: int, message: str) -> None:
-        h._response_code = code  # type: ignore[attr-defined]
-        h._headers["Content-Type"] = "application/json"  # type: ignore[attr-defined]
-        h.wfile.write(json.dumps({"error": message}).encode())  # type: ignore[attr-defined]
+        h._response_code = code
+        h._headers["Content-Type"] = "application/json"
+        h.wfile.write(json.dumps({"error": message}).encode())
 
-    h.send_response = _send_response  # type: ignore[assignment,method-assign]
-    h.send_header = _send_header  # type: ignore[assignment,method-assign]
-    h.end_headers = _end_headers  # type: ignore[assignment,method-assign]
-    h.send_error = _send_error  # type: ignore[assignment,method-assign]
+    h.send_response = _send_response
+    h.send_header = _send_header
+    h.end_headers = _end_headers
+    h.send_error = _send_error
     return h
 
 

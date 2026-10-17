@@ -29,7 +29,7 @@ import subprocess
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Protocol, cast
 
 from loguru import logger
 from playwright.async_api import Browser, Page, Playwright, async_playwright
@@ -42,14 +42,19 @@ from aria.tools.browser.constants import (
     LIGHTPANDA_DEFAULT_PORT,
     NAVIGATION_TIMEOUT,
 )
+from aria.tools.browser.content import get_text_content, is_navigation_failed
+from aria.tools.browser.runtime import get_browser_manager, set_browser_manager
+
+__all__ = [
+    "LightpandaManager",
+    "get_browser_manager",
+    "set_browser_manager",
+]
 
 
-# Module-level singleton — set during app startup
-class _BrowserManagerHolder:
-    manager: Optional["LightpandaManager"] = None
-
-
-_holder = _BrowserManagerHolder()
+class _RecoverableException(Protocol):
+    recoverable: bool
+    how_to_fix: str
 
 
 def _build_content_filepath(url: str, action: str) -> Path:
@@ -58,22 +63,6 @@ def _build_content_filepath(url: str, action: str) -> Path:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"{timestamp}_{action}_{digest}.txt"
     return BROWSER_CONTENT_DIR / filename
-
-
-def get_browser_manager() -> Optional["LightpandaManager"]:
-    """Get the global LightpandaManager instance.
-
-    Returns None if Lightpanda is not installed or not started.
-    """
-    return _holder.manager
-
-
-def set_browser_manager(manager: Optional["LightpandaManager"]) -> None:
-    """Set the global LightpandaManager instance.
-
-    Called from on_app_startup() and on_app_shutdown().
-    """
-    _holder.manager = manager
 
 
 class LightpandaManager:
@@ -291,10 +280,9 @@ class LightpandaManager:
         """Create a Standard Envelope error JSON response."""
         exc = RuntimeError(message)
         if recovery:
-            exc.recoverable = True  # type: ignore[attr-defined]
-            exc.how_to_fix = (  # type: ignore[attr-defined]
-                "Browser crashed. Restarted. Retry."
-            )
+            recoverable_exc = cast(_RecoverableException, exc)
+            recoverable_exc.recoverable = True
+            recoverable_exc.how_to_fix = "Browser crashed. Restarted. Retry."
         return tool_error_response(tool=tool, reason=reason, exc=exc)
 
     def _persist_content(self, content: str, url: str, action: str) -> Path:
@@ -316,7 +304,7 @@ class LightpandaManager:
         """Get page title with fallback to 'Unknown'."""
         try:
             if self._is_page_valid():
-                return await self._page.title()  # type: ignore[union-attr]
+                return await cast(Page, self._page).title()
         except Exception:
             pass
         return "Unknown"
@@ -395,7 +383,7 @@ class LightpandaManager:
                 return self._error("Browser not available", tool=tool, reason=reason)
 
             try:
-                return await fn(self._page)  # type: ignore[arg-type]
+                return await fn(cast(Page, self._page))
             except Exception as e:
                 logger.error(f"{action_name} error: {e}")
                 if not self._is_page_valid():
@@ -451,9 +439,9 @@ class LightpandaManager:
                     "extracting content anyway"
                 )
 
-            content = await self._get_text_content(page)
+            content = await get_text_content(page)
 
-            if self._is_navigation_failed(content, page.url):
+            if is_navigation_failed(content, page.url):
                 fail_reason = content if content else "Navigation failed"
                 logger.error(f"Navigation failed: {fail_reason}")
                 return self._error(fail_reason, tool=tool, reason=reason)
@@ -496,7 +484,7 @@ class LightpandaManager:
             await page.click(selector, timeout=timeout_ms)
             await page.wait_for_load_state(DEFAULT_WAIT_STRATEGY, timeout=timeout_ms)
 
-            content = await self._get_text_content(page)
+            content = await get_text_content(page)
             content_path = self._persist_content(content, page.url, "click")
             title = await self._safe_title()
             return self._content_response(
@@ -552,78 +540,3 @@ class LightpandaManager:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _is_navigation_failed(content: str, url: str) -> bool:
-        """Check if navigation produced valid content.
-
-        Args:
-            content: The page content to check.
-            url: The current page URL.
-
-        Returns:
-            True if navigation failed, False otherwise.
-        """
-        if not content or not content.strip():
-            return True
-        if url == "about:blank":
-            return True
-        error_patterns = [
-            "Navigation failed",
-            "Navigation failedReason:",
-            "net::ERR_",
-            "This page cannot be loaded",
-        ]
-        return any(pattern in content for pattern in error_patterns)
-
-    @staticmethod
-    async def _get_text_content(page: Page) -> str:
-        """Extract cleaned page text content.
-
-        Removes script, style, nav, footer, and other non-content elements,
-        then collapses whitespace. Falls back to raw HTML on evaluation errors.
-        """
-        try:
-            content = await page.evaluate(
-                """
-                () => {
-                    const clean = (root) => {
-                        if (!root) return '';
-                        const clone = root.cloneNode(true);
-                        const remove = [
-                            'script',
-                            'style',
-                            'noscript',
-                            'nav',
-                            'footer',
-                            'aside',
-                            '[role="navigation"]',
-                            '[aria-label*="cookie" i]',
-                            '[class*="cookie" i]',
-                            '[id*="cookie" i]',
-                            '[class*="subscribe" i]',
-                            '[class*="newsletter" i]',
-                            '[class*="related" i]',
-                            '[class*="recommend" i]',
-                            '[class*="share" i]',
-                            '[class*="social" i]',
-                            '[class*="comment" i]'
-                        ];
-                        remove.forEach(sel => {
-                            clone
-                                .querySelectorAll(sel)
-                                .forEach(el => el.remove());
-                        });
-                        return clone.innerText || clone.textContent || '';
-                    };
-
-                    return clean(document.body);
-                }
-                """,
-            )
-            lines = (line.strip() for line in content.splitlines())
-            return "\n".join(line for line in lines if line)
-
-        except Exception as e:
-            logger.warning(f"Error getting page content: {e}")
-            return await page.content()
