@@ -39,9 +39,10 @@ def _action_start(
     timeout: int | None,
     working_dir: str | None,
     env: dict[str, str] | None,
-    use_shell: bool,
+    use_shell: bool | None,
 ) -> str:
     """Start a new background process."""
+    use_shell = bool(use_shell)
     entries = _load_processes()
     pre = _validate_start_preconditions(reason, name, command, entries)
     if isinstance(pre, str):
@@ -259,7 +260,7 @@ def _action_restart(
     timeout: int | None,
     working_dir: str | None,
     env: dict[str, str] | None,
-    use_shell: bool,
+    use_shell: bool | None,
 ) -> str:
     """Restart a process (stop then start with same or new config)."""
     if not name:
@@ -294,7 +295,9 @@ def _action_restart(
 
     restart_working_dir = working_dir or original_working_dir
     restart_env = env if env is not None else original_env
-    restart_shell = use_shell if use_shell else original_use_shell
+    # An explicit use_shell (True or False) overrides the stored value;
+    # None keeps it.
+    restart_shell = original_use_shell if use_shell is None else use_shell
 
     return _action_start(
         reason=reason,

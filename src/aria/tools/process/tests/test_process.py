@@ -568,3 +568,32 @@ class TestFinishedProcessPruning:
         jobs = list_jobs()
         assert [job.name for job in jobs] == ["gone"]
         assert not jobs[0].running
+
+
+class TestRestartShellOverride:
+    """restart keeps the stored shell mode unless use_shell is explicit."""
+
+    def _stored(self, use_shell: bool) -> dict:
+        # "true" is valid both as a shell line and as an executable, so
+        # restart succeeds whichever mode wins.
+        return {
+            "pid": 999999999,  # Never a live pid; restart does not need it.
+            "command": "true",
+            "raw_command": "true",
+            "raw_args": None,
+            "working_dir": tempfile.gettempdir(),
+            "use_shell": use_shell,
+            "env": None,
+        }
+
+    def test_restart_defaults_to_stored_shell_mode(self):
+        _save_processes({"job": self._stored(True)})
+        result = process("test", action="restart", name="job")
+        assert json.loads(result)["status"] == "success"
+        assert _load_processes()["job"]["use_shell"] is True
+
+    def test_restart_explicit_false_overrides_stored_shell_mode(self):
+        _save_processes({"job": self._stored(True)})
+        result = process("test", action="restart", name="job", use_shell=False)
+        assert json.loads(result)["status"] == "success"
+        assert _load_processes()["job"]["use_shell"] is False

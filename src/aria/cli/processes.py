@@ -146,8 +146,11 @@ def restart_cmd(
         "-e",
         help="Environment variables as KEY=VALUE (repeatable)",
     ),
-    use_shell: bool = typer.Option(
-        False, "--shell", "-s", help="Execute via system shell"
+    use_shell: bool | None = typer.Option(
+        None,
+        "--shell/--no-shell",
+        "-s",
+        help="Execute via system shell (omit to keep the previous mode)",
     ),
 ):
     """Restart a managed process (stop then start with same config)."""

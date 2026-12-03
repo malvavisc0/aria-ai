@@ -33,7 +33,7 @@ def process(
     timeout: int | None = None,
     working_dir: str | None = None,
     env: dict[str, str] | None = None,
-    use_shell: bool = False,
+    use_shell: bool | None = None,
     signal_name: str | None = None,
 ) -> str:
     """Manage long-running background processes.
@@ -50,7 +50,9 @@ def process(
         timeout: Optional auto-kill timeout in seconds.
         working_dir: Working directory for the process.
         env: Additional environment variables.
-        use_shell: Execute through the system shell.
+        use_shell: Execute through the system shell. ``None`` means
+            "unspecified": ``start`` treats it as False, ``restart`` keeps
+            the stored value, and an explicit False overrides it.
         signal_name: Signal to send for ``action="signal"``.
 
     Returns:
