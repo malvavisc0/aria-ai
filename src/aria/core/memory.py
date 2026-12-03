@@ -26,6 +26,21 @@ from aria.llm.memory import BackgroundFlushMemory, wrap_memory
 _RESUME_BUDGET_HEADROOM = 0.9
 
 
+def _effective_token_limit() -> int:
+    """Memory queue budget clamped to the served context window.
+
+    ``EmbeddingsConfig.token_limit`` derives from the config-time window
+    estimate; when startup learned the endpoint actually serves a smaller
+    window, the queue budget must not exceed what the model really allows
+    or turns hard-fail with ``context_length_exceeded``.
+    """
+    limit = EmbeddingsConfig.token_limit
+    served = _state.context_window
+    if served is not None and served < limit:
+        return served
+    return limit
+
+
 def create_memory(thread_id: str) -> BackgroundFlushMemory:
     """Create a new conversation memory instance for *thread_id*."""
     if not thread_id:
@@ -40,7 +55,7 @@ def create_memory(thread_id: str) -> BackgroundFlushMemory:
             vector_db=vector_db,
             thread_id=thread_id,
             embed_model=embed_model,
-            token_limit=EmbeddingsConfig.token_limit,
+            token_limit=_effective_token_limit(),
         )
     )
 
@@ -115,7 +130,7 @@ async def restore_chat_history(
     chat_history = messages_to_chat_history(messages, drop_trailing_user=False)
 
     budget = int(
-        EmbeddingsConfig.token_limit
+        _effective_token_limit()
         * EmbeddingsConfig.chat_history_token_ratio
         * _RESUME_BUDGET_HEADROOM
     )

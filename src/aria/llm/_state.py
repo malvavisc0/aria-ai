@@ -146,9 +146,11 @@ class StatefulAgentWorkflow(AgentWorkflow):
         messages.
         """
         try:
-            from aria.config.api import Vllm as VllmConfig
+            # Lazy: importing aria.core.state here would complete an
+            # aria.llm ↔ aria.core import cycle.
+            from aria.core.state import get_state
 
-            context_size = VllmConfig.chat_context_size
+            context_size = get_state().served_context_window()
         except Exception:
             return messages
 

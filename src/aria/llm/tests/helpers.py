@@ -1,4 +1,4 @@
-"""Shared test helpers for LLM-layer and web-layer tests that patch config.
+"""Shared test helpers for tests that patch config.
 
 Centralises the ``_Lazy``-descriptor bypass and mock-client factories so
 they don't drift across test files.
@@ -36,6 +36,25 @@ def mock_httpx_client(response: MagicMock) -> AsyncMock:
     """
     client = AsyncMock()
     client.post = AsyncMock(return_value=response)
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=None)
+    return client
+
+
+def mock_httpx_get_client(
+    response: MagicMock | Exception,
+) -> AsyncMock:
+    """Create a fake httpx.AsyncClient whose ``get`` returns (or raises) *response*.
+
+    Includes ``__aenter__``/``__aexit__`` so the mock works both as a
+    passed-in client and as an ``async with`` context manager.
+    """
+    client = AsyncMock()
+    client.get = (
+        AsyncMock(side_effect=response)
+        if isinstance(response, Exception)
+        else AsyncMock(return_value=response)
+    )
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=None)
     return client

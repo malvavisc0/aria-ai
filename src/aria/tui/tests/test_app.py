@@ -29,6 +29,7 @@ from aria.core.events import (
     TurnRequest,
 )
 from aria.core.render import sources_footer
+from aria.core.state import get_state
 from aria.core.store.store import (
     ConversationRecord,
     ConversationStore,
@@ -641,6 +642,32 @@ async def test_session_panel_shows_model_context_tools_and_attention(
         sidebar = app.query_one("#sidebar").region
         threads = app.query_one("#threads").region
         assert app.query_one("#session").region.y < threads.y < sidebar.bottom
+
+
+async def test_session_panel_prefers_served_context_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    store.append_message(
+        conversation.id,
+        "assistant",
+        "Earlier answer",
+        metadata={"prompt_tokens": 16384},
+    )
+
+    async def snapshot(_: ConversationEngine) -> dict[str, list[Capability]]:
+        return {}
+
+    monkeypatch.setattr("aria.tui.app.snapshot_capabilities", snapshot)
+    monkeypatch.setattr("aria.tui.app.Vllm.chat_context_size", 131072)
+    monkeypatch.setattr(get_state(), "context_window", 32768)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    async with app.run_test(size=(210, 48)) as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        rows = [str(label.content) for label in app.query(Label).filter(".session-row")]
+        text = "\n".join(rows)
+        assert "context 16k / 32k  ▰▰▰▰▱▱▱▱" in text
 
 
 async def test_finished_background_job_is_announced_once(

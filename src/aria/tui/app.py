@@ -507,7 +507,7 @@ class AriaTUI(App[None]):
         self._set_state("busy" if self._turn_active else "idle")
 
     def _show_context(self) -> None:
-        window = Vllm.chat_context_size if self._model else None
+        window = get_state().served_context_window() if self._model else None
         self._session().show_context(context_meter(self._prompt_tokens, window))
 
     async def _refresh_jobs(self) -> list[Job]:

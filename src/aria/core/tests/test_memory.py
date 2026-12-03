@@ -109,6 +109,31 @@ class TestWaitForInitialization:
             monkeypatch.undo()
 
 
+class TestEffectiveTokenLimit:
+    """``_effective_token_limit`` — queue budget clamped to the served window."""
+
+    def test_falls_back_to_config_when_no_served_window(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(memory_mod.EmbeddingsConfig, "token_limit", 1000)
+        monkeypatch.setattr(_state, "context_window", None)
+        assert memory_mod._effective_token_limit() == 1000
+
+    def test_clamped_when_served_window_smaller(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(memory_mod.EmbeddingsConfig, "token_limit", 1000)
+        monkeypatch.setattr(_state, "context_window", 400)
+        assert memory_mod._effective_token_limit() == 400
+
+    def test_unclamped_when_served_window_larger(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(memory_mod.EmbeddingsConfig, "token_limit", 1000)
+        monkeypatch.setattr(_state, "context_window", 8000)
+        assert memory_mod._effective_token_limit() == 1000
+
+
 class TestRestoreChatHistory:
     """``restore_chat_history`` — trim to budget and re-embed the tail."""
 

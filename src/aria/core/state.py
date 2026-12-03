@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy import Engine
 
 from aria.agents.prompt_enhancer import PromptEnhancerAgent
+from aria.config.api import Vllm as VllmConfig
 from aria.core.store.store import ConversationStore
 from aria.server.vllm import VllmServerManager
 from aria.server.voice import WhisperCppManager
@@ -63,6 +64,9 @@ class AppState(BaseModel):
     db_engine: Engine | None = None
     store: ConversationStore | None = None
     vllm_adopted: bool = False
+    # Context window (tokens) the chat endpoint actually serves, read from
+    # its ``/models`` payload at startup. ``None`` when it advertised none.
+    context_window: int | None = None
     digest_task: asyncio.Task[dict[str, Any]] | None = None
     startup_complete: bool = False
     startup_event: asyncio.Event = asyncio.Event()
@@ -81,6 +85,15 @@ class AppState(BaseModel):
             if not self.startup_complete:
                 missing.append("startup_complete")
             raise AppStateNotInitializedError(f"Not initialized: {', '.join(missing)}")
+
+    def served_context_window(self) -> int | None:
+        """Return the window the chat endpoint serves, or the config fallback.
+
+        Prefers the window recorded from the endpoint's ``/models`` payload
+        at startup; ``CHAT_CONTEXT_SIZE`` is the launch-config fallback for
+        when the endpoint advertised nothing.
+        """
+        return self.context_window or VllmConfig.chat_context_size
 
 
 # NOTE: _state is a mutable singleton accessed from multiple async coroutines.

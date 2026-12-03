@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from loguru import logger
 
@@ -35,6 +35,7 @@ from aria.core.vllm_lifecycle import (
     _consume_skip_vllm_sentinel,
     _init_chat_llm,
     _probe_remote_vllm,
+    _resolve_context_window,
     _stop_vllm_servers,
 )
 from aria.server.vllm import VllmServerManager
@@ -119,19 +120,22 @@ async def _start_local_vllm_with_embeddings(embed_task: asyncio.Task[None]) -> b
         return False
 
 
-async def _start_remote_vllm_with_embeddings(embed_task: asyncio.Task[None]) -> bool:
+async def _start_remote_vllm_with_embeddings(
+    embed_task: asyncio.Task[None],
+) -> tuple[bool, dict[str, Any] | None]:
     logger.info(
         "Remote vLLM mode — skipping local server startup "
         f"(endpoint: {ChatConfig.api_url})"
     )
-    if await _probe_remote_vllm(ChatConfig.api_url):
-        return True
+    ready, models_payload = await _probe_remote_vllm(ChatConfig.api_url)
+    if ready:
+        return True, models_payload
     await _cancel_embed_task(embed_task)
     await _abort_startup(
         RuntimeError(f"Remote vLLM endpoint not reachable at {ChatConfig.api_url}"),
         "vLLM",
     )
-    return False
+    return False, None
 
 
 async def _init_critical_infra(*, console_logs: bool) -> None:
@@ -400,6 +404,7 @@ async def _reset_app_state() -> None:
     """Reset state fields and dispose the store/engine off the loop."""
     _state.vllm_manager = None
     _state.llm = None
+    _state.context_window = None
     _state.embeddings = None
     _state.vector_db = None
     _state.agents_workflow = None
@@ -461,9 +466,12 @@ async def startup(
             )
         embed_task = asyncio.create_task(asyncio.to_thread(load_embeddings_sync))
 
+        models_payload: dict[str, Any] | None = None
         if VllmConfig.remote:
             with _startup_step(progress, "Checking remote LLM endpoint"):
-                vllm_ready = await _start_remote_vllm_with_embeddings(embed_task)
+                vllm_ready, models_payload = await _start_remote_vllm_with_embeddings(
+                    embed_task
+                )
         else:
             with _startup_step(progress, "Starting local vLLM"):
                 vllm_ready = await _start_local_vllm_with_embeddings(embed_task)
@@ -481,6 +489,9 @@ async def startup(
         if vllm_ready:
             with _startup_step(progress, "Initializing chat client"):
                 llm_ready = await _safe_init_chat_llm()
+            if llm_ready:
+                with _startup_step(progress, "Resolving context window"):
+                    await _resolve_context_window(models_payload)
 
         with _startup_step(progress, "Opening vector database"):
             await _safe_init_vector_db()

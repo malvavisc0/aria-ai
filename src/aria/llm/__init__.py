@@ -19,6 +19,7 @@ from ._state import (
     state_reducer,
 )
 from ._utils import generate_agent_id, get_instructions_extras
+from .context_window import fetch_context_window, resolve_window
 from .memory import BackgroundFlushMemory, IdempotentVectorMemoryBlock, wrap_memory
 from .utility import utility_completion
 
@@ -44,4 +45,7 @@ __all__ = [
     "get_embeddings_model",
     # utility
     "utility_completion",
+    # context_window
+    "fetch_context_window",
+    "resolve_window",
 ]

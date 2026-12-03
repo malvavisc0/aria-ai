@@ -383,6 +383,16 @@ INFO: max_model_len = 131072
 uses. A mismatch causes the Memory to overfill (it thinks it has more
 room than the model allows).
 
+Aria performs this check automatically at startup: it reads the
+endpoint's `GET /v1/models` payload and records the window the model
+actually serves (after model caps and GPU KV clamping, and for remote
+endpoints their own limits). The context meter, the scratchpad pressure
+warning, and the Memory budget (clamped to the served window) all use
+that value; `CHAT_CONTEXT_SIZE` is only the fallback when the endpoint
+advertises nothing. A mismatch therefore no longer overfills Memory —
+but keep `CHAT_CONTEXT_SIZE` accurate anyway so the preflight estimates
+stay honest.
+
 ---
 
 ## Environment Variables Reference
