@@ -8,11 +8,10 @@ is::
     │   └── uploads/ user-uploaded files (raw + converted markdown)
     ├── bin/         downloaded binaries (lightpanda, docling shim, etc.)
     ├── venvs/       isolated tool venvs (vllm, docling)
-    ├── logs/        all runtime logs (debug, tool-calls, vllm, processes, workers)
+    ├── logs/        all runtime logs (debug, tool-calls, vllm, processes)
     ├── models/      downloaded model files
     ├── db/          sqlite, chromadb
-    ├── storage/     local file storage for worker/tool outputs
-    ├── workers/     worker agent state
+    ├── storage/     local file storage for tool outputs
     └── ...
 
 The ``ARIA_HOME`` environment variable can override the root
@@ -73,7 +72,7 @@ LOG_FORMAT = "{time:YYYY-MM-DD HH:mm:ss} - {level} - {name}.{function} : {messag
 
 
 class Storage:
-    """Local file storage for worker/tool outputs."""
+    """Local file storage for tool outputs."""
 
     path = _ARIA_HOME / "storage"
 

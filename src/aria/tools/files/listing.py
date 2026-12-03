@@ -1,6 +1,5 @@
 """Directory listing, tree building, and file metadata helpers."""
 
-import stat
 from pathlib import Path
 from typing import Any, cast
 
@@ -78,23 +77,6 @@ def _count_tree_items(tree: dict[str, Any]) -> tuple[int, int]:
             directories += child_dirs
 
     return files, directories
-
-
-def _format_permissions_symbolic(mode: int) -> str:
-    """Convert mode bits to symbolic permissions string.
-
-    Args:
-        mode: File mode bits from stat
-
-    Returns:
-        String like 'rwxr-xr-x'
-    """
-    perms = []
-    for who in ["USR", "GRP", "OTH"]:
-        for what in ["R", "W", "X"]:
-            bit = getattr(stat, f"S_I{what}{who}")
-            perms.append(what.lower() if mode & bit else "-")
-    return "".join(perms)
 
 
 def _resolve_listing_path(path_value: str) -> tuple[Path | None, str | None]:

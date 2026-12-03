@@ -157,6 +157,7 @@ def _isolate_data_dirs(tmp_path, monkeypatch):
         _test_process = _get_cached_module("aria.tools.process.tests.test_process")
         if _test_process is not None:
             monkeypatch.setattr(_test_process, "_STATE_FILE", process_state)
+            monkeypatch.setattr(_test_process, "_LOG_DIR", process_logs)
 
     _server_manager = _get_cached_module("aria.server.manager")
     if _server_manager is not None:
@@ -214,14 +215,10 @@ def _reset_all_db_singletons():
     """Reset all database singletons so the next call creates fresh ones."""
     from aria.tools.database import ToolsDatabase
     from aria.tools.memory.database import MemoryDatabase
-    from aria.tools.planner.database import PlannerDatabase
     from aria.tools.reasoning.database import ReasoningDatabase
-    from aria.tools.scratchpad.database import ScratchpadDatabase
 
     setattr(ToolsDatabase, "_instance", None)
     setattr(ReasoningDatabase, "_instance", None)
-    setattr(PlannerDatabase, "_instance", None)
-    setattr(ScratchpadDatabase, "_instance", None)
     setattr(MemoryDatabase, "_instance", None)
 
 
@@ -232,7 +229,7 @@ def test_tools_db(tmp_path):
     This fixture resets all database singletons, creates a fresh
     ToolsDatabase pointing at a temp file, and registers it as the
     global instance so that downstream code (e.g. KnowledgeDatabase,
-    ScratchpadDatabase) uses the same temp DB.
+    MemoryDatabase) uses the same temp DB.
     The temp file is automatically deleted by pytest's ``tmp_path``.
 
     Usage in test modules::

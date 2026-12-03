@@ -87,6 +87,25 @@ async def test_snapshot_reads_actual_tool_set_and_dependency_states(
     assert rows["Tool families"].detail == ", ".join(registered_families())
     assert rows["Papers [remote]"].status is Status.NOT_CHECKED
     assert "secret-value" not in repr(groups) and "do-not-run" not in repr(groups)
+    assert "worker" not in rows["Tool families"].detail
+    assert "Background jobs" not in groups  # Listed only once a job exists.
+
+
+async def test_snapshot_lists_background_jobs_running_first(
+    runtime: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aria.core.jobs import Job
+
+    jobs = [
+        Job("crawl-arxiv", "python crawl.py", True, None, "/logs/crawl-arxiv.log"),
+        Job("convert-batch", "docling convert", False, None, ""),
+    ]
+    monkeypatch.setattr(capabilities, "list_jobs", lambda: jobs)
+    groups = await snapshot_capabilities(ConversationEngine())
+    running, exited = groups["Background jobs"]
+    assert (running.name, running.status) == ("crawl-arxiv", Status.RUNNING)
+    assert "/logs/crawl-arxiv.log" in running.detail
+    assert (exited.status, exited.detail) == (Status.EXITED, "docling convert")
 
 
 async def test_snapshot_reports_missing_workflow_and_unreadable_mcp_config(

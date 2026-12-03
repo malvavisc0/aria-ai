@@ -29,8 +29,6 @@ def get_chat_llm(
     api_base: str,
     model: str = "",
     api_key: str = "sk-aria",
-    *,
-    disable_thinking: bool = False,
 ) -> OpenAILike:
     """Create the chat LLM client used by the application.
 
@@ -43,10 +41,6 @@ def get_chat_llm(
         model: Model name to send in API requests (e.g. ``"Lucy-128k-gguf"``).
         api_key: API key sent in ``Authorization: Bearer`` header.
             Must match the ``--api-key`` used to start the vLLM server.
-        disable_thinking: Send ``chat_template_kwargs.enable_thinking=False``
-            so a Qwen3-class reasoning model skips its chain-of-thought block.
-            Used by headless workers: their thinking is never shown, and the
-            block burns the token budget needed for tool calls and plan steps.
 
     Returns:
         An :class:`OpenAILike` LLM instance configured to talk to
@@ -68,8 +62,6 @@ def get_chat_llm(
     }
     if VllmConfig.reasoning_effort:
         extra_body["reasoning_effort"] = VllmConfig.reasoning_effort
-    if disable_thinking:
-        extra_body["chat_template_kwargs"] = {"enable_thinking": False}
 
     llm = SanitizedOpenAILike(
         api_base=api_base,

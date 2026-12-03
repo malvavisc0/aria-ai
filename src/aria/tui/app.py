@@ -31,6 +31,7 @@ from textual.widgets import (
 
 from aria.config.services import Vllm
 from aria.core.attachments import process_attachments
+from aria.core.capabilities import Capability, snapshot_capabilities
 from aria.core.engine import ConversationEngine
 from aria.core.events import (
     AnswerDelta,
@@ -43,8 +44,8 @@ from aria.core.events import (
     TurnFailed,
     TurnFinished,
     TurnRequest,
-    WorkerUpdate,
 )
+from aria.core.jobs import Job, list_jobs
 from aria.core.state import get_state
 from aria.core.store.store import (
     ArtifactRecord,
@@ -54,9 +55,14 @@ from aria.core.store.store import (
     ToolRunRecord,
     UserRecord,
 )
-from aria.core.workers import worker_ids
-from aria.supervision.snapshot import load_worker_view
 from aria.tui.capabilities import CapabilitiesScreen
+from aria.tui.session import (
+    SessionPanel,
+    attention_count,
+    context_meter,
+    job_rows,
+    tool_rows,
+)
 from aria.tui.theme import NOTEBOOK_CSS, NOTEBOOK_DARK, NOTEBOOK_LIGHT
 from aria.tui.transcript import EvidenceScreen, TurnAnswer
 
@@ -95,7 +101,7 @@ class AriaTUI(App[None]):
         Binding("ctrl+o", "toggle_activity", "Activity", key_display="^O"),
         Binding("ctrl+n", "new_thread", "New", key_display="^N"),
         Binding("ctrl+q", "quit", "Quit", show=False),
-        Binding("ctrl+w", "refresh_tasks", "Tasks", show=False),
+        Binding("ctrl+w", "show_jobs", "Jobs", show=False),
         Binding("ctrl+c", "cancel_turn", "Cancel", priority=True),
         Binding("delete", "delete_thread", "Delete thread", show=False),
         Binding("escape", "close_threads", show=False),
@@ -129,7 +135,10 @@ class AriaTUI(App[None]):
         self._pending_delete: str | None = None
         self._turn_task: asyncio.Task[None] | None = None
         self._active_answer: TurnAnswer | None = None
-        self._task_refresh: Timer | None = None
+        self._job_refresh: Timer | None = None
+        self._running_jobs: set[str] = set()
+        self._capabilities: dict[str, list[Capability]] = {}
+        self._prompt_tokens: int | None = None
 
     @property
     def _notebook(self) -> Screen:
@@ -143,43 +152,50 @@ class AriaTUI(App[None]):
             yield Label(
                 self.conversation.title, id="thread-title", markup=False
             ).with_tooltip(self.conversation.title)
-            model = f"{self._mode} · {self._model}" if self._model else self._mode
             yield Button(
-                Content.assemble(("◆ ", "bold"), model),
+                self._model_label(),
                 id="model",
                 classes="quiet-button",
-                tooltip=Content.assemble("Capabilities · ", model),
+                tooltip="Capabilities · what's loaded and what needs fixing",
             )
         with Horizontal(id="body"):
             with Vertical(id="main"):
                 with Vertical(id="reading"):
                     yield VerticalScroll(Vertical(id="transcript"), id="chat")
                     with Vertical(id="composer"):
-                        yield Static("@path  Attach a file", id="status", markup=False)
+                        yield Button(
+                            "↓  New reply below",
+                            id="new-reply",
+                            classes="quiet-button",
+                            tooltip="Jump to the latest answer",
+                        )
+                        yield Static("", id="status", markup=False)
                         with Horizontal(id="prompt-frame"):
                             yield Label("›", id="prompt-mark")
                             yield Input(
-                                placeholder="Ask Aria…", id="prompt", compact=True
+                                placeholder="Ask Aria…   @path attaches a file",
+                                id="prompt",
+                                compact=True,
                             )
                             yield Button("↵ Send", id="send", classes="quiet-button")
                         yield Footer(show_command_palette=False, compact=True)
             with Vertical(id="sidebar"):
+                yield SessionPanel(id="session")
                 with Horizontal(id="sidebar-heading"):
                     yield Label("THREADS", classes="section")
                     yield Button("Esc", id="close-threads", classes="quiet-button")
                 yield ListView(id="threads", initial_index=None)
-                with Vertical(id="task-section"):
-                    yield Label("TASKS", classes="section")
-                    yield Static("", id="tasks", markup=False)
                 yield Label("", id="thread-note", markup=False)
 
     async def on_mount(self) -> None:
         self._notebook.set_class(self.size.width < _COMPACT_WIDTH, "-compact")
         self._notebook.query_one("#prompt", Input).focus()
-        self._task_refresh = self.set_interval(3, self._refresh_tasks, pause=True)
+        self._job_refresh = self.set_interval(3, self._refresh_jobs, pause=True)
+        self._session().show_model(self._model, self._mode)
         await self._refresh_threads()
-        await self._refresh_tasks()
         await self._load_transcript()
+        await self._refresh_jobs()
+        self.run_worker(self._refresh_capabilities(), exclusive=True, group="session")
 
     def on_resize(self, event: events.Resize) -> None:
         compact = event.size.width < _COMPACT_WIDTH
@@ -214,9 +230,9 @@ class AriaTUI(App[None]):
             "Activity", "Expand or fold tool steps", self.action_toggle_activity
         )
         yield SystemCommand(
-            "Tasks",
-            "Refresh background work for this thread",
-            self.action_refresh_tasks,
+            "Background jobs",
+            "See what Aria left running",
+            self.action_show_jobs,
         )
         for name, description, prompt in _STARTERS:
             yield SystemCommand(name, description, partial(self._seed_prompt, prompt))
@@ -258,10 +274,14 @@ class AriaTUI(App[None]):
                     continue
                 answer = TurnAnswer(
                     self._turn_heading(
-                        "Aria", message.created_at, show_timestamp=not follows_prompt
+                        message.created_at, show_timestamp=not follows_prompt
                     )
                 )
+                answer.set_class(not follows_prompt, "-standalone")
                 follows_prompt = False
+                tokens = message.metadata.get("prompt_tokens")
+                if isinstance(tokens, int):
+                    self._prompt_tokens = tokens
                 await transcript.mount(answer)
                 if steps and message.metadata.get("has_thinking"):
                     await answer.think()
@@ -289,6 +309,7 @@ class AriaTUI(App[None]):
         else:
             chat.scroll_home(animate=False)
             await self._add_welcome()
+        self._show_context()
 
     async def _add_welcome(self) -> None:
         starters = [
@@ -311,15 +332,10 @@ class AriaTUI(App[None]):
 
     @staticmethod
     def _turn_heading(
-        role: str, created_at: str | None = None, *, show_timestamp: bool = True
+        created_at: str | None = None, *, show_timestamp: bool = True
     ) -> Horizontal:
-        is_aria = role == "Aria"
-        labels = [
-            Label(
-                "◆  Aria" if is_aria else role,
-                classes="role role-aria" if is_aria else "role",
-            )
-        ]
+        """Aria's heading row; shown only for answers without a prompt above."""
+        labels = [Label("◆  Aria", classes="role role-aria")]
         if show_timestamp:
             timestamp = (
                 datetime.fromisoformat(created_at) if created_at else datetime.now()
@@ -330,10 +346,11 @@ class AriaTUI(App[None]):
         return Horizontal(*labels, classes="turn-heading")
 
     async def _add_prompt(self, text: str, created_at: str | None = None) -> None:
+        timestamp = datetime.fromisoformat(created_at) if created_at else datetime.now()
         await self._notebook.query_one("#transcript", Vertical).mount(
-            Vertical(
-                self._turn_heading("You", created_at),
+            Horizontal(
                 Static(text, classes="prompt-text", markup=False),
+                Label(timestamp.astimezone().strftime("%H:%M"), classes="timestamp"),
                 classes="message user-message",
             )
         )
@@ -354,13 +371,14 @@ class AriaTUI(App[None]):
             text += " · Partial answer kept"
         await answer.mount(Static(f"✗  {text}", classes="event error", markup=False))
 
-    def _set_status(
-        self, text: str = "@path  Attach a file", *, error: bool = False
-    ) -> None:
+    def _set_status(self, text: str = "", *, error: bool = False) -> None:
         status = self._notebook.query_one("#status", Static)
         status.update(text)
-        status.set_class(text.startswith("◌") and not error, "-busy")
+        busy = text.startswith("◌") and not error
+        status.set_class(busy, "-busy")
         status.set_class(error, "-error")
+        status.display = bool(text)
+        self._set_state("error" if error else "busy" if busy else "idle")
 
     def _confirm_delete(self, thread_id: str | None = None) -> None:
         self._pending_delete = thread_id
@@ -432,31 +450,84 @@ class AriaTUI(App[None]):
             await self._refresh_threads()
         self._set_status(f"deleted '{title}'")
 
-    @staticmethod
-    def _task_lines(thread_id: str) -> list[str]:
-        lines: list[str] = []
-        for worker_id in worker_ids(thread_id):
-            view = load_worker_view(worker_id)
-            if view is None:
-                lines.append(f"{worker_id} · unavailable")
-                continue
-            done = sum(1 for step in view.steps if step.status == "completed")
-            lines.append(f"◌ {done}/{len(view.steps)} · {view.task or worker_id}")
-        return lines
+    def _show_new_reply_cue(self) -> None:
+        chat = self._notebook.query_one("#chat", VerticalScroll)
+        # Scrolling up during a turn releases the anchor without clearing it.
+        released = getattr(chat, "_anchor_released", False)
+        away = bool(released) and not chat.is_vertical_scroll_end
+        self._notebook.query_one("#new-reply", Button).display = away
 
-    async def _refresh_tasks(self) -> bool:
-        thread_id = self.conversation.id
-        lines = await asyncio.to_thread(self._task_lines, thread_id)
-        if thread_id != self.conversation.id:
-            return False
-        self._notebook.query_one("#task-section", Vertical).display = bool(lines)
-        self._notebook.query_one("#tasks", Static).update("\n".join(lines))
-        if self._task_refresh is not None:
-            if lines:
-                self._task_refresh.resume()
+    @on(Button.Pressed, "#new-reply")
+    def action_jump_to_latest(self) -> None:
+        chat = self._notebook.query_one("#chat", VerticalScroll)
+        chat.anchor()
+        chat.scroll_end(animate=False)
+        self._notebook.query_one("#new-reply", Button).display = False
+        self._notebook.query_one("#prompt", Input).focus()
+
+    def _session(self) -> SessionPanel:
+        return self._notebook.query_one("#session", SessionPanel)
+
+    def _model_label(self, state: str = "idle", attention: int = 0) -> Content:
+        """``● qwen3.8-flash · Remote  ▲ 1  ▾`` — state dot, model, fixes due."""
+        dot = {"busy": ("◌ ", "$warning"), "error": ("● ", "$error")}.get(
+            state, ("● ", "$success")
+        )
+        parts: list[tuple[str, str] | str] = [
+            dot,
+            self._model or "no model",
+            (" · ", "$text-muted"),
+            self._mode,
+        ]
+        if attention:
+            parts.append((f"  ▲ {attention}", "$warning"))
+        parts.append(("  ▾", "$text-muted"))
+        return Content.assemble(*parts)
+
+    def _set_state(self, state: str) -> None:
+        button = self._notebook.query_one("#model", Button)
+        label = self._model_label(state, attention_count(self._capabilities))
+        button.label = label
+        # width:auto measures once; keep the box in step with the label.
+        button.styles.width = label.cell_length
+
+    async def _refresh_capabilities(self) -> None:
+        try:
+            self._capabilities = await snapshot_capabilities(self.engine)
+        except Exception:
+            logger.opt(exception=True).warning("capability snapshot failed")
+            return
+        # The snapshot can land after the app started closing.
+        panels = self._notebook.query(SessionPanel)
+        if not panels:
+            return
+        await panels.first().show_tools(tool_rows(self._capabilities))
+        self._set_state("busy" if self._turn_active else "idle")
+
+    def _show_context(self) -> None:
+        window = Vllm.chat_context_size if self._model else None
+        self._session().show_context(context_meter(self._prompt_tokens, window))
+
+    async def _refresh_jobs(self) -> list[Job]:
+        jobs = await asyncio.to_thread(list_jobs)
+        running = {job.name for job in jobs if job.running}
+        for name in sorted(self._running_jobs - running):
+            self.notify(
+                f"{name} finished. Ask Aria to read its output.",
+                title="Background job",
+                timeout=8,
+            )
+        self._running_jobs = running
+        panels = self._notebook.query(SessionPanel)
+        if not panels:  # The timer can fire while the app closes.
+            return jobs
+        await panels.first().show_jobs(job_rows(jobs))
+        if self._job_refresh is not None:
+            if running:
+                self._job_refresh.resume()
             else:
-                self._task_refresh.pause()
-        return bool(lines)
+                self._job_refresh.pause()
+        return jobs
 
     async def _switch_thread(self, thread_id: str) -> None:
         if thread_id == self.conversation.id:
@@ -477,9 +548,10 @@ class AriaTUI(App[None]):
         self._update_title(conversation.title)
         self._set_status()
         await self._notebook.query_one("#transcript", Vertical).remove_children()
+        self._prompt_tokens = None
         await self._load_transcript()
         await self._refresh_threads()
-        await self._refresh_tasks()
+        await self._refresh_jobs()
         self.action_close_threads()
 
     async def on_list_view_selected(self, event: ListView.Selected) -> None:
@@ -511,7 +583,7 @@ class AriaTUI(App[None]):
         await self._notebook.query("#welcome").remove()
         self._notebook.query_one("#chat", VerticalScroll).anchor()
         await self._add_prompt(text)
-        answer = TurnAnswer(self._turn_heading("Aria", show_timestamp=False), live=True)
+        answer = TurnAnswer(self._turn_heading(show_timestamp=False), live=True)
         await self._notebook.query_one("#transcript", Vertical).mount(answer)
         self._active_answer = answer
         self._turn_task = asyncio.create_task(self._run_turn(text, answer))
@@ -575,8 +647,8 @@ class AriaTUI(App[None]):
         if command == "/threads":
             self._focus_threads()
             return
-        if command == "/tasks":
-            await self.action_refresh_tasks()
+        if command in {"/jobs", "/tasks"}:
+            await self.action_show_jobs()
             return
         self._set_status(f"unknown command: {command}")
 
@@ -610,7 +682,11 @@ class AriaTUI(App[None]):
             self._active_answer = None
             self._turn_task = None
             self.refresh_bindings()
-            await self._refresh_tasks()
+            self._notebook.query_one("#new-reply", Button).display = False
+            await self._refresh_jobs()
+            self.run_worker(
+                self._refresh_capabilities(), exclusive=True, group="session"
+            )
 
     async def _handle_event(self, event: TurnEvent, answer: TurnAnswer) -> None:
         if isinstance(event, ThinkingDelta):
@@ -618,7 +694,8 @@ class AriaTUI(App[None]):
             self._set_status("◌  Thinking · Ctrl+C to cancel")
         elif isinstance(event, AnswerDelta):
             self._set_status("◌  Writing · Ctrl+C to cancel")
-            await answer.answer.append(event.text)
+            await answer.write(event.text)
+            self._show_new_reply_cue()
         elif isinstance(event, ToolCallStarted):
             label = event.label or event.name
             self._set_status(f"◌  {label}")
@@ -630,14 +707,16 @@ class AriaTUI(App[None]):
             self._set_status("◌  Working · Ctrl+C to cancel")
         elif isinstance(event, ArtifactCreated):
             answer.artifacts.append(event.artifact)
-        elif isinstance(event, WorkerUpdate):
-            await self._refresh_tasks()
         elif isinstance(event, ThreadRenamed):
             self._update_title(event.title)
             await self._refresh_threads()
         elif isinstance(event, TurnFinished):
             await answer.finish_answer(event.answer_text)
             self._active_answer = None
+            tokens = event.metadata.get("prompt_tokens")
+            if isinstance(tokens, int):
+                self._prompt_tokens = tokens
+                self._show_context()
             self._set_status()
             self.refresh_bindings()
             await self._refresh_threads()
@@ -754,11 +833,11 @@ class AriaTUI(App[None]):
         else:
             chat.scroll_page_down(animate=False)
 
-    async def action_refresh_tasks(self) -> None:
-        if await self._refresh_tasks():
+    async def action_show_jobs(self) -> None:
+        if await self._refresh_jobs():
             self._focus_threads()
         else:
-            self._set_status("No active tasks in this thread.")
+            self._set_status("No background jobs. Aria starts them for long work.")
 
     async def action_quit(self) -> None:
         task = self._turn_task

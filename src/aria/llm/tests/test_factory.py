@@ -14,14 +14,8 @@ def test_thinking_enabled_by_default():
     assert "chat_template_kwargs" not in _extra_body(llm)
 
 
-def test_disable_thinking_adds_chat_template_kwargs():
-    llm = get_chat_llm(api_base="http://test:9090/v1", model="m", disable_thinking=True)
-    assert _extra_body(llm)["chat_template_kwargs"] == {"enable_thinking": False}
-
-
-def test_disable_thinking_preserves_sampling_params():
-    llm = get_chat_llm(api_base="http://test:9090/v1", model="m", disable_thinking=True)
-    body = _extra_body(llm)
+def test_sampling_params_sent():
+    body = _extra_body(get_chat_llm(api_base="http://test:9090/v1", model="m"))
     for key in ("top_p", "top_k", "min_p", "presence_penalty", "seed"):
         assert key in body
 

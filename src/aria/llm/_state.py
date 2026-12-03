@@ -21,8 +21,6 @@ from llama_index.core.tools.types import ToolOutput
 from loguru import logger
 from typing_extensions import TypedDict
 
-from aria.core.context import current_thread_id
-
 
 def _env_float(key: str, default: float) -> float:
     try:
@@ -34,36 +32,6 @@ def _env_float(key: str, default: float) -> float:
 # Per-turn scratchpad pressure threshold (fraction of context_size).
 # When exceeded, the agent is told to consolidate and produce a final answer.
 SCRATCHPAD_PRESSURE_THRESHOLD = _env_float("ARIA_SCRATCHPAD_PRESSURE_THRESHOLD", 0.40)
-
-
-def _inject_thread_id(ev: ToolCall) -> None:
-    """Populate ``thread_id`` on worker-spawn calls from the turn context.
-
-    The agent's only registered tool is ``ax`` (a unified dispatcher).  Worker
-    spawns are dispatched as ``ax(family="worker", command="spawn",
-    args={...})``, so ``thread_id`` must be injected into the nested ``args``
-    dict — not the top-level ``tool_kwargs``.
-
-    Rather than injecting ``[Thread ID: ...]`` into the user prompt and relying
-    on the LLM to scrape it, we set it deterministically here from the
-    per-turn :data:`aria.core.context.current_thread_id` contextvar.
-
-    No-op outside a turn context (tests, direct tool use) or when the tool call
-    already provides ``thread_id`` (the agent explicitly set it).
-    """
-    if ev.tool_name != "ax":
-        return
-    if ev.tool_kwargs.get("family") != "worker":
-        return
-    args = ev.tool_kwargs.get("args")
-    if not isinstance(args, dict):
-        args = {}
-        ev.tool_kwargs["args"] = args
-    if args.get("thread_id"):
-        return
-    tid = current_thread_id.get()
-    if tid:
-        args["thread_id"] = tid
 
 
 class WorkflowState(TypedDict):
@@ -260,12 +228,6 @@ class StatefulAgentWorkflow(AgentWorkflow):
     async def call_tool(self, ctx: Any, ev: ToolCall) -> ToolCallResult:
         """Run the parent tool call step and synchronize custom state.
 
-        Before dispatching, injects the current ``thread_id`` from the
-        per-turn contextvar into ``worker`` tool calls that omit it.  This
-        replaces the old ``[Thread ID: ...]`` prompt injection — the
-        agent no longer needs to scrape a magic string from the user
-        message.
-
         Applies deterministic tool-output compression before the result
         is injected into the agent context, keeping the full output in
         ``ToolOutput.raw_output`` for logging/diagnostics.
@@ -278,7 +240,6 @@ class StatefulAgentWorkflow(AgentWorkflow):
         caught and wrapped in an error :class:`ToolCallResult` so the
         agent can surface it instead of crashing the workflow.
         """
-        _inject_thread_id(ev)
         try:
             result = await super().call_tool(ctx, ev)
         except Exception as exc:

@@ -102,7 +102,7 @@ After deployment, the data directory will look like this:
 ├── db/                 # SQLite (aria.db) + ChromaDB
 ├── logs/               # Runtime logs
 ├── models/             # Model files
-├── storage/            # Worker/tool file storage
+├── storage/            # Tool file storage
 └── .env                # Aria configuration (you create this)
 ```
 

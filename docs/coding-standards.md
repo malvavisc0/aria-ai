@@ -118,10 +118,10 @@ Rules for **new code** (`aria.core`, `aria.tui`, `aria.api`, new tools, new publ
 - `aria.core` must **not** import `textual`, `rich`, `typer`, `fastapi`, `aria.cli`, `aria.tui`, or `aria.api`.
 - `aria.server` must not import `aria.cli`, `aria.tui`, or `aria.api`; it is infrastructure used by them.
 - `aria.tools` must not import UI packages.
-- `aria.cli`, `aria.tui`, and `aria.api` are adapters; they may import `aria.core`, `aria.config`, `aria.server`, `aria.tools`, and `aria.supervision` (the worker-snapshot core the Tasks panel and `/tasks` read).
-- Two deliberate cross-adapter exceptions: `aria.cli.chat` lazily imports `aria.tui` (the `aria chat` launcher must pick the TUI at runtime), and adapters may import `aria.supervision` directly. Frontends never import each other's widgets or internals.
+- `aria.cli`, `aria.tui`, and `aria.api` are adapters; they may import `aria.core`, `aria.config`, `aria.server`, and `aria.tools`.
+- One deliberate cross-adapter exception: `aria.cli.chat` lazily imports `aria.tui` (the `aria chat` launcher must pick the TUI at runtime). Frontends never import each other's widgets or internals.
 - Lazy imports are allowed only to break a cycle or defer an optional dependency. Add a one-line comment explaining why.
-- Enforce the core rule with a test (extend `src/aria/supervision/tests/test_decoupling.py`).
+- Enforce the core rule with a test (extend `src/aria/core/tests/test_decoupling.py`).
 
 ---
 
@@ -212,7 +212,7 @@ removed. The remaining deliberate exceptions are small:
 
 | Item | Status | Deadline |
 |------|--------|----------|
-| `aria/config/folders.py::Storage` | Legacy worker/tool file storage | Keep while worker outputs use it |
+| `aria/config/folders.py::Storage` | Tool file storage | Keep while tools write there |
 | Untyped helpers in older CLI/config modules | Baseline debt | Do not add new ones; new packages are fully typed |
 | Existing `# noqa` / `# type: ignore` | Each has a reason | Keep the reason when touching |
 

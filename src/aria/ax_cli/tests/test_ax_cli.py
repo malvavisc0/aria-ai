@@ -1,5 +1,8 @@
 """Tests for the AX CLI entry point and command registration."""
 
+from pathlib import Path
+
+import pytest
 from typer.testing import CliRunner
 
 from aria.ax_cli.app import app
@@ -25,7 +28,6 @@ class TestAxCliRegistration:
             "memory",
             "knowledge",
             "dev",
-            "worker",
             "processes",
             "check",
         ):
@@ -68,15 +70,34 @@ class TestAxCliRegistration:
         result = runner.invoke(app, ["dev", "--help"])
         assert result.exit_code == 0
 
-    def test_worker_subcommand_registered(self):
-        """The worker subcommand should be registered."""
+    def test_worker_subcommand_removed(self):
+        """Workers were removed; background jobs use processes."""
         result = runner.invoke(app, ["worker", "--help"])
-        assert result.exit_code == 0
+        assert result.exit_code != 0
 
     def test_processes_subcommand_registered(self):
         """The processes subcommand should be registered."""
         result = runner.invoke(app, ["processes", "--help"])
         assert result.exit_code == 0
+
+    def test_processes_start_defaults_working_dir_to_cwd(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ):
+        """A human starting a process means "run here", not the workspace."""
+        from aria.cli import processes as processes_cli
+
+        calls: dict = {}
+        monkeypatch.setattr(
+            "aria.tools.process.functions.process",
+            lambda **kw: calls.update(kw) or '{"tool": "process", "data": {}}',
+        )
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(
+            processes_cli.app,
+            ["start", "--name", "job", "--command", "sleep 1"],
+        )
+        assert result.exit_code == 0
+        assert calls["working_dir"] == str(tmp_path)
 
     def test_check_subcommand_registered(self):
         """The check subcommand should be registered."""

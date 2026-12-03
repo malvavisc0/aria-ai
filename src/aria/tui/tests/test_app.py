@@ -61,7 +61,9 @@ async def test_tui_mounts_core_widgets() -> None:
     async with app.run_test(size=(80, 24)) as pilot:
         prompt = app.query_one("#prompt", Input)
         assert prompt.has_focus
-        assert not app.query_one("#task-section").display
+        assert not app.query_one("#session-jobs-section").display
+        assert not app.query_one("#status").display  # Idle: no hint row above the box.
+        assert "@path" in str(prompt.placeholder)
         assert not app.query_one("#sidebar").display
         reading = app.query_one("#reading").region
         assert reading.width == 74
@@ -539,3 +541,190 @@ async def test_del_arms_again_when_selection_changes() -> None:
         # Second press targeted a different thread — re-arms instead of deleting.
         assert store.get_conversation(conversation.id) is not None
         assert store.get_conversation(other.id) is not None
+
+
+_LONG_ANSWER = (
+    "A couple of ground rules I hold to: I won't install software or run anything "
+    "needing elevated privileges without you doing it yourself, and I won't invent "
+    "facts. If I claim something about your files or the outside world, it's "
+    "because I checked."
+)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (210, 48)])
+async def test_short_thread_reads_from_the_top_with_a_comfortable_measure(
+    size: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, user, conversation, engine = _fixtures()
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield AnswerDelta(_LONG_ANSWER)
+        yield TurnFinished(
+            request.thread_id, "m", _LONG_ANSWER, metadata={"prompt_tokens": 6100}
+        )
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    async with app.run_test(size=size) as pilot:
+        app.query_one(Input).value = "Who are you?"
+        await pilot.press("enter")
+        if (task := app._turn_task) is not None:
+            await asyncio.wait_for(task, timeout=3)
+        await pilot.pause()
+
+        chat = app.query_one("#chat")
+        prompt = app.query_one(".user-message")
+        # Short threads start under the masthead instead of sinking to the bottom.
+        assert prompt.region.y <= chat.region.y + 1
+        # The prompt band carries its time on the same row; no "You" heading.
+        assert prompt.query_one(".timestamp").region.y == prompt.region.y
+        assert "You" not in [str(label.content) for label in prompt.query(Label)]
+        # Answers have no "◆ Aria" row above them when a prompt precedes them.
+        answer = app.query_one(TurnAnswer)
+        assert not answer.query_one(".turn-heading").display
+        # Prose wraps at a readable width even on a wide terminal.
+        paragraph = answer.answer.query_one("MarkdownParagraph")
+        assert paragraph.region.width <= 100
+        # Idle again: no status row, no writing cursor.
+        assert not app.query_one("#status").display
+        assert not answer.query_one(".writing-cursor").display
+
+
+async def test_session_panel_shows_model_context_tools_and_attention(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    store.append_message(conversation.id, "user", "Earlier")
+    store.append_message(
+        conversation.id,
+        "assistant",
+        "Earlier answer",
+        metadata={"prompt_tokens": 65536},
+    )
+
+    async def snapshot(_: ConversationEngine) -> dict[str, list[Capability]]:
+        return {
+            "Runtime": [
+                Capability("Chat model", Status.LOADED, "Remote / qwen-test"),
+                Capability("Vision", Status.DISABLED, "Image input is off."),
+                Capability("Knowledge hub", Status.ENABLED, "Retrieval is enabled."),
+            ],
+            "Research and files": [
+                Capability("Web search", Status.AVAILABLE, "webserp is on PATH."),
+                Capability("Browser", Status.UNAVAILABLE, "Lightpanda isn't running."),
+                Capability("Office and HTML", Status.AVAILABLE, "MarkItDown."),
+                Capability("PDF conversion", Status.AVAILABLE, "MarkItDown."),
+                Capability("Image OCR", Status.AVAILABLE, "Granite-Docling."),
+                Capability("Audio transcription", Status.DISABLED, "Voice is off."),
+            ],
+            "MCP integrations": [
+                Capability("github", Status.NOT_CHECKED, "Checked on the first turn.")
+            ],
+        }
+
+    monkeypatch.setattr("aria.tui.app.snapshot_capabilities", snapshot)
+    monkeypatch.setattr("aria.tui.app.Vllm.chat_context_size", 131072)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    async with app.run_test(size=(210, 48)) as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        rows = [str(label.content) for label in app.query(Label).filter(".session-row")]
+        text = "\n".join(rows)
+        assert "qwen-test" in str(app.query_one("#session-model", Button).label)
+        assert "context 64k / 128k  ▰▰▰▰▱▱▱▱" in text
+        assert "● Web search" in text and "▲ Browser · not running" in text
+        assert "● Documents" in text and "● Image OCR" in text
+        assert "○ Voice · off" in text
+        assert "◌ github · first turn" in text
+        masthead = str(app.query_one("#model", Button).label)
+        assert "qwen-test" in masthead and "▲ 1" in masthead
+        sidebar = app.query_one("#sidebar").region
+        threads = app.query_one("#threads").region
+        assert app.query_one("#session").region.y < threads.y < sidebar.bottom
+
+
+async def test_finished_background_job_is_announced_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aria.core.jobs import Job
+
+    store, user, conversation, engine = _fixtures()
+    running = [Job("crawl-arxiv", "python crawl.py", True, None, "")]
+    done = [Job("crawl-arxiv", "python crawl.py", False, None, "")]
+    states = iter([running, running, done, done])
+    monkeypatch.setattr("aria.tui.app.list_jobs", lambda: next(states))
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test(size=(210, 48)) as pilot:
+        await pilot.pause()
+        assert app.query_one("#session-jobs-section").display
+        assert "◐ crawl-arxiv" in str(
+            app.query_one("#session-jobs .session-row", Label).content
+        )
+        await app._refresh_jobs()
+        await app._refresh_jobs()
+        await app._refresh_jobs()
+        await pilot.pause()
+        messages = [n.message for n in app._notifications]
+        assert messages == ["crawl-arxiv finished. Ask Aria to read its output."]
+        assert "✓ crawl-arxiv · done" in str(
+            app.query_one("#session-jobs .session-row", Label).content
+        )
+
+
+async def test_jobs_command_reports_when_nothing_runs() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.query_one(Input).value = "/jobs"
+        await pilot.press("enter")
+        status = app.query_one("#status", Static)
+        assert status.display and "No background jobs" in str(status.content)
+
+
+async def test_new_reply_cue_appears_only_when_scrolled_away(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    for index in range(12):
+        store.append_message(conversation.id, "user", f"Question {index}")
+        store.append_message(conversation.id, "assistant", "Answer.\n\n" * 3)
+    streaming = asyncio.Event()
+    more = asyncio.Event()
+    observed = asyncio.Event()
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield AnswerDelta("First words")
+        streaming.set()
+        await more.wait()
+        yield AnswerDelta(" and more words")
+        # Hold the turn open: the cue must be observable while it streams.
+        await observed.wait()
+        yield TurnFinished(request.thread_id, "m", "First words and more words")
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.query_one(Input).value = "Another one"
+        await pilot.press("enter")
+        await asyncio.wait_for(streaming.wait(), timeout=3)
+        cue = app.query_one("#new-reply", Button)
+        assert not cue.display
+        assert app.query(TurnAnswer).last().query_one(".writing-cursor").display
+        chat = app.query_one("#chat", VerticalScroll)
+        chat.release_anchor()
+        chat.scroll_home(animate=False)
+        await pilot.pause()
+        more.set()
+        task = app._turn_task
+        assert task is not None
+        for _ in range(50):
+            if cue.display:
+                break
+            await pilot.pause()
+        # Scrolled away mid-answer, the cue is offered — while still streaming.
+        assert app.query(TurnAnswer).last().query_one(".writing-cursor").display
+        assert cue.display
+        observed.set()
+        await asyncio.wait_for(task, timeout=3)
+        await pilot.pause()
+        assert not cue.display

@@ -1,6 +1,6 @@
 # Aria Tools Inventory
 
-A comprehensive guide to all tools available in the `src/aria/tools` package. Each tool returns JSON-formatted responses. Tools are organized into **categories** managed by a centralized registry, plus a unified `ax` dispatcher that routes to domain tools (web, memory, knowledge, finance, IMDb, HTTP, dev, processes, documents, voice, worker, mcp).
+A comprehensive guide to all tools available in the `src/aria/tools` package. Each tool returns JSON-formatted responses. Tools are organized into **categories** managed by a centralized registry, plus a unified `ax` dispatcher that routes to domain tools (web, memory, knowledge, finance, IMDb, HTTP, dev, processes, documents, voice, mcp).
 
 ## Docstring Convention
 
@@ -13,7 +13,7 @@ All tool function docstrings follow an LLM-friendly format designed to help the 
 - **Returns** — response structure.
 - **Important** — gotchas, constraints, and tips.
 
-This format is consumed by LlamaIndex's `FunctionTool.from_defaults()` which extracts the docstring as the tool description sent to the LLM.
+The model does **not** read these docstrings. The registry (`aria.tools.registry.DESCRIPTIONS`) gives each direct tool a short, plain description, and the `ax` tool uses `AX_DESCRIPTION` (`aria.tools.ax.dispatcher`), which lists every family and the arguments of the most-used commands. Without an explicit description, LlamaIndex would prepend the Python signature to the docstring, which costs tokens and teaches nothing the JSON schema doesn't already say. `src/aria/tools/tests/test_tool_schemas.py` keeps the descriptions short and signature-free.
 
 ---
 
@@ -27,12 +27,11 @@ This format is consumed by LlamaIndex's `FunctionTool.from_defaults()` which ext
 6. [HTTP Tools](#6-http-tools)
 7. [IMDb Tools](#7-imdb-tools)
 8. [Memory Tools](#8-memory-tools)
-9. [Planner Tools](#9-planner-tools)
-10. [Process Tools](#10-process-tools)
-11. [Reasoning Tools](#11-reasoning-tools)
-12. [Search Tools](#12-search-tools)
-13. [Shell Tools](#13-shell-tools)
-14. [ax Dispatcher](#14-ax-dispatcher)
+9. [Process Tools (background jobs)](#9-process-tools-background-jobs)
+10. [Reasoning Tools](#10-reasoning-tools)
+11. [Search Tools](#11-search-tools)
+12. [Shell Tools](#12-shell-tools)
+13. [ax Dispatcher](#13-ax-dispatcher)
 
 ---
 
@@ -137,42 +136,31 @@ Centralized, categorized tool loading. Agents load tools by category through the
 
 ### Categories
 
-The registry exposes three primary categories plus two "lite" variants used by the Aria agent:
+The chat agent loads exactly eight tools from three categories:
 
-| Category | Constant | Used by | Tools |
-|----------|----------|---------|-------|
-| **CORE** | `"core"` | Worker | `plan`, `scratchpad`, `shell` (3 tools) |
-| **FILES** | `"files"` | Worker | `read_file`, `write_file`, `edit_file`, `file_info`, `list_files`, `search_files`, `copy_file` (7 tools) |
-| **AX** | `"ax"` | Aria | Full unified `ax` dispatcher tool |
-| **WORKER_AX** | `"worker_ax"` | Worker | Restricted `ax` dispatcher without memory or worker delegation |
-| **CORE_LITE** | `"core_lite"` | Aria agent | `reasoning`, `shell` (2 tools) |
-| **FILES_LITE** | `"files_lite"` | Aria agent | `read_file`, `write_file`, `edit_file`, `list_files`, `search_files` (5 tools) |
+| Category | Constant | Tools |
+|----------|----------|-------|
+| **CORE_LITE** | `"core_lite"` | `reasoning`, `shell` |
+| **FILES_LITE** | `"files_lite"` | `read_file`, `write_file`, `edit_file`, `list_files`, `search_files` |
+| **AX** | `"ax"` | The unified `ax` dispatcher |
 
-`ALL_CATEGORIES` = `[CORE, FILES, AX]`.
+`ALL_CATEGORIES` = `[CORE_LITE, FILES_LITE, AX]`.
 
-> Domain tools (web, knowledge, finance, IMDb, HTTP, dev, processes, worker) are **not** separate categories anymore — they are all routed through the single `ax` dispatcher (the `AX` category).
-
-### Which agent loads what
-
-| Agent | Categories |
-|-------|------------|
-| Aria agent | `[CORE_LITE, FILES_LITE, AX]` |
-| Worker agent | `[CORE, FILES, AX]` |
+> Domain tools (web, knowledge, finance, IMDb, HTTP, dev, processes, documents, voice, mcp) are **not** separate categories — they are all routed through the single `ax` dispatcher.
 
 ### API
 
 #### `get_tools(categories=None) -> List[FunctionTool]`
 
-Load tools by category. `None` loads `ALL_CATEGORIES`. Deduplicates by name so the same tool is never registered twice when multiple categories are combined.
+Load tools by category. `None` loads `ALL_CATEGORIES`. Deduplicates by name so the same tool is never registered twice.
 
 ```python
-from aria.tools.registry import get_tools, CORE, FILES, AX
+from aria.tools.registry import AX, CORE_LITE, FILES_LITE, get_tools
 
-all_tools = get_tools()
-tools = get_tools([CORE, FILES, AX])
+tools = get_tools([CORE_LITE, FILES_LITE, AX])  # what the Aria agent loads
 ```
 
-Each category has a private loader (e.g. `_get_core_tools()`, `_get_file_tools()`, `_get_ax_tools()`) that lazily imports and wraps with `FunctionTool.from_defaults()`. Browser-backed `ax` commands use async targets.
+Each category has a private loader that lazily imports the tool modules and wraps them with `FunctionTool.from_defaults()`, passing the model-facing description from `DESCRIPTIONS` (or `AX_DESCRIPTION`).
 
 ---
 
@@ -251,13 +239,12 @@ python("Validating module", file="module.py", check_only=True)
 
 ## 5. File Operations
 
-**Package:** `aria.tools.files` -- **Category:** `FILES` (worker) / `FILES_LITE` (Aria agent)
+**Package:** `aria.tools.files` -- **Category:** `FILES_LITE`
 
 | Module | Tools |
 |--------|-------|
-| `unified_read` | `read_file`, `file_info`, `list_files`, `search_files` |
+| `unified_read` | `read_file`, `list_files`, `search_files` |
 | `write_operations` | `write_file`, `edit_file` |
-| `file_management` | `copy_file` |
 
 All paths resolved relative to `BASE_DIR` with security validation.
 
@@ -277,10 +264,6 @@ Read file contents with optional chunking.
 - Otherwise: Chunked read with `has_more`, `next_offset`
 
 **Returns:** JSON with `file_name`, `content`, `lines[]`, `total_lines`, `mode`.
-
-### `file_info(reason, file_name)`
-
-Get file metadata: `exists`, `is_file`, `is_directory`, `size`, `created`, `modified`, `permissions`, `mime_type`. (Worker-only; not in `FILES_LITE`.)
 
 ### `list_files(reason, pattern="*", recursive=False, max_depth=3, max_results=100, path=".")`
 
@@ -325,10 +308,6 @@ edit_file("Adding import", "module.py", offset=2, new_lines=["import os"])
 edit_file("Updating fn", "module.py", offset=2, length=3, new_lines=["def new():"])
 edit_file("Removing code", "module.py", offset=2, length=3)
 ```
-
-### `copy_file(reason, source, destination, overwrite=False)`
-
-Copy a file. Returns `source`, `destination`, `bytes_copied`, `success`. (Worker-only; not in `FILES_LITE`.)
 
 ---
 
@@ -408,8 +387,8 @@ Trivia for a title.
 
 Persistent key-value store across conversations. SQLite-backed. This is the
 long-term memory store (entries survive restarts and conversation
-boundaries). For ephemeral working memory within a task use `scratchpad`
-(`CORE`); for structured execution plans use `plan` (`CORE`).
+boundaries). Notes that only matter within the current task belong in the
+conversation or a workspace file.
 
 > **Renamed family.** This store used to be exposed under the `ax knowledge`
 > family. The `knowledge` family now serves a **different** purpose — see
@@ -469,72 +448,13 @@ The background reindex also runs automatically at startup when enabled.
 
 ---
 
-## 9. Planner Tools
-
-**Package:** `aria.tools.planner` -- **Category:** `CORE` (worker only; not in `CORE_LITE`)
-
-Consolidates 7 previous functions into one. SQLite-backed execution plans.
-
-### `plan(reason, action, task?, steps?, step_id?, status?, result?, description?, after_step_id?, step_ids?, execution_id?, agent_id="default")`
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `reason` | `str` | -- | What and why |
-| `action` | `str` | -- | `create`, `get`, `update`, `add`, `remove`, `replace`, `reorder` |
-| `task` | `str` | `None` | Task description (for `create`) |
-| `steps` | `List[str]` | `None` | Step descriptions (for `create`) |
-| `step_id` | `str` | `None` | Step ID (for `update`/`remove`/`replace`) |
-| `status` | `str` | `None` | `pending`, `in_progress`, `completed`, `failed` |
-| `result` | `str` | `None` | Result message (for `update`) |
-| `description` | `str` | `None` | Step text (for `add`/`replace`) |
-| `after_step_id` | `str` | `None` | Insert position (for `add`) |
-| `step_ids` | `List[str]` | `None` | New order (for `reorder`) |
-| `execution_id` | `str` | `None` | Plan ID (from `create`, required for others) |
-| `agent_id` | `str` | `"default"` | Multi-agent isolation |
-
-| Action | Required | Returns |
-|--------|----------|---------|
-| `create` | `task`, `steps` | `execution_id`, plan data |
-| `get` | `execution_id` | Full plan with statuses |
-| `update` | `execution_id`, `step_id`, `status` | Updated step |
-| `add` | `execution_id`, `description` | New step |
-| `remove` | `execution_id`, `step_id` | Confirmation |
-| `replace` | `execution_id`, `step_id`, `description` | Updated step |
-| `reorder` | `execution_id`, `step_ids` | Reordered steps |
-
-```python
-result = plan(
-    "Planning deploy",
-    action="create",
-    task="Deploy v2.0",
-    steps=["Run tests", "Build image", "Deploy staging", "Deploy prod"],
-)
-
-plan(
-    "Starting tests",
-    action="update",
-    execution_id="abc123",
-    step_id="step_1",
-    status="in_progress",
-)
-
-plan(
-    "Tests passed",
-    action="update",
-    execution_id="abc123",
-    step_id="step_1",
-    status="completed",
-    result="All 42 tests passed",
-)
-```
-
----
-
-## 10. Process Tools
+## 9. Process Tools (background jobs)
 
 **Package:** `aria.tools.process` -- **Routed via:** `ax` (family `processes`)
 
-Background process manager. State is persisted to `data/processes.json` (survives restarts); stdout/stderr are redirected to log files so child processes survive parent exit. Default concurrency limit is 10 (configurable via `ARIA_MAX_PROCESSES`).
+Aria's only background-job mechanism. `start` returns immediately with the job's `name` and PID; the process runs in its own session, so it keeps going after the turn ends and after Aria exits. State is persisted to `~/.aria/processes.json`; stdout/stderr go to log files under `~/.aria/logs/processes/`. Without `working_dir`, jobs start in the Aria workspace, the same default as `shell` and the file tools. Default concurrency limit is 10 (configurable via `ARIA_MAX_PROCESSES`).
+
+The agent reports the job's name and ends its turn instead of polling. The TUI session panel lists running jobs (`◐ name · 7m`), announces when one finishes, and `/jobs` in the REPL lists them. A job that died is shown as exited, because liveness is checked by PID.
 
 ### `process(reason, action, name?, command?, args?, timeout?, working_dir?, env?, use_shell=False, signal_name?)`
 
@@ -580,11 +500,11 @@ process("Stopping", action="stop", name="devserver")
 
 ---
 
-## 11. Reasoning Tools
+## 10. Reasoning Tools
 
-**Package:** `aria.tools.reasoning` + `aria.tools.scratchpad` -- **Category:** `CORE` (worker) / `CORE_LITE` (Aria agent)
+**Package:** `aria.tools.reasoning` -- **Category:** `CORE_LITE`
 
-`reasoning` is a structured analysis tool; `scratchpad` is independent key-value working memory. Both persist across sessions.
+`reasoning` is a structured analysis tool. Sessions persist across restarts.
 
 ### `reasoning(reason, action, content?, cognitive_mode?, reasoning_type?, evidence?, confidence?, on_step?, agent_id="aria")`
 
@@ -634,35 +554,9 @@ reasoning("Quality check", action="evaluate")
 reasoning("Done", action="end")
 ```
 
-### `scratchpad(reason, key, value?, operation="get", agent_id="aria")`
-
-Independent key-value working memory. Persists across sessions.
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `reason` | `str` | -- | Why |
-| `key` | `str` | -- | Key (ignored for `list`) |
-| `value` | `str` | `None` | Value (for `set`) |
-| `operation` | `str` | `"get"` | `get`, `set`, `delete`, `list` |
-| `agent_id` | `str` | `"aria"` | Auto-set |
-
-| Operation | Required | Returns |
-|-----------|----------|---------|
-| `get` | `key` | `key`, `value` |
-| `set` | `key`, `value` | Confirmation |
-| `delete` | `key` | Confirmation (`key="all"` clears everything) |
-| `list` | -- | All keys and values |
-
-```python
-scratchpad("Saving results", key="analysis_v1", value="Option A: 8/10", operation="set")
-scratchpad("Checking", key="analysis_v1")
-scratchpad("Listing all", key="_", operation="list")
-scratchpad("Clearing", key="all", operation="delete")
-```
-
 ---
 
-## 12. Search Tools
+## 11. Search Tools
 
 **Package:** `aria.tools.search` -- **Routed via:** `ax` (family `web`)
 
@@ -740,11 +634,11 @@ Recent news. Returns `articles[{title, publisher, link, publish_time}]`. Max 50 
 
 ---
 
-## 13. Shell Tools
+## 12. Shell Tools
 
-**Package:** `aria.tools.shell` -- **Category:** `CORE` (worker) / `CORE_LITE` (Aria agent)
+**Package:** `aria.tools.shell` -- **Category:** `CORE_LITE`
 
-Execute shell commands with timeout handling, output capture, and security constraints.
+Execute shell commands with timeout handling, output capture, and security constraints. `shell` blocks the turn until the commands exit; anything that should outlive the turn belongs in `ax processes start` (never `&` or `nohup`).
 
 ### `shell(reason, commands, stop_on_error=True, timeout?, working_dir?, env?)`
 
@@ -823,9 +717,9 @@ shell(
 
 ---
 
-## 14. ax Dispatcher
+## 13. ax Dispatcher
 
-**Module:** `aria.tools.ax` -- **Category:** `AX` (loaded by both Aria and Worker agents)
+**Module:** `aria.tools.ax` -- **Category:** `AX`
 
 Unified dispatcher that routes `family`/`command` pairs to native Python functions. Replaces shell-based `ax <family> <command>` calls with direct function dispatch -- same structured JSON responses, zero subprocess overhead. Use `family="help"` to list families, and `family="help"`, `command="lookup"` with `args={"topic": "<family>"}` to fetch a family's detailed on-demand reference.
 
@@ -838,7 +732,7 @@ Unified dispatcher that routes `family`/`command` pairs to native Python functio
 | `command` | `str` | Yes | Subcommand within the family. Use `"help"` to list available commands |
 | `args` | `Dict[str, Any]` | No | Keyword arguments for the target function (excluding `reason`) |
 
-> `reason` is always required and passed by the caller. For families with `inject_action` enabled (`memory`, `processes`, `documents`, `worker`), `action` is set automatically from `command` -- do not pass it in `args`. The dispatcher strips unknown kwargs that the target function does not accept.
+> `reason` is always required and passed by the caller. For families with `inject_action` enabled (`memory`, `processes`, `documents`), `action` is set automatically from `command` -- do not pass it in `args`. Unknown args are not passed to the target; the response carries a `warning` naming the ignored args and the accepted ones, so the model can correct the next call. A wrong-argument `TypeError` becomes an `invalid_args` error with an `accepted_args` list.
 
 ### Command Matrix
 
@@ -852,10 +746,9 @@ Unified dispatcher that routes `family`/`command` pairs to native Python functio
 | `http` | `request` | REST API calls (GET/POST/PUT/DELETE/PATCH). Responses persisted to disk |
 | `dev` | `run` | Execute Python code or file in a sandboxed subprocess |
 | `processes` | `start`, `stop`, `status`, `logs`, `list`, `restart`, `signal` | Manage background processes (dev servers, build watchers, pipelines) |
-| `documents` | `convert`, `status` | Convert office/PDF/HTML to markdown; check the Granite-Docling worker status |
+| `documents` | `convert`, `extract`, `status` | Convert office/PDF/HTML to markdown; OCR images to text; check the Granite-Docling converter |
 | `check` | `extras` | Discover additional CLI tools available in the virtual environment |
-| `worker` | `spawn`, `list`, `status`, `logs`, `cancel`, `clean` | Manage workers; `spawn` requires `prompt`, `expected`, ordered `steps`; terminal results include summary, step counts, and an absolute Markdown report path |
-| `voice` | `transcribe` | Transcribe local audio files to text via the in-process whisper server (requires voice enabled + the Aria runtime running) |
+| `voice` | `transcribe` | Transcribe local audio files to text via the whisper server that starts with the Aria session (requires voice enabled and installed) |
 | `mcp` | `list`, `call` | Discover and invoke Model Context Protocol servers |
 | `help` | *(any)*, `lookup` | List families/commands; `lookup` fetches a family's detailed reference |
 
@@ -868,7 +761,7 @@ URLs directly when `features.mcp.user_servers.enabled` is on.
 
 | Command | Required | Optional |
 |---------|----------|----------|
-| `search` | `query` | `category`, `time_range`, `max_results` |
+| `search` | `query` | `max_results` |
 | `fetch` | `url` | `output`, `convert_to_markdown`, `custom_headers`, `max_size` |
 | `visit` | `url` | -- |
 | `click` | `selector` | -- |
@@ -911,20 +804,16 @@ ax(
     args={"key": "lang", "value": "Python", "tags": ["prefs"]},
 )
 
-# Process management
+# Background job: returns at once; report the name and end the turn
 ax(
-    reason="Start dev server",
+    reason="Long crawl the user asked to run in the background",
     family="processes",
     command="start",
-    args={"name": "dev", "command": "python", "args": ["-m", "http.server"]},
-)
-
-# Spawn a worker
-ax(
-    reason="Delegate research",
-    family="worker",
-    command="spawn",
-    args={"prompt": "...", "expected": "report.md", "steps": ["...", "..."]},
+    args={
+        "name": "crawl-arxiv",
+        "command": "python crawl.py --out results.jsonl",
+        "use_shell": True,
+    },
 )
 
 # Discover available CLI tools
@@ -949,7 +838,7 @@ ax(
 | `unknown_family` | Invalid family name. Lists available families. |
 | `unknown_command` | Invalid command for the family. Lists available commands. |
 | `import_error` | Could not load the target module. |
-| `invalid_args` | Wrong arguments passed to the target function. |
+| `invalid_args` | Wrong arguments passed to the target function. Includes `accepted_args`. |
 | `dispatch_error` | `AxDispatchError` raised by the target. |
 | `execution_error` | Runtime error in the target function. |
 
@@ -976,16 +865,12 @@ The `aria` CLI mirrors several `ax` families as `aria web ...` subcommands:
 | Task | Tool / ax command |
 |------|-------------------|
 | Think through a problem | `reasoning` |
-| Store working notes | `scratchpad` |
-| Create execution plan | `plan` (worker only) |
 | Run shell commands | `shell` |
 | Read a file | `read_file` |
 | Write/create a file | `write_file` |
 | Edit lines in a file | `edit_file` |
-| Get file metadata | `file_info` (worker only) |
 | List directory contents | `list_files` |
 | Search files by name/content | `search_files` |
-| Copy a file | `copy_file` (worker only) |
 | Search the web | `ax web search` |
 | Visit a website (render JS) | `ax web visit` |
 | Click a web element | `ax web click` |
@@ -995,7 +880,8 @@ The `aria` CLI mirrors several `ax` families as `aria web ...` subcommands:
 | Get a YouTube transcript | `ax web youtube` |
 | Run Python code | `ax dev run` |
 | Make HTTP requests | `ax http request` |
-| Manage background processes | `ax processes <action>` |
+| Run a background job | `ax processes start` |
+| Check / stop a background job | `ax processes status` / `logs` / `stop` |
 | Get stock prices | `ax finance stock` |
 | Get company info | `ax finance company` |
 | Get ticker news | `ax finance news` |
@@ -1008,9 +894,9 @@ The `aria` CLI mirrors several `ax` families as `aria web ...` subcommands:
 | Get movie trivia | `ax imdb trivia` |
 | Persistent memory | `ax memory <action>` |
 | Reindex knowledge hub | `ax knowledge reindex` |
-| Spawn a background worker | `ax worker spawn` |
 | Discover extra CLI tools | `ax check extras` |
 | Convert office/PDF to markdown | `ax documents convert` |
-| Check Granite-Docling worker | `ax documents status` |
+| OCR an image to text | `ax documents extract` |
+| Check Granite-Docling converter | `ax documents status` |
 | List MCP servers | `ax mcp list` |
 | Call an MCP tool | `ax mcp call` |

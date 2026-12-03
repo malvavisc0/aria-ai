@@ -197,7 +197,7 @@ class McpRegistry:
 
     The engine creates a registry per thread and sets it as the current
     registry around each turn, so tool calls can resolve sessions without
-    any UI framework state. Worker processes never inherit a registry.
+    any UI framework state. Background processes never inherit a registry.
     """
 
     def __init__(self, servers: Sequence[McpServerConfig] | None = None) -> None:

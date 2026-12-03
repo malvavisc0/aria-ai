@@ -8,9 +8,12 @@ import time
 
 import pytest
 
+from aria.core.jobs import list_jobs
 from aria.tools.process import process
 from aria.tools.process.state import (
+    _LOG_DIR,
     _STATE_FILE,
+    _TOMBSTONE_SECONDS,
     _cleanup_logs,
     _load_processes,
     _save_processes,
@@ -494,3 +497,74 @@ class TestProcessNewFeatures:
         result = process("Get logs", action="logs", name="persist_test")
         logs_data = json.loads(result)
         assert "persistent output" in logs_data["data"]["stdout"]
+
+
+class TestFinishedProcessPruning:
+    """Exited processes leave a tombstone, then get pruned with their logs."""
+
+    def _dead_entry(self) -> dict:
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        pid = child.pid
+        child.wait()  # Reaped: the pid is gone for good.
+        return {
+            "pid": pid,
+            "command": "pass",
+            "started_at": "2026-12-03T00:00:00+00:00",
+        }
+
+    def test_dead_process_is_stamped_then_pruned_after_grace(self):
+        _save_processes({"gone": self._dead_entry()})
+        entries = _load_processes()
+        # First sight: the entry stays listed as a tombstone with a stamp.
+        assert "gone" in entries
+        assert isinstance(entries["gone"]["exited_at"], float)
+
+        # Once the stamp is older than the grace period, the entry is gone.
+        entries["gone"]["exited_at"] = time.time() - _TOMBSTONE_SECONDS - 1
+        _save_processes(entries)
+        assert _load_processes() == {}
+
+    def test_pruning_removes_the_log_files(self):
+        entry = self._dead_entry()
+        entry["stdout_log"] = str(_LOG_DIR / "gone.log")
+        entry["stderr_log"] = str(_LOG_DIR / "gone.err")
+        _LOG_DIR.mkdir(parents=True, exist_ok=True)
+        for suffix in (".log", ".err"):
+            (_LOG_DIR / f"gone{suffix}").write_text("output")
+        _save_processes({"gone": entry})
+
+        stamped = _load_processes()
+        stamped["gone"]["exited_at"] = time.time() - _TOMBSTONE_SECONDS - 1
+        _save_processes(stamped)
+
+        assert _load_processes() == {}
+        for suffix in (".log", ".err"):
+            assert not (_LOG_DIR / f"gone{suffix}").exists()
+
+    def test_running_processes_are_left_alone(self):
+        sleeper = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"]
+        )
+        try:
+            _save_processes(
+                {
+                    "live": {
+                        "pid": sleeper.pid,
+                        "command": "sleep",
+                        "started_at": "2026-12-03T00:00:00+00:00",
+                    }
+                }
+            )
+            entries = _load_processes()
+            assert "live" in entries
+            assert "exited_at" not in entries["live"]
+        finally:
+            sleeper.terminate()
+            sleeper.wait()
+
+    def test_state_prune_keeps_jobs_the_tui_still_shows(self):
+        """list_jobs shows a recently finished job as done, not running."""
+        _save_processes({"gone": self._dead_entry()})
+        jobs = list_jobs()
+        assert [job.name for job in jobs] == ["gone"]
+        assert not jobs[0].running

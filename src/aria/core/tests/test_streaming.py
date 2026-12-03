@@ -1,0 +1,135 @@
+"""Plain-word step labels and usage capture for streamed turns."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from llama_index.core.agent.workflow import AgentStream, ToolCall
+
+from aria.core.streaming import (
+    StreamAccumulator,
+    _record_usage,
+    _step_label,
+    stream_agent_response,
+)
+
+
+def _call(tool: str, **kwargs: Any) -> ToolCall:
+    return ToolCall(tool_name=tool, tool_kwargs=kwargs, tool_id="t1")
+
+
+@pytest.mark.parametrize(
+    ("call", "label"),
+    [
+        (
+            _call(
+                "ax",
+                reason="find recent work",
+                family="web",
+                command="search",
+                args={"query": "solid-state battery 2026"},
+            ),
+            'Searched the web — "solid-state battery 2026"',
+        ),
+        (
+            _call(
+                "ax",
+                reason="read it",
+                family="web",
+                command="fetch",
+                args={"url": "https://example.org/a"},
+            ),
+            "Read a page — https://example.org/a",
+        ),
+        (
+            _call(
+                "ax",
+                reason="r",
+                family="documents",
+                command="convert",
+                args={"file_name": "/home/me/papers/cell-yield.pdf"},
+            ),
+            "Converted a document — cell-yield.pdf",
+        ),
+        (
+            _call(
+                "ax",
+                reason="r",
+                family="processes",
+                command="start",
+                args={"name": "crawl-arxiv", "command": "python crawl.py"},
+            ),
+            "Started a background job — crawl-arxiv",
+        ),
+        (
+            _call("ax", reason="r", family="imdb", command="movie", args={}),
+            "Looked up film data",
+        ),
+        (
+            _call("read_file", reason="r", file_name="/tmp/notes.md"),
+            "Read a file — notes.md",
+        ),
+        (_call("shell", reason="r", commands="ls -la"), 'Ran a command — "ls -la"'),
+        (_call("reasoning", reason="weigh", action="step"), "Thought it through"),
+    ],
+)
+def test_step_labels_say_what_happened_in_plain_words(call: ToolCall, label: str):
+    assert _step_label(call) == label
+
+
+def test_unknown_shapes_fall_back_to_reason_then_tool_name():
+    assert (
+        _step_label(_call("ax", reason='"Check the thing"', family="nope", command="x"))
+        == "Check the thing"
+    )
+    assert _step_label(_call("mystery")) == "mystery"
+
+
+def test_long_details_are_shortened():
+    label = _step_label(
+        _call(
+            "ax", reason="r", family="web", command="search", args={"query": "x" * 200}
+        )
+    )
+    assert len(label) == 72 and label.endswith("…")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"usage": {"prompt_tokens": 6100, "completion_tokens": 412}},
+        SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=6100, completion_tokens=412)
+        ),
+    ],
+)
+def test_usage_chunk_is_recorded(raw: object):
+    accumulator = StreamAccumulator()
+    _record_usage(accumulator, {"usage": None})
+    _record_usage(accumulator, raw)
+    assert (accumulator.prompt_tokens, accumulator.completion_tokens) == (6100, 412)
+
+
+async def test_stream_keeps_the_last_reported_usage():
+    class Handler:
+        async def stream_events(self):
+            for prompt in (5000, 6100):
+                yield AgentStream(
+                    delta="hi",
+                    response="hi",
+                    current_agent_name="aria",
+                    tool_calls=[],
+                    raw={"usage": {"prompt_tokens": prompt, "completion_tokens": 9}},
+                )
+
+        def __await__(self):
+            async def done():
+                return SimpleNamespace(response=SimpleNamespace(content="hihi"))
+
+            return done().__await__()
+
+    accumulator = StreamAccumulator()
+    events = [event async for event in stream_agent_response(Handler(), accumulator)]
+    assert events and accumulator.prompt_tokens == 6100

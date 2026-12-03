@@ -104,8 +104,8 @@ removes log sinks. The CLI and API both call these functions.
 ├── logs/           runtime logs
 ├── models/         model files
 ├── db/             aria.db + chromadb
-├── storage/        worker/tool file storage
-└── workers/        worker state
+├── storage/        tool file storage
+└── processes.json  background jobs started with ax processes
 ```
 
 ## Troubleshooting
@@ -123,4 +123,4 @@ removes log sinks. The CLI and API both call these functions.
 | CLI | Purpose |
 |:----|:--------|
 | `aria` | Assistant (`chat`, `ask`, `threads`) + management |
-| `ax` | Agent-facing tool dispatcher (web, memory, knowledge, dev, worker, …) |
+| `ax` | Agent-facing tool dispatcher (web, memory, knowledge, dev, processes, …) |

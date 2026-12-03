@@ -145,12 +145,6 @@ def _extras():
     return get_venv_extras_json
 
 
-def _worker():
-    from aria.tools.worker.functions import worker
-
-    return worker
-
-
 def _documents_convert():
     from aria.tools.documents.functions import convert
 

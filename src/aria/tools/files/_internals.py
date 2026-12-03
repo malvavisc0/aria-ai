@@ -264,27 +264,3 @@ def _create_backup(file_path: Path) -> Path | None:
     except Exception as exc:
         logger.warning(f"Failed to create backup for {file_path}: {exc}")
         return None
-
-
-def validate_and_resolve_two_files(
-    source: str, dest: str, dest_must_exist: bool = False
-) -> tuple[Path, Path]:
-    """Validate and resolve two file paths (for copy, rename operations).
-
-    Args:
-        source: Source file name
-        dest: Destination file name
-        dest_must_exist: Whether destination must exist
-
-    Returns:
-        Tuple of (source_path, dest_path)
-
-    Raises:
-        FileSecurityError: If validation fails
-        FileOperationError: If files don't exist as required
-    """
-    _validate_inputs(source)
-    _validate_inputs(dest)
-    source_path = _secure_resolve_path(source)
-    dest_path = _secure_resolve_path(dest, check_exists=dest_must_exist)
-    return source_path, dest_path

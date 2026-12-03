@@ -119,6 +119,9 @@ class TurnAnswer(Vertical):
         )
         self.activity.display = False
         self.answer = NotebookMarkdown(parser_factory=self._parser, open_links=False)
+        # A quiet block cursor while words are still arriving.
+        self._cursor = Static("▍", classes="writing-cursor")
+        self._cursor.display = False
         self._evidence = Button(classes="quiet-button evidence-button")
         self._evidence.display = False
 
@@ -126,7 +129,13 @@ class TurnAnswer(Vertical):
         yield self._heading
         yield self.activity
         yield self.answer
+        yield self._cursor
         yield self._evidence
+
+    async def write(self, text: str) -> None:
+        """Append streamed answer text and show the writing cursor."""
+        self._cursor.display = True
+        await self.answer.append(text)
 
     async def think(self) -> None:
         """Reveal the activity area with a reasoning marker, at most once.
@@ -216,6 +225,7 @@ class TurnAnswer(Vertical):
                 finished, for cancelled or failed turns.
         """
         self._end_activity(interrupted=interrupted)
+        self._cursor.display = False
         sources = self.sources
         if sources:
             text = text.removesuffix(sources_footer([item.name for item in sources]))

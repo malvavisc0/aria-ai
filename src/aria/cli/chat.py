@@ -34,7 +34,6 @@ from aria.core.events import (
     TurnFailed,
     TurnFinished,
     TurnRequest,
-    WorkerUpdate,
 )
 from aria.core.lifecycle import StartupError, shutdown, startup
 from aria.core.state import get_state
@@ -44,7 +43,6 @@ from aria.core.store.store import (
     LegacyDatabaseError,
     UserRecord,
 )
-from aria.core.workers import worker_ids
 
 console = Console()
 status_console = Console(stderr=True)
@@ -143,13 +141,6 @@ class _Renderer:
             artifact = event.artifact
             detail = artifact.path or artifact.url or ""
             status_console.print(f"[cyan]◆[/cyan] {artifact.name} [dim]{detail}[/dim]")
-            return
-
-        if isinstance(event, WorkerUpdate):
-            view = event.view
-            status_console.print(
-                f"[dim]task {view.worker_id}: {view.worker_status}[/dim]"
-            )
             return
 
         if isinstance(event, ThreadRenamed):
@@ -305,23 +296,17 @@ def _print_thread_list(store: ConversationStore, user: UserRecord) -> None:
     console.print(table)
 
 
-def _print_tasks(thread_id: str) -> None:
-    # Lazy: supervision snapshots read worker files; defer until asked.
-    from aria.supervision.snapshot import load_worker_view
+def _print_jobs() -> None:
+    from aria.core.jobs import elapsed, list_jobs
 
-    ids = worker_ids(thread_id)
-    if not ids:
-        console.print("[dim]No active tasks.[/dim]")
+    jobs = list_jobs()
+    if not jobs:
+        console.print("[dim]No background jobs.[/dim]")
         return
-    for worker_id in ids:
-        view = load_worker_view(worker_id)
-        if view is None:
-            console.print(f"[dim]{worker_id}: unavailable[/dim]")
-            continue
-        done = sum(1 for step in view.steps if step.status == "completed")
+    for job in jobs:
+        state = "[cyan]running[/cyan]" if job.running else "[dim]exited[/dim]"
         console.print(
-            f"[cyan]{worker_id}[/cyan] {view.worker_status} "
-            f"{done}/{len(view.steps)} · {view.task}"
+            f"{state} [bold]{job.name}[/bold] {elapsed(job)} [dim]{job.command}[/dim]"
         )
 
 
@@ -334,7 +319,7 @@ def _chat_help() -> None:
         "  /attach <path>    attach a file to the next turn\n"
         "  /knowledge        ground the next turn in the knowledge hub\n"
         "  /enhance          enhance the next prompt\n"
-        "  /tasks            show active worker tasks\n"
+        "  /jobs             list background jobs\n"
         "  /quit             exit\n"
         "  /help             show this help"
     )
@@ -450,8 +435,8 @@ async def _chat_loop(
                     enhance_next = True
                     console.print("[dim]prompt enhancement on for next turn[/dim]")
                     continue
-                if command == "/tasks":
-                    await asyncio.to_thread(_print_tasks, conversation.id)
+                if command == "/jobs":
+                    await asyncio.to_thread(_print_jobs)
                     continue
                 console.print(f"[red]unknown command: {command}[/red]")
                 continue

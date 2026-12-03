@@ -75,11 +75,11 @@ def _transcript_dir() -> Path:
 async def transcribe(reason: Reason, file: str) -> str:
     """Transcribe a local audio file to text via the in-process whisper server.
 
-    Requires the web UI to be running (the whisper server starts with it).
-    ``.wav`` files are read directly; other formats are converted in-memory
-    via ffmpeg. Short transcripts return ``text`` inline; long ones (>2000
-    chars) are persisted to ``workspace/transcripts/`` and returned as a
-    file path.
+    The whisper server starts with the Aria session when voice is enabled
+    and installed. ``.wav`` files are read directly; other formats are
+    converted in-memory via ffmpeg. Short transcripts return ``text``
+    inline; long ones (>2000 chars) are persisted to
+    ``workspace/transcripts/`` and returned as a file path.
 
     Args:
         reason: Why you are transcribing this file.
@@ -97,12 +97,12 @@ async def transcribe(reason: Reason, file: str) -> str:
             reason=reason,
             code="stt_unavailable",
             message=(
-                "The whisper server is not running in this process "
-                "(voice disabled or web UI not started)."
+                "The whisper server is not running in this session "
+                "(voice is disabled, not installed, or failed to start)."
             ),
             how_to_fix=(
-                "Run 'aria voice status' via shell to check the setup, then "
-                "start the web UI, which launches the whisper server."
+                "Tell the user to run 'aria voice status'; if voice is off or "
+                "missing, they can enable it and restart Aria."
             ),
         )
     try:

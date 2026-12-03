@@ -100,6 +100,12 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 | `restart` | `name` | `timeout`, `working_dir`, `env`, `use_shell` |
 | `signal` | `name`, `signal_name` | — |
 
+> **Background jobs.** `start` returns at once with the process `name` and PID; the process keeps running after your reply and after Aria exits. Pass a whole command line with `use_shell: true` (pipes, redirects, `&&`), or a binary in `command` plus a list in `args`. `status` reports `running` or `exited`; `logs` returns the last 10 KB of stdout/stderr. Tell the user the name and how to check it, then stop — never poll `status` or `logs` in a loop.
+>
+> ```json
+> {"reason": "Long crawl the user asked to run in the background", "family": "processes", "command": "start", "args": {"name": "crawl-arxiv", "command": "python crawl.py --out results.jsonl", "use_shell": true, "working_dir": "/home/me/.aria/workspace"}}
+> ```
+
 ## documents
 
 | Command | Required | Optional |
@@ -119,17 +125,6 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 | `extras` | — | `filter_term` |
 
 > **CLI-only commands:** `check` only supports `extras` via the structured `ax()` tool call. Commands like `check instructions` or `check preflight` do not exist in the dispatch table and will always return `unknown_command` if called that way — invoke them as literal CLI strings via `shell` instead (see Resolution Order, step 5).
-
-## worker
-
-| Command | Required | Optional |
-|---------|----------|----------|
-| `spawn` | `prompt`, `expected`, `steps` | `instructions`, `output_dir`, `thread_id` |
-| `list` | — | `thread_id` |
-| `status` | `worker_id` | — |
-| `logs` | `worker_id` | `tail` |
-| `cancel` | `worker_id` | — |
-| `clean` | — | `days` |
 
 ## mcp
 
@@ -152,4 +147,4 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 |---------|----------|----------|
 | `transcribe` | `file` | — |
 
-> **In-process speech-to-text** via the whisper server that runs with the web UI — no shell needed. `stt_unavailable` when voice is disabled or the web UI is not running (check `aria voice status` via shell). `.wav` files are read directly; other formats are converted in-memory via ffmpeg (`ffmpeg_missing` if the system binary is absent). Short transcripts return `text` inline; longer ones (>2000 chars) are persisted to `workspace/transcripts/` — read them with `read_file`. An empty `text` means no speech was detected.
+> **In-process speech-to-text** via the whisper server that starts with the Aria session — no shell needed. `stt_unavailable` means voice is disabled, not installed, or failed to start; tell the user to run `aria voice status`. `.wav` files are read directly; other formats are converted in-memory via ffmpeg (`ffmpeg_missing` if the system binary is absent). Short transcripts return `text` inline; longer ones (>2000 chars) are persisted to `workspace/transcripts/` — read them with `read_file`. An empty `text` means no speech was detected.

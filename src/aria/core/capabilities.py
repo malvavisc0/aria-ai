@@ -14,6 +14,7 @@ from llama_index.core.tools import BaseTool
 from aria.config.folders import Bin
 from aria.config.pdf import Pdf
 from aria.config.services import KnowledgeHub, Lightpanda, Vllm, Voice
+from aria.core.jobs import list_jobs
 from aria.core.mcp import McpStatus
 from aria.core.state import _state
 from aria.server.voice import get_whisper_manager
@@ -37,6 +38,8 @@ class Status(StrEnum):
     NOT_CHECKED = "Not checked"
     CHECKING = "Checking"
     CONNECTED = "Connected"
+    RUNNING = "Running"
+    EXITED = "Exited"
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +71,7 @@ def _research_tools(has_dispatcher: bool) -> list[Capability]:
     docling = shutil.which(str(Bin.path / "docling")) is not None
     backend = Pdf.backend
     if backend in ("auto", "granite-docling") and docling:
-        detail = "Granite-Docling; the worker loads on demand."
+        detail = "Granite-Docling; the converter loads on demand."
         if backend == "auto" and markitdown:
             detail = "Tries Granite-Docling first, then MarkItDown."
         pdf = (Status.AVAILABLE, detail)
@@ -246,9 +249,26 @@ async def snapshot_capabilities(
                 "Tool families", Status.REGISTERED, ", ".join(registered_families())
             )
         )
-    return {
+    groups = {
         "Runtime": session,
         "Research and files": await asyncio.to_thread(_research_tools, has_dispatcher),
         "MCP integrations": integrations,
         "Agent tools": agent_tools,
     }
+    # Listed only once Aria has started a job; an empty section is noise.
+    if jobs := await asyncio.to_thread(_jobs):
+        groups["Background jobs"] = jobs
+    return groups
+
+
+def _jobs() -> list[Capability]:
+    return [
+        Capability(
+            job.name,
+            Status.RUNNING if job.running else Status.EXITED,
+            f"{job.command}  ·  log {job.stdout_log}"
+            if job.stdout_log
+            else job.command,
+        )
+        for job in list_jobs()[:8]
+    ]

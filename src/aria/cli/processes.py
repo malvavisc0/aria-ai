@@ -34,7 +34,10 @@ def start_cmd(
         None, "--timeout", "-t", help="Auto-kill timeout in seconds"
     ),
     working_dir: str | None = typer.Option(
-        None, "--working-dir", "-w", help="Working directory for the process"
+        None,
+        "--working-dir",
+        "-w",
+        help="Working directory for the process (default: current directory)",
     ),
     env: list[str] | None = typer.Option(
         None,
@@ -50,8 +53,12 @@ def start_cmd(
     ),
 ):
     """Start a new background process."""
+    from pathlib import Path
+
     from aria.tools.process.functions import process
 
+    # The agent's default working_dir is the Aria workspace; a human
+    # typing this command almost always means "here".
     env_dict = _parse_env(env)
     result = process(
         reason="CLI process start",
@@ -60,7 +67,7 @@ def start_cmd(
         command=command,
         args=args,
         timeout=timeout,
-        working_dir=working_dir,
+        working_dir=working_dir or str(Path.cwd()),
         env=env_dict,
         use_shell=use_shell,
     )
