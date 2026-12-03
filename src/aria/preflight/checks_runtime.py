@@ -67,11 +67,11 @@ def _check_memory_db(checks: list[CheckResult]) -> None:
 
 
 def _check_tool_loading(checks: list[CheckResult]) -> None:
-    """Check that core + file tools load correctly."""
+    """Check that the chat agent's tools load correctly."""
     try:
-        from aria.tools.registry import CORE, FILES, get_tools
+        from aria.tools.registry import get_tools
 
-        tools = get_tools([CORE, FILES])
+        tools = get_tools()
         checks.append(
             CheckResult(
                 name="Tool loading",

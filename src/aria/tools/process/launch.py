@@ -45,10 +45,16 @@ def _is_command_blocked(command: str) -> bool:
 
 
 def _resolve_working_dir(working_dir: str | None) -> Path:
-    """Resolve and validate working directory."""
+    """Resolve and validate working directory (default: the Aria workspace).
+
+    Matches the shell and file tools, so a job started without
+    ``working_dir`` writes where the agent will look for its output.
+    """
     if working_dir is None:
-        return Path.cwd()
-    path = Path(working_dir).resolve()
+        from aria.tools.constants import BASE_DIR
+
+        return BASE_DIR
+    path = Path(working_dir).expanduser().resolve()
     if not path.exists():
         raise FileNotFoundError(f"Working directory does not exist: {working_dir}")
     if not path.is_dir():

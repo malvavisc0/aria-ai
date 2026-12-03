@@ -57,18 +57,15 @@ class TestCheckInstructions:
     """Test the ``aria check instructions`` subcommand."""
 
     @patch("aria.agents.prompt_enhancer.PromptEnhancerAgent.get_instructions")
-    @patch("aria.agents.worker.WorkerAgent.get_instructions")
     @patch("aria.agents.aria.ChatterAgent.get_instructions")
-    def test_instructions_all_agents(self, mock_aria, mock_worker, mock_pe):
+    def test_instructions_all_agents(self, mock_aria, mock_pe):
         """Should display instructions for all agents when no filter given."""
         mock_aria.return_value = "# Aria instructions"
-        mock_worker.return_value = "# Worker instructions"
         mock_pe.return_value = "# PE instructions"
 
         result = runner.invoke(app, ["instructions"])
         assert result.exit_code == 0
         mock_aria.assert_called_once()
-        mock_worker.assert_called_once()
         mock_pe.assert_called_once()
 
     @patch("aria.agents.aria.ChatterAgent.get_instructions")
@@ -80,14 +77,14 @@ class TestCheckInstructions:
         assert result.exit_code == 0
         mock_aria.assert_called_once()
 
-    @patch("aria.agents.worker.WorkerAgent.get_instructions")
-    def test_instructions_short_flag(self, mock_worker):
+    @patch("aria.agents.aria.ChatterAgent.get_instructions")
+    def test_instructions_short_flag(self, mock_aria):
         """Should accept -a as short flag for --agent."""
-        mock_worker.return_value = "# Worker instructions"
+        mock_aria.return_value = "# Aria instructions"
 
-        result = runner.invoke(app, ["instructions", "-a", "worker"])
+        result = runner.invoke(app, ["instructions", "-a", "aria"])
         assert result.exit_code == 0
-        mock_worker.assert_called_once()
+        mock_aria.assert_called_once()
 
     def test_instructions_unknown_agent(self):
         """Should exit with error for unknown agent name."""
@@ -124,15 +121,20 @@ class TestCheckInstructions:
         assert "Base prompt" in result.output
         assert "Date: Jan 1st 2026" in result.output
 
-    @patch("aria.agents.worker.WorkerAgent.get_instructions")
-    def test_instructions_uses_agent_class(self, mock_worker):
+    @patch("aria.agents.aria.ChatterAgent.get_instructions")
+    def test_instructions_uses_agent_class(self, mock_aria):
         """Should call get_instructions on the agent class."""
-        mock_worker.return_value = "# Worker prompt"
+        mock_aria.return_value = "# Aria prompt"
 
-        result = runner.invoke(app, ["instructions", "--agent", "worker", "--raw"])
+        result = runner.invoke(app, ["instructions", "--agent", "aria", "--raw"])
         assert result.exit_code == 0
-        mock_worker.assert_called_once()
-        assert "Worker prompt" in result.output
+        mock_aria.assert_called_once()
+        assert "Aria prompt" in result.output
+
+    def test_worker_agent_is_gone(self):
+        result = runner.invoke(app, ["instructions", "--agent", "worker"])
+        assert result.exit_code == 1
+        assert "Unknown agent" in result.output
 
     @patch("aria.agents.prompt_enhancer.PromptEnhancerAgent.get_instructions")
     def test_instructions_prompt_enhancer_uses_agent_class(self, mock_pe):

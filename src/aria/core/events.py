@@ -8,12 +8,7 @@ hashing with ``field(hash=False)`` so the events remain hashable.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    # Type-only: keeps the supervision import off every frontend's runtime
-    # import path; the event just carries the instance through.
-    from aria.supervision.snapshot import WorkerView
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -89,11 +84,6 @@ class ArtifactCreated:
 
 
 @dataclass(frozen=True)
-class WorkerUpdate:
-    view: WorkerView
-
-
-@dataclass(frozen=True)
 class ThreadRenamed:
     thread_id: str
     title: str
@@ -124,7 +114,6 @@ TurnEvent = (
     | ToolCallStarted
     | ToolCallFinished
     | ArtifactCreated
-    | WorkerUpdate
     | ThreadRenamed
     | TurnFinished
     | TurnFailed

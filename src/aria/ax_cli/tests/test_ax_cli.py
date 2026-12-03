@@ -25,7 +25,6 @@ class TestAxCliRegistration:
             "memory",
             "knowledge",
             "dev",
-            "worker",
             "processes",
             "check",
         ):
@@ -68,10 +67,10 @@ class TestAxCliRegistration:
         result = runner.invoke(app, ["dev", "--help"])
         assert result.exit_code == 0
 
-    def test_worker_subcommand_registered(self):
-        """The worker subcommand should be registered."""
+    def test_worker_subcommand_removed(self):
+        """Workers were removed; background jobs use processes."""
         result = runner.invoke(app, ["worker", "--help"])
-        assert result.exit_code == 0
+        assert result.exit_code != 0
 
     def test_processes_subcommand_registered(self):
         """The processes subcommand should be registered."""

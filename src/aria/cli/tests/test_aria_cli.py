@@ -40,7 +40,6 @@ class TestAriaCliRegistration:
             "memory",
             "knowledge",
             "dev",
-            "worker",
             "processes",
             "check",
         ):

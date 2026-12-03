@@ -1,7 +1,7 @@
 """AX CLI — Agent Experience command-line interface.
 
 A stripped-down CLI exposing only agent-facing commands:
-web, knowledge, dev, worker, processes, and check.
+web, memory, knowledge, dev, processes, and check.
 
 Human management commands (users, server, config, system, models, vllm,
 lightpanda) are only available through the full ``aria`` CLI.

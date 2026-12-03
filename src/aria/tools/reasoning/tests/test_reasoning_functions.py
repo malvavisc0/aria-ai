@@ -6,7 +6,6 @@ import pytest
 
 from aria.tools.reasoning import reasoning, registry
 from aria.tools.reasoning.database import ReasoningDatabase
-from aria.tools.scratchpad import scratchpad
 
 
 @pytest.fixture
@@ -151,42 +150,6 @@ def test_add_reflection_with_session(test_agent_id, test_db):
     reasoning("Testing reason", action="end", agent_id=test_agent_id)
 
 
-def test_scratchpad_with_session(test_agent_id, test_db):
-    """Test using scratchpad after starting session."""
-    reasoning("Testing reasoning", action="start", agent_id=test_agent_id)
-
-    # Set a value
-    result = _result(
-        scratchpad(
-            "Testing reason",
-            "key1",
-            agent_id=test_agent_id,
-            value="value1",
-            operation="set",
-        )
-    )
-    assert result["status"] == "success"
-    assert result["data"]["tool"] == "set"
-    assert result["data"]["key"] == "key1"
-    assert result["data"]["value"] == "value1"
-
-    # Get the value
-    result = _result(
-        scratchpad(
-            "Testing reason",
-            "key1",
-            agent_id=test_agent_id,
-            operation="get",
-        )
-    )
-    assert result["status"] == "success"
-    assert result["data"]["tool"] == "get"
-    assert result["data"]["value"] == "value1"
-
-    # Clean up
-    reasoning("Testing reason", action="end", agent_id=test_agent_id)
-
-
 def test_evaluate_without_session(test_agent_id, test_db):
     """Test that evaluating without session raises error."""
     result = _result(
@@ -303,15 +266,6 @@ def test_full_workflow(test_agent_id, test_db):
         agent_id=test_agent_id,
     )
 
-    # Use scratchpad
-    scratchpad(
-        "Testing reason",
-        "hypothesis",
-        agent_id=test_agent_id,
-        value="Auth token issue",
-        operation="set",
-    )
-
     # Evaluate
     result = _result(
         reasoning("Testing reason", action="evaluate", agent_id=test_agent_id)
@@ -397,13 +351,6 @@ def test_persistence_across_restart(test_agent_id, test_db):
         content="Reflection 1",
         agent_id=test_agent_id,
     )
-    scratchpad(
-        "Testing reason",
-        "key1",
-        agent_id=test_agent_id,
-        value="value1",
-        operation="set",
-    )
 
     # Simulate restart boundary: registry is DB-backed (no in-memory cache)
 
@@ -414,18 +361,6 @@ def test_persistence_across_restart(test_agent_id, test_db):
     assert summary["status"] == "success"
     assert summary["data"]["steps_count"] == 1
     assert summary["data"]["reflections_count"] == 1
-
-    # Verify scratchpad persisted
-    result = _result(
-        scratchpad(
-            "Testing reason",
-            "key1",
-            agent_id=test_agent_id,
-            operation="get",
-        )
-    )
-    assert result["status"] == "success"
-    assert result["data"]["value"] == "value1"
 
     # Clean up
     reasoning("Testing reason", action="end", agent_id=test_agent_id)
@@ -468,15 +403,6 @@ def test_session_data_integrity(test_agent_id, test_db):
         on_step=1,
     )
 
-    # Add scratchpad items (now stored independently of reasoning sessions)
-    scratchpad(
-        "Testing reason",
-        "hypothesis",
-        agent_id=test_agent_id,
-        value="Test hypothesis",
-        operation="set",
-    )
-
     # DB-backed lookup should still load persisted session data
 
     # Verify reasoning data is intact
@@ -486,20 +412,7 @@ def test_session_data_integrity(test_agent_id, test_db):
     assert summary["status"] == "success"
     assert summary["data"]["steps_count"] == 2
     assert summary["data"]["reflections_count"] == 1
-    # Scratchpad is now decoupled — not counted in reasoning summary
     assert summary["data"]["scratchpad_items_count"] == 0
-
-    # Verify scratchpad data is independently accessible
-    result = _result(
-        scratchpad(
-            "Testing reason",
-            "hypothesis",
-            agent_id=test_agent_id,
-            operation="get",
-        )
-    )
-    assert result["status"] == "success"
-    assert result["data"]["value"] == "Test hypothesis"
 
     # Clean up
     reasoning("Testing reason", action="end", agent_id=test_agent_id)

@@ -906,9 +906,9 @@
                     <p>Data stays on your machine. No cloud calls for inference. Complete local control.</p>
                 </div>
                 <div class="feature-cell">
-                    <i data-lucide="hard-hat" class="icon"></i>
-                    <h3>Worker Agents</h3>
-                    <p>Heavy tasks run in the background. Research, code generation, analysis — non-blocking.</p>
+                    <i data-lucide="hourglass" class="icon"></i>
+                    <h3>Background Jobs</h3>
+                    <p>Long crawls, downloads, and batch runs keep going after Aria replies. The session panel shows them until they finish.</p>
                 </div>
             </div>
         </div>
@@ -1043,16 +1043,6 @@
                             <td><span class="load-badge ondemand">ax</span></td>
                         </tr>
                         <tr>
-                            <td><span class="cat-name"><i data-lucide="hard-hat" class="icon"></i> Worker</span></td>
-                            <td>
-                                <div class="tool-tags"><span class="tool-tag">spawn</span><span
-                                        class="tool-tag">list</span><span class="tool-tag">status</span><span
-                                        class="tool-tag">logs</span><span class="tool-tag">cancel</span><span
-                                        class="tool-tag">clean</span></div>
-                            </td>
-                            <td><span class="load-badge ondemand">ax</span></td>
-                        </tr>
-                        <tr>
                             <td><span class="cat-name"><i data-lucide="blocks" class="icon"></i> MCP</span></td>
                             <td>
                                 <div class="tool-tags"><span class="tool-tag">list</span><span
@@ -1159,20 +1149,20 @@
             <div class="arch-diagram arch-secondary fade-in">
                 <div class="arch-node">
                     <i data-lucide="zap" class="icon"></i>
-                    <div class="label">Heavy Tasks</div>
-                    <div class="sub">5+ tool calls</div>
+                    <div class="label">Long Jobs</div>
+                    <div class="sub">over ~30 seconds</div>
                 </div>
                 <div class="arch-arrow">→</div>
                 <div class="arch-node">
-                    <i data-lucide="hard-hat" class="icon"></i>
-                    <div class="label">Worker Agent</div>
+                    <i data-lucide="activity" class="icon"></i>
+                    <div class="label">ax processes</div>
                     <div class="sub">Background</div>
                 </div>
                 <div class="arch-arrow">→</div>
                 <div class="arch-node">
                     <i data-lucide="file-text" class="icon"></i>
                     <div class="label">Result</div>
-                    <div class="sub">Async delivery</div>
+                    <div class="sub">Output file + log</div>
                 </div>
             </div>
         </div>

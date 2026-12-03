@@ -113,3 +113,57 @@ class TestAriaAgentToolSchemas:
         props = self._schema_params("search_files")
         assert props["pattern"]["description"]
         assert props["mode"]["description"]
+
+    def test_exactly_the_eight_chat_tools(self):
+        assert sorted(name or "" for name in self.tool_map) == [
+            "ax",
+            "edit_file",
+            "list_files",
+            "read_file",
+            "reasoning",
+            "search_files",
+            "shell",
+            "write_file",
+        ]
+
+    @pytest.mark.parametrize(
+        "tool_name",
+        [
+            "edit_file",
+            "list_files",
+            "read_file",
+            "reasoning",
+            "search_files",
+            "shell",
+            "write_file",
+        ],
+    )
+    def test_descriptions_are_plain_and_short(self, tool_name: str):
+        """No Python signature or docstring boilerplate reaches the model."""
+        description = self.tool_map[tool_name].metadata.description
+        assert not description.startswith(f"{tool_name}(")
+        assert "Annotated[" not in description and "FieldInfo" not in description
+        assert "Returns:" not in description
+        assert len(description) <= 400
+
+    def test_ax_description_lists_families_and_arguments(self):
+        description = self.tool_map["ax"].metadata.description
+        assert not description.startswith("ax(reason")
+        assert "web search {query" in description
+        assert "processes start {name, command" in description
+        assert "worker" not in description
+        assert len(description) <= 1600
+
+    def test_shell_steers_background_work_to_processes(self):
+        description = self.tool_map["shell"].metadata.description
+        assert "ax processes start" in description
+        assert "nohup" in description
+
+    def test_total_tool_payload_stays_small(self):
+        """Names, descriptions, and schemas the model reads every turn."""
+        total = sum(
+            len(t.metadata.description)
+            + len(json.dumps(t.metadata.get_parameters_dict()))
+            for t in self.tools
+        )
+        assert total <= 10_500, f"tool payload grew to {total} chars"

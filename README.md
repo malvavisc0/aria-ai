@@ -28,8 +28,8 @@
 | 🔒 | **Privacy First** | Your data stays on your machine |
 | 🌐 | **Web Research** | Search, weather, finance, and more |
 | 💻 | **Code Execution** | Safe Python sandbox and shell commands |
-| 📊 | **Knowledge & Planning** | Persistent knowledge store, structured reasoning, task planning |
-| 👷 | **Worker Agents** | Background workers for heavy tasks (research, code generation, analysis) |
+| 📊 | **Knowledge & Reasoning** | Persistent knowledge store, cross-conversation memory, structured reasoning |
+| ⏳ | **Background Jobs** | Long crawls, downloads, and batch runs keep going after Aria replies (`ax processes`) |
 | 📄 | **Document Conversion** | Convert office/HTML/PDF uploads to markdown on demand via `ax documents convert` (MarkItDown + optional local Granite-Docling for scanned PDFs) |
 | 🔧 | **CLI Tool Commands** | Domain-specific CLI commands for search, finance, IMDb, and more |
 | 🔬 | **Model Fine-Tuning** | LoRA/QLoRA fine-tuning with CLI-driven workflows |
@@ -94,33 +94,33 @@ call the API.
 
 ## 🤖 Agent System
 
-Aria uses a **tool-first architecture** centered around one primary agent with a centralized tool registry. Agents register their core and file tools directly and route every domain task through a single **`ax` dispatcher**. Heavy tasks are delegated to background **worker agents**.
+Aria uses a **tool-first architecture** centered around one primary agent with a centralized tool registry. The agent registers its core and file tools directly and routes every domain task through a single **`ax` dispatcher**. Long-running jobs start as background processes and keep running after Aria replies.
 
 ### How It Works
 
 ```
 User Request → Aria → Registry-selected tools → Response
-                ↓ (heavy tasks)
-            Worker Agent → Background execution → Result file
+                ↓ (long jobs)
+            ax processes start → Background process → Output file + log
 ```
 
-Aria evaluates each request, keeps core capabilities available by default, and pulls in domain-specific tools only when the task requires them. Long-running, multi-step, research-heavy, or artifact-producing work can be delegated to an approved background worker with a tracked execution plan.
+Aria evaluates each request, keeps core capabilities available by default, and pulls in domain-specific tools only when the task requires them. Work that takes more than about 30 seconds and doesn't need watching (crawls, downloads, batch conversions) starts as a background job: Aria reports its name and returns control, and the TUI's session panel shows it until it finishes.
 
 ---
 
 ## 🛠️ Tools
 
-Aria's agents register a small set of named tools and route everything else through a single **`ax` dispatcher**. Tool loading is managed by a centralized registry (`src/aria/tools/registry.py`).
+Aria registers a small set of named tools and route everything else through a single **`ax` dispatcher**. Tool loading is managed by a centralized registry (`src/aria/tools/registry.py`).
 
 **Registered tools** — called directly by the agent:
 
 | Group | Tools |
 |:------|:------|
-| 🧠 Core | `reasoning` (agent) · `scratchpad` + `plan` (worker) · `shell` |
-| 📁 Files | `read_file`, `write_file`, `edit_file`, `list_files`, `search_files` (+ `file_info`, `copy_file` in workers) |
+| 🧠 Core | `reasoning` · `shell` |
+| 📁 Files | `read_file`, `write_file`, `edit_file`, `list_files`, `search_files` |
 | 🔀 `ax` | The dispatcher above — routes to the domain families below |
 
-**`ax` domain families** — 13 families, 46 commands (call `ax help` in-app to list them live):
+**`ax` domain families** — 12 families, 41 commands (call `ax help` in-app to list them live):
 
 | Family | Commands |
 |:-------|:---------|
@@ -132,9 +132,8 @@ Aria's agents register a small set of named tools and route everything else thro
 | `http` | request |
 | `dev` | run |
 | `processes` | start, stop, status, logs, list, restart, signal |
-| `documents` | convert, status |
+| `documents` | convert, extract, status |
 | `check` | extras |
-| `worker` | spawn, list, status, logs, cancel, clean |
 | `voice` | transcribe |
 | `mcp` | list, call |
 
@@ -196,7 +195,7 @@ Aria ships with two CLI entry points:
 | CLI | Purpose | Commands |
 |:----|:--------|:---------|
 | `aria` | Assistant + management | Chat, ask, threads, server, users, models, vLLM, config, system, Lightpanda |
-| `ax` | Agent Experience CLI | Web, knowledge, dev, worker, processes, check |
+| `ax` | Agent Experience CLI | Web, memory, knowledge, dev, processes, check |
 
 ### `aria` — Management CLI
 
@@ -286,10 +285,6 @@ ax knowledge status           # Index status
 
 # Development
 ax dev run "code"             # Execute Python code
-
-# Workers
-ax worker spawn --prompt "..." --reason "Delegate sustained work" --expected "..." --step "..." --step "Verify completion" # Launch background worker
-ax worker list                # List workers
 
 # Processes & checks
 ax processes list             # List background processes
@@ -439,8 +434,8 @@ ARIA_VLLM_GPU_MEMORY_UTILIZATION = 0.85
 ├── db/                    # SQLite (aria.db, tools.db) and ChromaDB
 ├── models/                # Downloaded model files
 ├── logs/                  # Runtime logs
-├── storage/               # Legacy worker/tool file storage
-└── workers/               # Worker agent state
+├── processes.json         # Background jobs started with ax processes
+└── storage/               # Tool file storage
 
 <project>/.env             # Configuration
 ```

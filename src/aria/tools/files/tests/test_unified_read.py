@@ -11,7 +11,6 @@ from aria.tools.files.unified_read import (
     ListFilesSchema,
     ReadFileSchema,
     SearchFilesSchema,
-    file_info,
     list_files,
     read_file,
     search_files,
@@ -97,50 +96,6 @@ class TestReadFile:
         data = json.loads(result)
 
         assert data["status"] == "error"
-
-
-class TestFileInfo:
-    """Tests for file_info function."""
-
-    def test_file_info_exists(self, sample_files):
-        """Test getting info for existing file."""
-        result = file_info(
-            reason="Testing file info",
-            file_name=str(sample_files / "test1.txt"),
-        )
-        data = json.loads(result)
-
-        assert data["status"] == "success"
-        assert data["data"]["exists"] is True
-        assert data["data"]["is_file"] is True
-        assert data["data"]["is_directory"] is False
-        assert data["data"]["total_lines"] == 5
-        assert "size_bytes" in data["data"]
-        assert "permissions" in data["data"]
-
-    def test_file_info_directory(self, sample_files):
-        """Test getting info for directory."""
-        result = file_info(
-            reason="Testing directory info",
-            file_name=str(sample_files / "subdir"),
-        )
-        data = json.loads(result)
-
-        assert data["status"] == "success"
-        assert data["data"]["exists"] is True
-        assert data["data"]["is_file"] is False
-        assert data["data"]["is_directory"] is True
-
-    def test_file_info_nonexistent(self, temp_dir):
-        """Test getting info for nonexistent file."""
-        result = file_info(
-            reason="Testing nonexistent",
-            file_name=str(temp_dir / "nonexistent.txt"),
-        )
-        data = json.loads(result)
-
-        assert data["status"] == "success"
-        assert data["data"]["exists"] is False
 
 
 class TestListFiles:

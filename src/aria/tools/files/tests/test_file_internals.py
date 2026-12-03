@@ -5,7 +5,6 @@ This module tests internal helper functions for file operations.
 """
 
 import json
-import stat
 import tempfile
 from pathlib import Path
 from typing import cast
@@ -19,13 +18,11 @@ from aria.tools.files._internals import (
     _secure_resolve_dir,
     _secure_resolve_path,
     _validate_inputs,
-    validate_and_resolve_two_files,
 )
 from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 from aria.tools.files.listing import (
     _build_directory_tree,
     _count_tree_items,
-    _format_permissions_symbolic,
 )
 from aria.tools.files.read_ops import _count_lines_efficiently, _read_lines_streaming
 from aria.tools.files.write_operations import (
@@ -530,69 +527,3 @@ class TestCountTreeItems:
         files, dirs = _count_tree_items(tree)
         assert files == 3
         assert dirs == 2  # root dir + subdir
-
-
-class TestFormatPermissionsSymbolic:
-    """Test suite for _format_permissions_symbolic function."""
-
-    def test_format_permissions_rwx(self):
-        """Test formatting full permissions."""
-        mode = stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR
-        mode |= stat.S_IRGRP | stat.S_IWGRP | stat.S_IXGRP
-        mode |= stat.S_IROTH | stat.S_IWOTH | stat.S_IXOTH
-        result = _format_permissions_symbolic(mode)
-        assert result == "rwxrwxrwx"
-
-    def test_format_permissions_readonly(self):
-        """Test formatting read-only permissions."""
-        mode = stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH
-        result = _format_permissions_symbolic(mode)
-        assert result == "r--r--r--"
-
-    def test_format_permissions_mixed(self):
-        """Test formatting mixed permissions."""
-        mode = stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP
-        result = _format_permissions_symbolic(mode)
-        assert result == "rw-r-----"
-
-
-class TestValidateAndResolveTwoFiles:
-    """Test suite for validate_and_resolve_two_files function."""
-
-    @staticmethod
-    def _workspace():
-        from aria.tools.constants import BASE_DIR
-
-        return BASE_DIR
-
-    def test_validate_two_files_success(self):
-        """Test successful validation of two files."""
-        ws = self._workspace()
-        source = ws / f"test_source_{id(self)}.txt"
-        source.write_text("content")
-        dest = ws / f"test_dest_{id(self)}.txt"
-
-        try:
-            src_path, dest_path = validate_and_resolve_two_files(
-                str(source), str(dest), dest_must_exist=False
-            )
-            assert src_path.exists()
-        finally:
-            source.unlink(missing_ok=True)
-            dest.unlink(missing_ok=True)
-
-    def test_validate_two_files_invalid_source(self):
-        """Test validation with invalid source."""
-        dest = self._workspace() / f"test_dest_{id(self)}.txt"
-        # Path traversal attempt - should be blocked
-        with pytest.raises(FileSecurityError, match="Path traversal"):
-            validate_and_resolve_two_files("../etc/passwd", str(dest))
-
-    def test_validate_two_files_invalid_dest(self):
-        """Test validation with invalid destination."""
-        source = self._workspace() / f"test_source_{id(self)}.txt"
-        source.write_text("content")
-        # Path traversal attempt - should be blocked
-        with pytest.raises(FileSecurityError, match="Path traversal"):
-            validate_and_resolve_two_files(str(source), "../etc/passwd")
-        source.unlink()

@@ -4,7 +4,6 @@ import uuid
 
 from aria.tools import Reason, err, ok
 from aria.tools.decorators import log_tool_call
-from aria.tools.execution_context import get_execution_context
 
 from .database import MemoryDatabase, get_database
 
@@ -31,14 +30,12 @@ def memory(
           persist across conversations (e.g., user's preferred language,
           project naming conventions).
         - Use this to store learned information for future recall.
-        - Do NOT use this for ephemeral working memory within a task —
-          use `scratchpad` instead.
-        - Do NOT use this for structured execution plans — use `plan`.
+        - Do NOT use this for notes that only matter within the current
+          task; keep those in the conversation or a workspace file.
 
     Why:
-        Unlike scratchpad (ephemeral working memory), memory entries
-        survive server restarts and conversation boundaries. This is the
-        tool for long-term memory.
+        Memory entries survive server restarts and conversation
+        boundaries. This is the tool for long-term memory.
 
     Actions:
         - "store": Save a new entry (requires key and value).
@@ -66,14 +63,6 @@ def memory(
         - Data is persisted to SQLite and survives restarts.
         - Use tags to organize entries by category for easier search.
     """
-    context = get_execution_context()
-    if context.role == "worker":
-        return err(
-            tool=_TOOL,
-            reason=reason,
-            code="WORKER_MEMORY_FORBIDDEN",
-            message="Worker agents do not have persistent conversation memory.",
-        )
     action = action.lower().strip()
     db = get_database()
 

@@ -8,8 +8,8 @@ assembled at runtime and assert:
   Resident-only keeps the guardrail deterministic across machines/CI. Fails
   if bloat returns.
 - **Duplication**: no paragraph in an agent's own markdown is near-identical
-  to a paragraph in a base section it loads (aria + worker only — the two
-  that share base sections). Fails with the offending fragment names.
+  to a paragraph in a base section it loads (aria only — the one agent
+  that shares base sections). Fails with the offending fragment names.
 - **Unresolved placeholders**: no ``{{...}}`` survives in a compiled prompt.
 """
 
@@ -21,7 +21,6 @@ import pytest
 from aria.agents.aria import ChatterAgent
 from aria.agents.instructions import load_agent_instructions
 from aria.agents.prompt_enhancer import PromptEnhancerAgent
-from aria.agents.worker import WorkerAgent
 
 INSTRUCTIONS_DIR = Path(__file__).parent.parent
 BASE_DIR = INSTRUCTIONS_DIR / "base"
@@ -32,9 +31,8 @@ _PLACEHOLDER_RE = re.compile(r"\{\{[^}]+\}\}")
 # budgets = post-cleanup baseline + 15% headroom. Measured on resident
 # content only so the guardrail tracks markdown bloat, not environment-
 # dependent extras (managed binaries / venv table).
-ARIA_BUDGET_WORDS = 1646  # resident baseline 1431 (documents extract added)
-WORKER_BUDGET_WORDS = 615  # resident baseline 534
-PROMPT_ENHANCER_BUDGET_WORDS = 584  # resident baseline 507
+ARIA_BUDGET_WORDS = 1646  # resident baseline 1585 (research section, workers removed)
+PROMPT_ENHANCER_BUDGET_WORDS = 627  # resident baseline 545 (capability table refresh)
 
 # A paragraph in an agent md that is >40% token-overlap (Jaccard) with a
 # paragraph in a base section it loads counts as duplicated. Baseline
@@ -42,18 +40,16 @@ PROMPT_ENHANCER_BUDGET_WORDS = 584  # resident baseline 507
 DUPLICATION_JACCARD_THRESHOLD = 0.4
 
 # Per-agent base-section configuration as each agent actually loads it.
-# aria passes None (loads all base sections); worker/prompt_enhancer pass
-# explicit lists.
+# aria passes None (loads all base sections); prompt_enhancer passes an
+# explicit empty list.
 _AGENT_RESIDENT_BASE: dict[str, list[str] | None] = {
     "aria": None,
-    "worker": ["core", "failure"],
     "prompt_enhancer": [],
 }
 
 # Base sections each duplication-scanned agent loads (explicit, for the scan).
 _AGENT_BASE_SECTIONS = {
     "aria": ["core", "tools", "failure"],
-    "worker": ["core", "failure"],
 }
 
 
@@ -94,10 +90,9 @@ def _max_jaccard(agent_md: str, base_md: str) -> tuple[float, str]:
 @pytest.fixture(
     params=[
         ("aria", ChatterAgent, ARIA_BUDGET_WORDS),
-        ("worker", WorkerAgent, WORKER_BUDGET_WORDS),
         ("prompt_enhancer", PromptEnhancerAgent, PROMPT_ENHANCER_BUDGET_WORDS),
     ],
-    ids=["aria", "worker", "prompt_enhancer"],
+    ids=["aria", "prompt_enhancer"],
 )
 def agent_case(request):
     name, cls, budget = request.param
@@ -145,9 +140,22 @@ class TestAriaBehaviorContracts:
         assert 'family="help", command="lookup"' in prompt
         assert "before guessing" in prompt
 
-    def test_multi_file_work_does_not_force_delegation(self, prompt: str):
+    def test_multi_file_work_outlines_a_plan(self, prompt: str):
         assert "outline a brief plan first" in prompt
-        assert "delegate only when the work also meets" in prompt
+
+    def test_background_jobs_return_control(self, prompt: str):
+        assert "ax processes start" in prompt
+        assert "end your turn" in prompt
+        assert "Never wait or poll" in prompt
+        assert "never background anything with `&` or `nohup`" in prompt
+
+    def test_no_worker_delegation_left(self, prompt: str):
+        assert "worker" not in prompt.lower()
+
+    def test_research_answer_shape(self, prompt: str):
+        assert "lead with the bottom line" in prompt
+        assert "Prefer primary sources" in prompt
+        assert "what is uncertain or contested" in prompt
 
     def test_ocr_and_vision_capabilities_advertised(self, prompt: str):
         assert "Granite-Docling" in prompt
@@ -162,7 +170,6 @@ class TestAriaBehaviorContracts:
             "Cite only what you fetched",
             "Retry transient failures once",
             "Stop at the first blocker or after 5 unproductive calls",
-            "ordered verifiable `steps` ending in a check",
         ],
     )
     def test_retains_essential_contract(self, prompt: str, contract: str):
@@ -170,9 +177,9 @@ class TestAriaBehaviorContracts:
 
 
 class TestNoDuplicatedRules:
-    """Agent markdown must not duplicate base-section rules (aria + worker)."""
+    """Agent markdown must not duplicate base-section rules."""
 
-    @pytest.mark.parametrize("agent_name", ["aria", "worker"])
+    @pytest.mark.parametrize("agent_name", ["aria"])
     def test_no_high_overlap_with_base_sections(self, agent_name):
         agent_md = (INSTRUCTIONS_DIR / f"{agent_name}.md").read_text(encoding="utf-8")
         offenders = []

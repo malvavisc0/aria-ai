@@ -44,15 +44,31 @@ from aria.tools.ax.target_factories import (
     _voice_transcribe,
     _weather,
     _web_search,
-    _worker,
     _youtube,
 )
 from aria.tools.decorators import log_tool_call
-from aria.tools.execution_context import get_execution_context
 
 # ---------------------------------------------------------------------------
-# Explicit schema exposed to the LLM (mirrors ShellToolSchema pattern).
+# Model-facing description and schema. Keep these short and concrete: the
+# chat models are small, so every family, its commands, and the arguments
+# of the commands used most often are listed right where the call is made.
 # ---------------------------------------------------------------------------
+
+AX_DESCRIPTION = """\
+Run a domain command: ax(family, command, args). Most-used calls:
+- web search {query, max_results?} | fetch {url} (static page or file) | visit {url} (JS-rendered page) | click {selector} | close | weather {location} | youtube {url}
+- documents convert {file_name} (PDF/Office/HTML/image to markdown) | extract {file_name} | status
+- knowledge status | reindex {force?}
+- memory store {key, value, tags?} | recall {key} | search {query} | list {tags?} | update {entry_id, value} | delete {entry_id}
+- processes start {name, command, use_shell?, working_dir?, timeout?} | status {name} | logs {name} | stop {name} | list | restart {name} | signal {name, signal_name}
+- dev run {code} or {file} (sandboxed Python)
+- http request {method, url, headers?, body?}
+- finance stock {ticker} | company {ticker} | news {ticker}
+- imdb search {query} | movie {imdb_id} | person {person_id} | filmography {person_id} | episodes {imdb_id} | reviews {imdb_id} | trivia {imdb_id}
+- voice transcribe {file}
+- mcp list {server?} | call {server, tool, arguments}
+- check extras
+Details for any family: family='help', command='lookup', args={'topic': '<family>'}."""
 
 
 class AxSchema(BaseModel):
@@ -63,24 +79,18 @@ class AxSchema(BaseModel):
     )
     family: str = Field(
         description=(
-            "Tool family name. Use 'help' to list all families. "
-            "Families: web, memory, knowledge, finance, imdb, http, dev, processes, "
-            "documents, check, worker, mcp, voice."
+            "Tool family: web, documents, knowledge, memory, processes, dev, "
+            "http, finance, imdb, voice, mcp, check."
         )
     )
     command: str = Field(
-        description=(
-            "Subcommand within the family. "
-            "Use command='help' within a family to list its commands; "
-            "use family='help', command='lookup' with args={'topic': '<name>'} "
-            "to fetch a family's detailed reference."
-        )
+        description="Command within the family, e.g. 'search' for family 'web'."
     )
     args: dict[str, Any] | None = Field(
         default=None,
         description=(
-            "Arguments for the target function as a JSON dict "
-            '(excluding \'reason\'). E.g. {"query": "python tutorials"}.'
+            "Arguments for the command as a JSON object (no 'reason'), "
+            'e.g. {"query": "solid-state battery 2026"}.'
         ),
     )
 
@@ -203,14 +213,6 @@ _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
     "check": {
         "extras": (_extras, False),
     },
-    "worker": {
-        "spawn": (_worker, True),
-        "list": (_worker, True),
-        "status": (_worker, True),
-        "logs": (_worker, True),
-        "cancel": (_worker, True),
-        "clean": (_worker, True),
-    },
     "mcp": {
         "list": (_mcp_list, False),
         "call": (_mcp_call, False),
@@ -316,7 +318,7 @@ def _help_lookup(topic: str) -> str:
         "unknown_topic",
         f"Unknown topic: '{topic}'",
         available_topics=_reference_topics(content),
-        hint="Pass a family name, e.g. topic='worker'. Empty topic returns the index.",
+        hint="Pass a family name, e.g. topic='web'. Empty topic returns the index.",
     )
 
 
@@ -352,9 +354,14 @@ def _validate_ax_inputs(family: str, command: str) -> str | None:
                     "message": "ax() requires 'family' and 'command' arguments.",
                     "expected": {
                         "reason": "Brief explanation of why you are calling this.",
-                        "family": "Tool family: web, memory, knowledge, finance, imdb, http, dev, processes, documents, check, worker, mcp, voice",
-                        "command": "Subcommand within the family",
-                        "args": "Optional arguments dict (exclude 'reason')",
+                        "family": "Tool family: " + ", ".join(_DISPATCH),
+                        "command": "Command within the family",
+                        "args": "Optional arguments object (exclude 'reason')",
+                    },
+                    "example": {
+                        "family": "web",
+                        "command": "search",
+                        "args": {"query": "solid-state battery 2026"},
                     },
                 }
             },
@@ -384,50 +391,41 @@ def _resolve_entry(
             available_commands=list(family_commands.keys()),
             hint=f"Use ax(family='{family}', command='help') to see options.",
         )
-    if family == "memory" and get_execution_context().role == "worker":
-        return _ax_error(
-            reason,
-            "worker_memory_forbidden",
-            "Worker agents do not have persistent conversation memory.",
-            recoverable=False,
-        )
-    if (
-        family == "worker"
-        and command == "spawn"
-        and get_execution_context().role == "worker"
-    ):
-        return _ax_error(
-            reason,
-            "nested_worker_forbidden",
-            "Worker agents cannot spawn sub-workers; complete the delegated task directly.",
-            recoverable=False,
-        )
     return entry
 
 
-def _strip_unknown_kwargs(
+def _accepted_args(fn: Callable, inject_action: bool) -> list[str] | None:
+    """Return the argument names the model may pass, or None if unknowable."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (ValueError, TypeError):
+        return None
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params):
+        return None
+    hidden = {"reason", "agent_id"} | ({"action"} if inject_action else set())
+    return [p.name for p in params if p.name not in hidden]
+
+
+def _split_kwargs(
     fn: Callable, kwargs: dict[str, Any], family: str, command: str
-) -> dict[str, Any]:
-    """Drop kwargs the target function does not accept (no **kwargs, real sig)."""
+) -> tuple[dict[str, Any], list[str]]:
+    """Keep the kwargs *fn* accepts; return them with the dropped names."""
     try:
         sig = inspect.signature(fn)
     except (ValueError, TypeError):
-        return kwargs  # Built-in or C function — can't inspect, pass everything.
+        return kwargs, []  # Built-in or C function — can't inspect, pass everything.
     accepted = set(sig.parameters.keys())
     has_var_keyword = any(
         p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
     )
     if not accepted or has_var_keyword:
-        return kwargs
-    dropped = set(kwargs.keys()) - accepted
+        return kwargs, []
+    dropped = sorted(set(kwargs) - accepted)
     if dropped:
         logger.debug(
-            "ax dispatch: stripping unknown args {} for {}.{}",
-            dropped,
-            family,
-            command,
+            "ax dispatch: ignoring unknown args {} for {}.{}", dropped, family, command
         )
-    return {k: v for k, v in kwargs.items() if k in accepted}
+    return {k: v for k, v in kwargs.items() if k in accepted}, dropped
 
 
 def _load_target(
@@ -452,6 +450,7 @@ async def _invoke_target(
     reason: str,
     family: str,
     command: str,
+    accepted: list[str] | None,
 ) -> str:
     """Call the resolved target, mapping exceptions to ax error responses."""
     try:
@@ -460,12 +459,18 @@ async def _invoke_target(
         return fn(**kwargs)
     except TypeError as exc:
         logger.warning(f"ax dispatch: TypeError calling {family}.{command}: {exc}")
+        extra: dict[str, Any] = {"recoverable": True}
+        if accepted is not None:
+            extra["accepted_args"] = accepted
         return _ax_error(
             reason,
             "invalid_args",
             str(exc),
-            hint="Check the required arguments for this command.",
-            recoverable=True,
+            hint=(
+                f"Pass args for {family} {command} as a JSON object using the "
+                "accepted_args names."
+            ),
+            **extra,
         )
     except AxDispatchError as exc:
         return _ax_error(reason, "dispatch_error", str(exc), recoverable=False)
@@ -493,49 +498,63 @@ def _normalize_inputs(
     )
 
 
-def _with_reason_warning(response: str, reason_missing: bool) -> str:
-    """Surface a missing ``reason`` back to the model in the envelope."""
-    if not reason_missing:
+def _with_warnings(
+    response: str, reason_missing: bool, ignored: list[str], accepted: list[str] | None
+) -> str:
+    """Tell the model what it got wrong without failing the call."""
+    if not reason_missing and not ignored:
         return response
     try:
         payload = json.loads(response)
     except json.JSONDecodeError:
         return response
-    payload["warning"] = "'reason' is required on every ax call — pass it next time"
+    if not isinstance(payload, dict):
+        return response
+    warnings: list[str] = []
+    if reason_missing:
+        warnings.append("'reason' is required on every ax call — pass it next time")
+    if ignored:
+        note = f"Ignored unknown args: {', '.join(ignored)}."
+        if accepted is not None:
+            note += f" Accepted: {', '.join(accepted) or 'none'}."
+        warnings.append(note)
+    payload["warning"] = " ".join(warnings)
     return json.dumps(payload)
 
 
 async def _dispatch_ax(
     reason: str, family: str, command: str, args: dict[str, Any] | None
-) -> str:
+) -> tuple[str, list[str], list[str] | None]:
     reason, family, command, call_args = _normalize_inputs(
         reason, family, command, args
     )
 
     err = _validate_ax_inputs(family, command)
     if err is not None:
-        return err
+        return err, [], None
 
     if command == "help":
-        return _build_help(family)
+        return _build_help(family), [], None
     if family == "help":
-        return _resolve_help(command, call_args)
+        return _resolve_help(command, call_args), [], None
 
     resolved = _resolve_entry(reason, family, command)
     if isinstance(resolved, str):
-        return resolved
+        return resolved, [], None
     loader, inject_action = resolved
 
     fn = _load_target(loader, reason, family, command)
     if isinstance(fn, str):
-        return fn
+        return fn, [], None
 
     kwargs: dict[str, Any] = {"reason": reason, **call_args}
     if inject_action:
         kwargs["action"] = command
-    kwargs = _strip_unknown_kwargs(fn, kwargs, family, command)
+    kwargs, ignored = _split_kwargs(fn, kwargs, family, command)
+    accepted = _accepted_args(fn, inject_action)
 
-    return await _invoke_target(fn, kwargs, reason, family, command)
+    response = await _invoke_target(fn, kwargs, reason, family, command, accepted)
+    return response, ignored, accepted
 
 
 @log_tool_call
@@ -547,14 +566,12 @@ async def ax(
 ) -> str:
     """Dispatch to a domain tool family with structured I/O.
 
-    Use this for web, knowledge, finance, IMDb, HTTP, Python sandbox,
-    and background-process actions. Use ``command="help"`` to list
-    families or subcommands.
+    The model-facing description is :data:`AX_DESCRIPTION`; this docstring
+    is for developers.
 
     Returns:
         Structured JSON response from the target function.
     """
     reason_missing = not (reason or "").strip()
-    return _with_reason_warning(
-        await _dispatch_ax(reason, family, command, args), reason_missing
-    )
+    response, ignored, accepted = await _dispatch_ax(reason, family, command, args)
+    return _with_warnings(response, reason_missing, ignored, accepted)

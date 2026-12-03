@@ -230,12 +230,10 @@ def _get_agent_registry() -> dict[str, tuple[str, type]]:
     if not _AGENT_REGISTRY:
         from aria.agents.aria import ChatterAgent
         from aria.agents.prompt_enhancer import PromptEnhancerAgent
-        from aria.agents.worker import WorkerAgent
 
         _AGENT_REGISTRY.update(
             {
                 "aria": ("Aria (Main Agent)", ChatterAgent),
-                "worker": ("Worker (Background Agent)", WorkerAgent),
                 "prompt_enhancer": ("Prompt Enhancer", PromptEnhancerAgent),
             }
         )

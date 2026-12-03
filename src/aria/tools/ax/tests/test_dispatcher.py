@@ -66,32 +66,32 @@ class TestHelpLookup:
     """Test the on-demand help lookup command."""
 
     def test_known_topic_returns_section(self):
-        result = _help_lookup("worker")
+        result = _help_lookup("processes")
         data = json.loads(result)
-        assert data["data"]["topic"] == "worker"
+        assert data["data"]["topic"] == "processes"
         section = data["data"]["section"]
-        assert section.startswith("## worker")
-        assert "spawn" in section
-        assert "prompt" in section
+        assert section.startswith("## processes")
+        assert "start" in section
+        assert "name" in section
 
     @pytest.mark.asyncio
     async def test_lookup_via_ax(self):
         result = await ax(
-            reason="need worker spawn args",
+            reason="need process start args",
             family="help",
             command="lookup",
-            args={"topic": "worker"},
+            args={"topic": "processes"},
         )
         data = json.loads(result)
-        assert data["data"]["topic"] == "worker"
-        assert data["data"]["section"].startswith("## worker")
+        assert data["data"]["topic"] == "processes"
+        assert data["data"]["section"].startswith("## processes")
 
     def test_unknown_topic_returns_did_you_mean(self):
         result = _help_lookup("notarealfamily")
         data = json.loads(result)
         assert data["data"]["error"]["code"] == "unknown_topic"
         available = data["data"]["error"]["available_topics"]
-        assert "worker" in available
+        assert "web" in available
         assert set(available) == set(_DISPATCH.keys())
 
     @pytest.mark.asyncio
@@ -170,17 +170,17 @@ class TestReferenceParity:
         """Each documented Required arg must be accepted by its target.
 
         Guards arg-name drift: if a target function's signature drops/renames
-        a Required arg the reference still documents, ``_strip_unknown_kwargs``
-        would silently drop it at call time — a behavior bug. Dry-running
-        the stripper per documented arg catches this without false-positiving
-        on action-dispatching families (process/worker/etc.) that share one
+        a Required arg the reference still documents, ``_split_kwargs`` would
+        drop it at call time — a behavior bug. Dry-running the splitter per
+        documented arg catches this without false-positiving on
+        action-dispatching families (processes/memory/etc.) that share one
         union signature across commands.
         """
         from aria.tools.ax.dispatcher import (
             _DISPATCH,
             _extract_section,
             _load_target,
-            _strip_unknown_kwargs,
+            _split_kwargs,
         )
 
         content = self._reference_content()
@@ -195,13 +195,48 @@ class TestReferenceParity:
                     failures.append(f"{family}.{cmd}: target load failed")
                     continue
                 for arg in required.get(cmd, set()):
-                    kept = _strip_unknown_kwargs(fn, {arg: None}, family, cmd)
+                    kept, _ = _split_kwargs(fn, {arg: None}, family, cmd)
                     if arg not in kept:
                         failures.append(
                             f"{family}.{cmd}: documented Required arg "
                             f"'{arg}' is dropped by the target signature"
                         )
         assert not failures, "\n".join(failures)
+
+    def test_description_args_survive_dispatch(self):
+        """Every arg named in AX_DESCRIPTION must reach its target function."""
+        from aria.tools.ax.dispatcher import AX_DESCRIPTION, _load_target, _split_kwargs
+
+        failures: list[str] = []
+        for line in AX_DESCRIPTION.splitlines():
+            if not line.startswith("- "):
+                continue
+            family, _, rest = line[2:].partition(" ")
+            assert family in _DISPATCH, f"unknown family in description: {family}"
+            for part in rest.split(" | "):
+                command, _, braces = part.strip().partition(" ")
+                assert command in _DISPATCH[family], (
+                    f"{family}.{command} not dispatched"
+                )
+                names = re.findall(r"([a-z_]+)\??(?=[,}])", braces)
+                loader, _inject = _DISPATCH[family][command]
+                fn = _load_target(loader, "parity", family, command)
+                assert not isinstance(fn, str), f"{family}.{command}: load failed"
+                for name in names:
+                    kept, _ = _split_kwargs(fn, {name: None}, family, command)
+                    if name not in kept:
+                        failures.append(f"{family}.{command}: '{name}' not accepted")
+        assert not failures, "\n".join(failures)
+
+    def test_description_lists_every_family(self):
+        from aria.tools.ax.dispatcher import AX_DESCRIPTION
+
+        listed = {
+            line[2:].split(" ", 1)[0]
+            for line in AX_DESCRIPTION.splitlines()
+            if line.startswith("- ")
+        }
+        assert listed == set(_DISPATCH)
 
 
 class TestDispatch:
@@ -306,14 +341,15 @@ class TestDispatch:
 
     @pytest.mark.asyncio
     async def test_type_error_returns_helpful_message(self):
-        with patch(
-            "aria.tools.search.webserp.web_search",
-            side_effect=TypeError("missing required argument: 'query'"),
-        ):
+        def fake_search(reason, query, max_results=5):
+            raise TypeError("missing required argument: 'query'")
+
+        with patch("aria.tools.search.webserp.web_search", new=fake_search):
             result = await ax(reason="test", family="web", command="search", args={})
             data = json.loads(result)
             assert data["data"]["error"]["code"] == "invalid_args"
             assert "query" in data["data"]["error"]["message"]
+            assert data["data"]["error"]["accepted_args"] == ["query", "max_results"]
 
     @pytest.mark.asyncio
     async def test_empty_reason_warns_and_defaults(self):
@@ -386,13 +422,12 @@ class TestDispatch:
         assert arguments == {}
 
     @pytest.mark.asyncio
-    async def test_strips_unknown_kwargs(self):
-        """Unknown kwargs are stripped before forwarding to the target function."""
+    async def test_unknown_kwargs_are_ignored_and_reported(self):
+        """Unknown kwargs never reach the target, and the model is told about them."""
 
-        # Define a local function with a known signature so inspect.signature
-        # can determine the accepted parameters (unlike MagicMock which has
-        # an empty signature and causes the filter to be skipped).
-        def fake_search(reason, query):
+        # A local function with a known signature, so inspect.signature can
+        # find the accepted parameters (a MagicMock has an empty signature).
+        def fake_search(reason, query, max_results=5):
             return '{"tool":"web_search","data":{"results":[]}}'
 
         with patch(
@@ -405,51 +440,28 @@ class TestDispatch:
                 command="search",
                 args={"query": "python", "timeout": 30, "mode": "markdown"},
             )
-            # The function should succeed — unknown args stripped silently
-            data = json.loads(result)
-            assert "results" in data["data"]
+        data = json.loads(result)
+        assert "results" in data["data"]
+        assert data["warning"] == (
+            "Ignored unknown args: mode, timeout. Accepted: query, max_results."
+        )
 
     @pytest.mark.asyncio
-    async def test_dispatches_worker_spawn_with_steps(self):
-        mock_response = '{"tool":"worker","data":{"worker_id":"w"}}'
+    async def test_action_and_agent_id_are_not_advertised(self):
+        def fake_memory(reason, action, key=None, agent_id="aria"):
+            return '{"tool":"memory","data":{}}'
 
-        def fake_worker(reason, action, prompt="", expected="", steps=None, **kwargs):
-            assert action == "spawn"
-            assert steps == ["a", "b"]
-            return mock_response
-
-        with patch("aria.tools.worker.functions.worker", new=fake_worker):
+        with patch("aria.tools.memory.functions.memory", new=fake_memory):
             result = await ax(
-                reason="delegate",
-                family="worker",
-                command="spawn",
-                args={
-                    "prompt": "p",
-                    "expected": "e",
-                    "steps": ["a", "b"],
-                },
+                reason="store", family="memory", command="store", args={"bogus": 1}
             )
-            assert result == mock_response
+        assert json.loads(result)["warning"] == (
+            "Ignored unknown args: bogus. Accepted: key."
+        )
 
     @pytest.mark.asyncio
-    async def test_worker_spawn_strips_truly_unknown_kwarg(self):
-        seen: dict = {}
-
-        def fake_worker(reason, action, prompt="", expected="", steps=None, **kwargs):
-            seen.update({"steps": steps, **kwargs})
-            assert "bogus" not in kwargs
-            return '{"tool":"worker","data":{}}'
-
-        with patch("aria.tools.worker.functions.worker", new=fake_worker):
-            await ax(
-                reason="delegate",
-                family="worker",
-                command="spawn",
-                args={
-                    "prompt": "p",
-                    "expected": "e",
-                    "steps": ["a"],
-                    "bogus": 1,
-                },
-            )
-        assert seen["steps"] == ["a"]
+    async def test_worker_family_is_gone(self):
+        result = await ax(reason="test", family="worker", command="spawn", args={})
+        data = json.loads(result)
+        assert data["data"]["error"]["code"] == "unknown_family"
+        assert "worker" not in data["data"]["error"]["available_families"]

@@ -21,25 +21,26 @@ The AI Agent has these tools available. Shape prompts to leverage them when rele
 | Category | When to reference |
 |----------|-------------------|
 | Files | File inspection, code changes, project work |
-| Shell | System checks, installs, builds, git, CLI tools |
+| Shell | System checks, builds, git, CLI tools |
 | Reasoning | Diagnosis, tradeoffs, comparison, recommendations |
-| Planning | Multi-step tasks, structured breakdowns |
-| Scratchpad | Working memory for complex reasoning chains |
-| Browser | Web research, page interaction |
+| Web | Search, page fetches, rendered pages, transcripts |
+| Documents | PDF/Office/HTML to markdown, OCR of images |
 | Python | Code execution, data processing |
-| HTTP | API calls, URL fetching |
-| Knowledge | Persistent facts across sessions |
+| HTTP | API calls |
+| Knowledge | Retrieval over the user's own documents |
+| Memory | Persistent facts and preferences across sessions |
+| Background jobs | Long crawls, downloads, or batch runs that keep going after the reply |
 
-The AI Agent also delegates heavy tasks to **worker agents** that run in the background.
+The AI Agent is primarily a **research assistant**: it gathers sources, compares them, and writes cited answers.
 
 ## How to Shape the Prompt
 
 - For simple requests, stay short. Do not over-enhance.
 - For file or code work, tell the AI Agent to **read before modifying** and to **verify after changing**.
 - For debugging, ask for **evidence** (logs, errors, output), **root cause**, **fix**, and **verification**.
-- For research or comparison, ask for **verified sources** and a **clear conclusion**.
+- For research or comparison, ask for **primary sources**, **inline citations**, a **clear bottom line**, and what remains **uncertain**.
 - For broad tasks, add **deliverables**, **constraints**, and **success criteria**.
-- For tasks needing multiple steps or long execution, suggest **delegation to a worker agent**.
+- For long-running work the user doesn't need to watch, say to **run it as a background job** and report how to check on it.
 - Add planning, reasoning, or validation guidance only when it is materially useful.
 
 ## Output Format

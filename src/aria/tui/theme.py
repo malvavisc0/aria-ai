@@ -73,7 +73,7 @@ Screen {
 #wordmark { width: auto; color: $primary; text-style: bold; }
 #mast-divider { width: 3; margin-left: 1; color: $text-muted; content-align: center middle; }
 #thread-title { width: 1fr; color: $foreground; }
-#thread-title, .thread-name, .activity-step, #status {
+#thread-title, .thread-name, .activity-step, #status, .session-row {
     text-wrap: nowrap;
     text-overflow: ellipsis;
 }
@@ -86,19 +86,34 @@ Screen {
     scrollbar-gutter: stable;
     scrollbar-size: 1 1;
 }
-#transcript { height: auto; }
+/* min-height keeps a short thread at the top while the scroll anchor follows replies. */
+#transcript { height: auto; min-height: 100%; }
 .message { height: auto; }
 .turn-heading { height: 1; }
 .role { width: 1fr; text-style: bold; }
 .role-aria { color: $primary; }
-.timestamp { width: auto; color: $text-muted; }
-.prompt-text { height: auto; color: $foreground; }
+.timestamp { width: auto; color: $text-muted; margin-left: 2; }
+.prompt-text { width: 1fr; height: auto; color: $foreground; }
 .user-message {
+    height: auto;
+    max-width: 104;
+    margin-top: 1;
     background: $panel;
-    border-left: solid $border-blurred;
+    border-left: outer $primary 55%;
     padding: 0 1;
 }
-.answer-message { padding: 0 1 0 2; margin-bottom: 1; }
+.answer-message { padding: 1 1 0 2; margin-bottom: 1; }
+/* The prompt band already says who spoke; only standalone notes keep a heading. */
+.answer-message > .turn-heading { display: none; }
+.answer-message.-standalone > .turn-heading { display: block; margin-bottom: 1; }
+
+/* Prose reads best at ~70-100 characters; tables and code keep the full column. */
+#transcript MarkdownParagraph,
+#transcript MarkdownBulletList,
+#transcript MarkdownOrderedList,
+#transcript MarkdownBlockQuote,
+#transcript MarkdownHeader { max-width: 100; }
+#transcript MarkdownBulletList, #transcript MarkdownOrderedList { margin-bottom: 1; }
 
 #transcript Markdown { height: auto; padding: 0; color: $foreground; }
 #transcript Markdown > MarkdownBlock:last-child { margin-bottom: 0; }
@@ -175,11 +190,22 @@ Screen.-compact #close-threads { display: block; }
 .thread-name { width: 1fr; height: 1; }
 .thread-marker { width: 2; color: $primary; }
 #thread-note { display: none; color: $warning; height: 2; }
-#task-section { height: auto; display: none; padding: 1 0; border-top: solid $border-blurred; }
-#tasks { height: auto; max-height: 6; overflow-y: auto; scrollbar-size-vertical: 1; color: $text-muted; }
+
+#session { height: auto; margin-bottom: 1; padding-bottom: 1; border-bottom: solid $border-blurred; }
+#session > .section, #session-jobs-section > .section { margin-bottom: 1; }
+#session-tools, #session-jobs { height: auto; }
+#session-jobs-section { height: auto; margin-top: 1; display: none; }
+.session-row { height: 1; width: 100%; color: $foreground; }
+.session-row.-off, .session-row.-wait { color: $text-muted; }
+.session-row.-fix { color: $warning; }
+.session-row.-live { color: $primary; }
+#session-model { width: 100%; max-width: 100%; color: $foreground; }
+#session-context { margin-bottom: 1; }
 
 #composer { height: auto; margin: 0 1 0 0; }
-#status { height: 1; padding: 0 2; color: $text-muted; }
+#new-reply { display: none; margin: 0 0 0 2; color: $primary; text-style: bold; }
+.writing-cursor { height: 1; color: $primary; text-style: blink; }
+#status { height: 1; padding: 0 2; color: $text-muted; display: none; }
 #status.-busy { color: $primary; }
 #status.-error { color: $error; }
 #prompt-frame {
@@ -223,7 +249,7 @@ FooterKey > .footer-key--description { color: $text-muted; background: $backgrou
     color: $primary;
     background: $block-hover-background;
 }
-#model { max-width: 44%; margin-left: 1; }
+#model { max-width: 60%; margin-left: 2; color: $foreground; }
 #send { margin: 0 1; color: $primary; text-style: bold; }
 #welcome { height: auto; padding: 1 2 0 2; }
 #welcome-kicker { color: $primary; text-style: bold; }
@@ -327,7 +353,8 @@ CapabilitiesScreen { align: center middle; background: $background 65%; }
     background: $surface;
     color: $text-muted;
 }
-.capability-state.-loaded, .capability-state.-available, .capability-state.-connected {
+.capability-state.-loaded, .capability-state.-available, .capability-state.-connected,
+.capability-state.-running {
     color: $success;
 }
 .capability-state.-unavailable { color: $error; }

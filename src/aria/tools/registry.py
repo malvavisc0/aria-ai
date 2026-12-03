@@ -1,14 +1,15 @@
-"""Tool registry for categorized tool loading.
+"""Tool registry for the Aria agent.
 
 Categories:
-- core_lite: Aria agent tools (reasoning, shell)
-- files_lite: Aria agent file tools (read_file, write_file, edit_file,
-              list_files, search_files)
-- core: Worker tools (plan, scratchpad, shell)
-- files: Worker file tools (read_file, write_file, edit_file,
-         file_info, list_files, search_files, copy_file)
-- ax: Unified dispatcher (web, knowledge, finance, imdb, http, dev, processes,
-      documents, check, voice, worker, mcp)
+- core_lite: ``reasoning`` and ``shell``
+- files_lite: ``read_file``, ``write_file``, ``edit_file``, ``list_files``,
+  ``search_files``
+- ax: the unified dispatcher (web, knowledge, finance, imdb, http, dev,
+  processes, documents, check, voice, mcp, memory)
+
+Each tool gets a short, plain description written for the model. LlamaIndex
+would otherwise prepend the Python signature to the docstring, which costs
+tokens and teaches nothing the JSON schema doesn't already say.
 """
 
 from collections.abc import Callable
@@ -19,16 +20,51 @@ from loguru import logger
 # Tool categories
 CORE_LITE = "core_lite"
 FILES_LITE = "files_lite"
-CORE = "core"
-FILES = "files"
 AX = "ax"
-WORKER_AX = "worker_ax"
 
 ALL_CATEGORIES = [
-    CORE,
-    FILES,
+    CORE_LITE,
+    FILES_LITE,
     AX,
 ]
+
+DESCRIPTIONS: dict[str, str] = {
+    "reasoning": (
+        "Structured thinking for hard calls: weigh competing approaches, "
+        "diagnose a non-obvious failure, or reconcile conflicting sources. "
+        "action='start', then one action='step' per point (content=your "
+        "analysis), then action='end'. Skip it for straightforward tasks."
+    ),
+    "shell": (
+        "Run shell commands and wait for them to finish (blocks the turn; "
+        "default timeout applies). Use for CLI tools that ax doesn't cover. "
+        "For anything that should keep running after you reply, use "
+        "ax processes start instead — never '&' or nohup here. Returns "
+        "stdout, stderr, and the exit code."
+    ),
+    "read_file": (
+        "Read a text file in chunks of up to max_lines lines. Follow "
+        "next_offset while has_more is true. For PDFs and office files, "
+        "run ax documents convert first and read the markdown it writes."
+    ),
+    "write_file": (
+        "Create, overwrite, or append to a text file (mode='overwrite' or "
+        "'append'). Parent folders are created; overwrites keep a backup."
+    ),
+    "edit_file": (
+        "Change lines of an existing file by line number (read it first). "
+        "Insert: length=0 + new_lines. Replace: length>0 + new_lines. "
+        "Delete: length>0 without new_lines."
+    ),
+    "list_files": (
+        "List files and folders under path, filtered by a glob pattern; "
+        "recursive=true returns a tree."
+    ),
+    "search_files": (
+        "Find files by name (mode='name', glob pattern) or by content "
+        "(mode='content', regex). Returns matching files with line context."
+    ),
+}
 
 
 def _import_function(module_path: str, function_name: str) -> Callable:
@@ -39,42 +75,27 @@ def _import_function(module_path: str, function_name: str) -> Callable:
     return getattr(module, function_name)
 
 
+def _build(module: str, name: str, schema: type | None) -> FunctionTool:
+    func = _import_function(module, name)
+    kwargs: dict = {"description": DESCRIPTIONS[name]}
+    if schema is not None:
+        kwargs["fn_schema"] = schema
+    return FunctionTool.from_defaults(fn=func, **kwargs)
+
+
 def _get_core_lite_tools() -> list[FunctionTool]:
-    """Aria agent core tools: reasoning + shell only."""
+    """Aria agent core tools: reasoning + shell."""
     from aria.tools.reasoning.functions import ReasoningSchema
     from aria.tools.shell.functions import ShellToolSchema
 
-    _DESCRIPTIONS = {
-        "reasoning": (
-            "Analyze tradeoffs between competing approaches, diagnose "
-            "non-obvious failures, or synthesize information from multiple "
-            "sources. Start a session with action='start', add analysis "
-            "steps with action='step' (content=your analysis), then close "
-            "with action='end'. Skip for straightforward tasks."
-        ),
-    }
-    tool_specs = [
-        ("aria.tools.reasoning", "reasoning"),
-        ("aria.tools.shell", "shell"),
+    return [
+        _build("aria.tools.reasoning", "reasoning", ReasoningSchema),
+        _build("aria.tools.shell", "shell", ShellToolSchema),
     ]
-    explicit_schemas = {
-        "reasoning": ReasoningSchema,
-        "shell": ShellToolSchema,
-    }
-    tools: list[FunctionTool] = []
-    for mod, fn in tool_specs:
-        func = _import_function(mod, fn)
-        schema = explicit_schemas.get(fn)
-        desc = _DESCRIPTIONS.get(fn)
-        kw: dict = {"fn_schema": schema} if schema else {}
-        if desc is not None:
-            kw["description"] = desc
-        tools.append(FunctionTool.from_defaults(fn=func, **kw))
-    return tools
 
 
 def _get_file_lite_tools() -> list[FunctionTool]:
-    """Aria agent file tools: no file_info or copy_file."""
+    """Aria agent file tools."""
     from aria.tools.files.unified_read import (
         ListFilesSchema,
         ReadFileSchema,
@@ -85,117 +106,23 @@ def _get_file_lite_tools() -> list[FunctionTool]:
         WriteFileSchema,
     )
 
-    tool_specs = [
-        ("aria.tools.files", "read_file"),
-        ("aria.tools.files", "write_file"),
-        ("aria.tools.files", "edit_file"),
-        ("aria.tools.files", "list_files"),
-        ("aria.tools.files", "search_files"),
+    return [
+        _build("aria.tools.files", "read_file", ReadFileSchema),
+        _build("aria.tools.files", "write_file", WriteFileSchema),
+        _build("aria.tools.files", "edit_file", EditFileSchema),
+        _build("aria.tools.files", "list_files", ListFilesSchema),
+        _build("aria.tools.files", "search_files", SearchFilesSchema),
     ]
-    explicit_schemas = {
-        "read_file": ReadFileSchema,
-        "write_file": WriteFileSchema,
-        "edit_file": EditFileSchema,
-        "list_files": ListFilesSchema,
-        "search_files": SearchFilesSchema,
-    }
-    tools: list[FunctionTool] = []
-    for mod, fn in tool_specs:
-        func = _import_function(mod, fn)
-        schema = explicit_schemas.get(fn)
-        if schema is not None:
-            tools.append(FunctionTool.from_defaults(fn=func, fn_schema=schema))
-        else:
-            tools.append(FunctionTool.from_defaults(fn=func))
-    return tools
-
-
-def _get_core_tools() -> list[FunctionTool]:
-    """Worker core tools: plan, scratchpad, shell."""
-    from aria.tools.schemas import PlanSchema, ScratchpadSchema
-    from aria.tools.shell.functions import ShellToolSchema
-
-    tool_specs = [
-        ("aria.tools.planner", "plan"),
-        ("aria.tools.scratchpad", "scratchpad"),
-        ("aria.tools.shell", "shell"),
-    ]
-    explicit_schemas = {
-        "plan": PlanSchema,
-        "scratchpad": ScratchpadSchema,
-        "shell": ShellToolSchema,
-    }
-    tools: list[FunctionTool] = []
-    for mod, fn in tool_specs:
-        func = _import_function(mod, fn)
-        schema = explicit_schemas.get(fn)
-        if schema is not None:
-            tools.append(FunctionTool.from_defaults(fn=func, fn_schema=schema))
-        else:
-            tools.append(FunctionTool.from_defaults(fn=func))
-    return tools
-
-
-def _get_file_tools() -> list[FunctionTool]:
-    """Worker file tools: full set including file_info and copy_file."""
-    from aria.tools.files.unified_read import (
-        FileInfoSchema,
-        ListFilesSchema,
-        ReadFileSchema,
-        SearchFilesSchema,
-    )
-    from aria.tools.files.write_operations import (
-        EditFileSchema,
-        WriteFileSchema,
-    )
-    from aria.tools.schemas import CopyFileSchema
-
-    tool_specs = [
-        ("aria.tools.files", "read_file"),
-        ("aria.tools.files", "write_file"),
-        ("aria.tools.files", "edit_file"),
-        ("aria.tools.files", "file_info"),
-        ("aria.tools.files", "list_files"),
-        ("aria.tools.files", "search_files"),
-        ("aria.tools.files", "copy_file"),
-    ]
-    explicit_schemas = {
-        "read_file": ReadFileSchema,
-        "write_file": WriteFileSchema,
-        "edit_file": EditFileSchema,
-        "file_info": FileInfoSchema,
-        "list_files": ListFilesSchema,
-        "search_files": SearchFilesSchema,
-        "copy_file": CopyFileSchema,
-    }
-    tools: list[FunctionTool] = []
-    for mod, fn in tool_specs:
-        func = _import_function(mod, fn)
-        schema = explicit_schemas.get(fn)
-        if schema is not None:
-            tools.append(FunctionTool.from_defaults(fn=func, fn_schema=schema))
-        else:
-            tools.append(FunctionTool.from_defaults(fn=func))
-    return tools
 
 
 def _get_ax_tools() -> list[FunctionTool]:
     """Single unified ax dispatcher tool."""
     from aria.tools.ax import ax
-    from aria.tools.ax.dispatcher import AxSchema
-
-    return [FunctionTool.from_defaults(async_fn=ax, fn_schema=AxSchema)]
-
-
-def _get_worker_ax_tools() -> list[FunctionTool]:
-    """Worker-safe ax dispatcher without memory or worker delegation."""
-    from aria.tools.ax.worker import WorkerAxSchema, worker_ax
+    from aria.tools.ax.dispatcher import AX_DESCRIPTION, AxSchema
 
     return [
         FunctionTool.from_defaults(
-            async_fn=worker_ax,
-            name="ax",
-            fn_schema=WorkerAxSchema,
+            async_fn=ax, fn_schema=AxSchema, description=AX_DESCRIPTION
         )
     ]
 
@@ -203,10 +130,7 @@ def _get_worker_ax_tools() -> list[FunctionTool]:
 _CATEGORY_LOADERS: dict[str, Callable[[], list[FunctionTool]]] = {
     CORE_LITE: _get_core_lite_tools,
     FILES_LITE: _get_file_lite_tools,
-    CORE: _get_core_tools,
-    FILES: _get_file_tools,
     AX: _get_ax_tools,
-    WORKER_AX: _get_worker_ax_tools,
 }
 
 

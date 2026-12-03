@@ -51,10 +51,7 @@ def load_agent_instructions(
 
     Example:
         >>> prompt = load_agent_instructions("aria", "Focus on brevity")
-        >>> prompt = load_agent_instructions("prompt_enhancer")
-        >>> prompt = load_agent_instructions(
-        ...     "worker", base_sections=["core", "tools"]
-        ... )
+        >>> prompt = load_agent_instructions("prompt_enhancer", base_sections=[])
     """
     parts = []
 

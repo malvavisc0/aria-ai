@@ -3,7 +3,7 @@
 This module defines the root CLI application and registers sub-commands
 for human-facing system management of the Aria AI assistant.
 
-Agent-facing commands (web, memory, knowledge, dev, worker, processes, check)
+Agent-facing commands (web, memory, knowledge, dev, processes, check)
 are available through the ``ax`` CLI instead.
 
 Sub-commands:
@@ -61,7 +61,7 @@ app = typer.Typer(
     help=(
         "Aria — local AI assistant management CLI\n\n"
         "Human-facing commands for server, user, model, and system management.\n"
-        "Agent-facing commands (web, memory, knowledge, dev, worker, processes, check) "
+        "Agent-facing commands (web, memory, knowledge, dev, processes, check) "
         "are available via the ``ax`` CLI."
     ),
     rich_markup_mode="rich",

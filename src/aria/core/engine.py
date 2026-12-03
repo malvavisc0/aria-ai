@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from loguru import logger
 
 from aria.config.models import Chat as ChatConfig
-from aria.core.context import current_thread_id
 from aria.core.events import (
     ArtifactCreated,
     ThreadRenamed,
@@ -224,7 +223,6 @@ class ConversationEngine:
 
         accumulator = StreamAccumulator()
         pending: dict[str, _PendingTool] = {}
-        token = current_thread_id.set(request.thread_id)
         mcp_token = set_current_registry(await self._mcp())
         try:
             with trace_session(request.thread_id, request.user_id):
@@ -316,7 +314,6 @@ class ConversationEngine:
             )
             return
         finally:
-            current_thread_id.reset(token)
             reset_current_registry(mcp_token)
 
         clean_text = strip_model_sources(accumulator.answer_text)
@@ -352,6 +349,12 @@ class ConversationEngine:
             "has_thinking": accumulator.has_thinking,
             **prompt_meta,
         }
+        # Usage is reported by the model server; persisting it lets a
+        # resumed thread show how full the context was without a new call.
+        if accumulator.prompt_tokens is not None:
+            metadata["prompt_tokens"] = accumulator.prompt_tokens
+        if accumulator.completion_tokens is not None:
+            metadata["completion_tokens"] = accumulator.completion_tokens
         await asyncio.to_thread(
             store.update_message,
             assistant_message.id,

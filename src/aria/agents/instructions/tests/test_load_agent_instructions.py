@@ -23,7 +23,7 @@ class TestLoadAgentInstructions:
         result = load_agent_instructions("aria")
         assert "Operating Rules" in result
         assert "## Voice" in result  # Aria-specific section
-        assert "Delegation" in result  # Aria-specific section
+        assert "## Research" in result  # Aria-specific section
 
     def test_agent_identity_before_base(self):
         """Agent identity should appear before base sections."""
@@ -55,15 +55,6 @@ class TestLoadAgentInstructions:
                 f"Agent '{agent}' instructions too short "
                 f"({len(result)} chars) — likely not loading"
             )
-
-    def test_worker_includes_base_sections(self):
-        """Worker runtime prompt should include only execution sections."""
-        from aria.agents.worker import WorkerAgent
-
-        result = WorkerAgent.get_system_prompt()
-        assert "Operating Rules" in result
-        assert "Follow the seeded plan" in result
-        assert "## Tool Priority" not in result
 
     def test_prompt_enhancer_no_response_style(self):
         """PromptEnhancer should remain specialized."""
@@ -156,4 +147,4 @@ class TestLoadAgentInstructions:
         # The base ``## Core Rules`` heading must be absent. (Aria's own
         # prose mentions "Core Rules", so assert the heading, not the substring.)
         assert "## Core Rules" not in result
-        assert "Delegation" in result  # agent-specific still loads
+        assert "## Research" in result  # agent-specific still loads
