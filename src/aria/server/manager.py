@@ -1,22 +1,20 @@
-"""Server manager for controlling the Chainlit webserver lifecycle.
+"""Server manager for controlling the Aria API service lifecycle.
 
 This module provides the ServerManager class for starting, stopping,
-and monitoring the Aria Chainlit webserver process.
+and monitoring the headless FastAPI service process.
 """
 
 import os
-import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
 
-import aria
 from aria.config.folders import Data as DataConfig
 from aria.config.folders import Debug as DebugConfig
-from aria.config.service import Server, is_loopback_host
+from aria.config.service import Server
 from aria.server.process_utils import (
     clear_state,
     is_process_running,
@@ -25,150 +23,14 @@ from aria.server.process_utils import (
     stop_process,
 )
 
-_AUDIO_ENABLED_RE = re.compile(
-    r"\[features\.audio\]\n([^\[]*?)(enabled\s*=\s*)(true|false)",
-    re.IGNORECASE,
-)
-
-# The packaged template's image MIME block — restored into the deployed
-# config.toml ``accept`` array when vision is (re-)enabled. Kept in sync with
-# ``src/aria/.chainlit/config.toml``'s ``[features.spontaneous_file_upload]``
-# ``accept`` block; the round-trip test in bootstrap/tests pins this.
-_TEMPLATE_IMAGE_MIMES = [
-    '"image/png"',
-    '"image/jpeg"',
-    '"image/webp"',
-    '"image/gif"',
-    '"image/bmp"',
-    '"image/tiff"',
-]
-
-# Matches the ``accept = [ ... ]`` array (DOTALL so newlines inside the
-# array are spanned). The capture group is the full array body.
-_ACCEPT_ARRAY_RE = re.compile(
-    r"(\[features\.spontaneous_file_upload\]\n(?:[^\[]*?)accept\s*=\s*\[)"
-    r"(.*?)"
-    r"(\])",
-    re.DOTALL,
-)
-
-
-def _sync_audio_feature(content: str, host: str) -> str:
-    """Rewrite ``[features.audio] enabled`` for the loopback host rule.
-
-    Audio is enabled only when voice is on (``ARIA_VLLM_VOICE_ENABLED``)
-    and the bind is a loopback address (``getUserMedia`` needs a secure
-    context). Any non-loopback bind or voice-disabled case turns it off so
-    the broken mic button is not shown.
-    """
-    from aria.config.api import Voice
-
-    enabled = Voice.enabled and is_loopback_host(host)
-    value = "true" if enabled else "false"
-    return _AUDIO_ENABLED_RE.sub(
-        lambda m: f"[features.audio]\n{m.group(1)}{m.group(2)}{value}",
-        content,
-    )
-
-
-def _sync_upload_accept(content: str, *, vision_enabled: bool) -> str:
-    """Strip or restore ``image/*`` entries in the ``accept`` array.
-
-    Image MIME types are only useful when vision is enabled. When vision
-    is off, the contiguous image block is filtered out of the array; when
-    on, the packaged template's image block is restored (idempotent if it
-    is already present). On any parse surprise the section is left
-    untouched — same fail-safe as the audio sync returning early on a
-    missing file.
-    """
-    match = _ACCEPT_ARRAY_RE.search(content)
-    if match is None:
-        return content  # user reformat → leave untouched (fail-safe)
-
-    head, body, tail = match.group(1), match.group(2), match.group(3)
-    lines = body.splitlines()
-
-    if not vision_enabled:
-        kept = [ln for ln in lines if "image/" not in ln]
-        new_body = "\n".join(kept)
-    else:
-        # Restore: drop any stray image lines first, then append the
-        # template block once so re-enabling is idempotent.
-        non_image = [ln for ln in lines if "image/" not in ln]
-        restored = non_image + [f"    {mime}," for mime in _TEMPLATE_IMAGE_MIMES]
-        new_body = "\n".join(restored)
-
-    return content[: match.start()] + head + new_body + tail + content[match.end() :]
-
-
-def sync_chainlit_features(
-    aria_home: Path, *, host: str = "", vision_enabled: bool = False
-) -> None:
-    """Sync the deployed Chainlit config's feature flags in place.
-
-    Two concerns, both regex-rewrite-in-place (never re-copy the file so
-    user edits survive):
-
-    - ``[features.spontaneous_file_upload] accept``: strip ``image/*``
-      entries when *vision_enabled* is False, restore them from the
-      packaged template list when True.
-    - ``[features.audio] enabled``: enable only when voice is on and the
-      bind is a loopback address. Skipped when *host* is empty (e.g. the
-      init path, which runs before the server bind is known — the per-boot
-      ``start()``/``run()`` call supplies the host).
-
-    Run before launching the Chainlit subprocess so config reflects the
-    current ``.env`` on every boot, and from ``aria init`` so the file
-    matches the chosen mode immediately.
-
-    Args:
-        aria_home: ARIA_HOME, where ``.chainlit/config.toml`` lives.
-        host: The bind address to evaluate the audio rule against. Empty
-            skips the audio sync (used by the init path).
-        vision_enabled: Whether ``image/*`` uploads should be kept.
-    """
-    config_path = aria_home / ".chainlit" / "config.toml"
-    if not config_path.is_file():
-        return
-
-    content = config_path.read_text()
-    updated = _sync_upload_accept(content, vision_enabled=vision_enabled)
-    if host:
-        updated = _sync_audio_feature(updated, host)
-    if updated != content:
-        config_path.write_text(updated)
-
-
-def sync_chainlit_audio_feature(host: str, aria_home: Path) -> None:
-    """Back-compat shim — delegates to :func:`sync_chainlit_features`.
-
-    Reads the live ``ARIA_VLLM_VISION_ENABLED`` flag so legacy callers
-    don't silently strip image MIME types from the deployed config.
-    Prefer ``sync_chainlit_features`` for new call sites.
-    """
-    sync_chainlit_features(aria_home, host=host, vision_enabled=_vision_enabled())
-
-
-def _vision_enabled() -> bool:
-    """Read the current ``ARIA_VLLM_VISION_ENABLED`` flag from config.
-
-    The config class is env-driven and re-evaluated on ``reload_env()``,
-    so this reflects the latest ``.env`` state at every server start.
-    """
-    from aria.config.api import Vllm
-
-    return bool(Vllm.vision_enabled)
-
 
 @dataclass
 class ServerStatus:
-    """Status information for the webserver.
+    """Status information for the API service.
 
     Attributes:
         running: Whether the server process is alive.
         healthy: Whether the server is responding to HTTP requests on /health.
-            This is False while Chainlit is still initializing (e.g. starting
-            llama-server processes), and True once it is ready to serve.
         pid: Process ID of the running server, or None if not running.
         host: The host address the server is bound to.
         port: The port number the server is listening on.
@@ -198,14 +60,14 @@ class ServerStatus:
 
 
 class ServerManager:
-    """Manages the Chainlit webserver lifecycle.
+    """Manages the Aria API service lifecycle.
 
-    This class provides methods to start, stop, restart, and monitor
-    the Aria Chainlit webserver. It handles both development (uv) and
-    installed package (pip) environments.
+    This class provides methods to start, stop, restart, and monitor the
+    headless FastAPI service. It handles both development (uv) and installed
+    package (pip) environments.
 
-    Process state is persisted to a JSON file, allowing the manager
-    to track servers started by other processes (e.g., CLI to GUI).
+    Process state is persisted to a JSON file, allowing the manager to track
+    servers started by other processes (e.g., CLI to API).
 
     Args:
         host: Host address to bind the server to. Defaults to Server.host.
@@ -269,18 +131,12 @@ class ServerManager:
             host: Host address to bind the server to. Defaults to Server.host.
             port: Port number to listen on. Defaults to Server.port.
 
-        Reads host and port configuration from the Server config class,
-        resolves the path to web_ui.py relative to the package location,
-        and loads any existing process state from the PID file.
+        Loads any existing process state from the PID file.
         """
         self._host = host
         self._port = port
         self._process: subprocess.Popen | None = None
         self._started_at: datetime | None = None
-
-        # Resolve path to web_ui.py in the installed package
-        package_dir = Path(aria.__file__).parent
-        self._target = str(package_dir / "web_ui.py")
 
         # Load existing state from PID file
         self._load_state()
@@ -352,50 +208,27 @@ class ServerManager:
         return self._started_at
 
     def _build_command(self) -> list[str]:
-        """Build the chainlit run command.
-
-        Always invokes ``chainlit`` directly (found via the augmented
-        ``PATH`` set by :func:`get_augmented_env`).  Both the subprocess
-        CWD (via :meth:`_resolve_cwd`) and the ``CHAINLIT_APP_ROOT``
-        env var are set to ARIA_HOME so that Chainlit discovers
-        ``public/``, ``.chainlit/``, and ``chainlit.md`` there — never
-        in the caller's CWD.  The env var is the authoritative
-        override because ``uv run`` can reset the OS-level CWD before
-        the Python interpreter starts importing modules.
-
-        Note: ``--root-path`` is intentionally omitted. It is a URL
-        path prefix for reverse-proxy deployments, not a filesystem
-        path.
-
-        Returns:
-            List of command arguments for subprocess.
-        """
+        """Build the uvicorn command for the headless API service."""
         return [
-            "chainlit",
-            "run",
-            "--no-cache",
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "aria.api.server:app",
             "--host",
             self._host or "0.0.0.0",
             "--port",
             str(self._port),
-            self._target,
         ]
 
     def _resolve_cwd(self) -> str:
-        """Return ARIA_HOME as the CWD for the Chainlit subprocess.
-
-        Chainlit resolves ``public/``, ``.chainlit/``, and
-        ``chainlit.md`` relative to its CWD.  Running from ARIA_HOME
-        ensures these assets (extracted during initialization) are
-        always found, regardless of where the CLI was invoked.
-        """
+        """Return ARIA_HOME as the CWD for the API subprocess."""
         return str(DataConfig.path)
 
     def start(self) -> bool:
         """Start the webserver as a background subprocess.
 
         Stdout and stderr are appended to the application log file so that
-        Chainlit output is visible in the Logs tab and pipe-buffer deadlocks
+        API output is visible in the Logs tab and pipe-buffer deadlocks
         are avoided (a PIPE that is never read will block the child process
         once the OS buffer fills up).
 
@@ -417,9 +250,6 @@ class ServerManager:
 
         aria_home = self._resolve_cwd()
         os.chdir(aria_home)
-        sync_chainlit_features(
-            Path(aria_home), host=self._host, vision_enabled=_vision_enabled()
-        )
 
         cmd = self._build_command()
         log_file = open(log_path, "a")
@@ -427,7 +257,6 @@ class ServerManager:
 
         env = get_augmented_env()
         env["DEBUG"] = "false"
-        env["CHAINLIT_APP_ROOT"] = aria_home
         self._process = subprocess.Popen(
             cmd,
             stdout=log_file,
@@ -451,9 +280,6 @@ class ServerManager:
 
         aria_home = self._resolve_cwd()
         os.chdir(aria_home)
-        sync_chainlit_features(
-            Path(aria_home), host=self._host, vision_enabled=_vision_enabled()
-        )
 
         cmd = self._build_command()
         log_path = DebugConfig.logs_path
@@ -466,7 +292,6 @@ class ServerManager:
 
             env = get_augmented_env()
             env["DEBUG"] = "false"
-            env["CHAINLIT_APP_ROOT"] = aria_home
             result = subprocess.run(
                 cmd,
                 env=env,
@@ -559,7 +384,7 @@ class ServerManager:
 
         Also clears stale in-memory state if the process has died
         unexpectedly (i.e. without an explicit ``stop()`` call), so that
-        uptime and PID labels reset correctly in the GUI.
+        uptime and PID labels reset correctly in the API status output.
 
         Returns:
             ServerStatus dataclass with current server information.

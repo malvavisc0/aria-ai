@@ -1,5 +1,7 @@
 """Factory functions for constructing LLM clients, workflows, and memory."""
 
+from typing import TYPE_CHECKING, Any
+
 import httpx
 from chromadb.api import ClientAPI as ChromaClientAPI
 from llama_index.core.agent.workflow import AgentWorkflow
@@ -9,7 +11,6 @@ from llama_index.core.memory import (
     InsertMethod,
     Memory,
 )
-from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 from llama_index.llms.openai_like import OpenAILike
 from llama_index.vector_stores.chroma import ChromaVectorStore
 
@@ -19,6 +20,9 @@ from ._sanitize import SanitizedOpenAILike
 from ._state import StatefulAgentWorkflow
 from ._utils import get_instructions_extras
 from .memory import IdempotentVectorMemoryBlock
+
+if TYPE_CHECKING:
+    from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 
 
 def get_chat_llm(
@@ -176,13 +180,18 @@ def get_default_memory(
 def get_embeddings_model(
     model_name: str,
     device: str = "cpu",
-) -> HuggingFaceEmbedding:
+    dtype: str | None = None,
+) -> "HuggingFaceEmbedding":
     """Create the embeddings model used by the application.
 
     Loads the model in-process via HuggingFace transformers — no separate
     embedding server required.  The native tokenizer handles truncation
     automatically, so long inputs (e.g. tool outputs) never crash the
     embedding call.
+
+    The ``transformers``/``torch`` import is deferred to this call so that
+    processes which never embed (CLI help, tests, the API before the first
+    turn) skip ~230 MB of import RSS.
 
     Args:
         model_name: HuggingFace model ID or local path.
@@ -192,12 +201,38 @@ def get_embeddings_model(
             venv is re-synced with a CUDA torch backend or embeddings are moved
             to an HTTP endpoint (``llama-index-embeddings-openai-like`` pointed
             at a vLLM ``/v1/embeddings`` server). See ``docs/plan-cpu-torch.md``.
+        dtype: Override the model's inference dtype (``float32``, ``float16``,
+            or ``bfloat16``). ``None`` reads ``ARIA_EMBEDDINGS_DTYPE``;
+            ``auto`` keeps the dtype declared by the model.
 
     Returns:
         A :class:`HuggingFaceEmbedding` instance.
     """
+    from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+    from transformers.utils import logging as _tf_logging
+
+    from aria.config import get_optional_env
+
+    _tf_logging.set_verbosity_error()
+    _tf_logging.disable_progress_bar()
+
+    embedding_kwargs: dict[str, Any] = {}
+    resolved_dtype = dtype or get_optional_env("ARIA_EMBEDDINGS_DTYPE", "auto")
+    resolved_dtype = resolved_dtype.strip().lower()
+    if resolved_dtype not in ("", "auto", "default", "none"):
+        import torch
+
+        torch_dtype = getattr(torch, resolved_dtype, None)
+        if not isinstance(torch_dtype, torch.dtype):
+            raise ValueError(
+                f"Unknown ARIA_EMBEDDINGS_DTYPE '{resolved_dtype}'. "
+                "Use auto, float32, float16, or bfloat16."
+            )
+        embedding_kwargs["model_kwargs"] = {"dtype": torch_dtype}
+
     return HuggingFaceEmbedding(
         model_name=model_name,
         device=device,
         trust_remote_code=True,
+        **embedding_kwargs,
     )

@@ -1,7 +1,7 @@
 [project]
 name = "aria-ai"
 dynamic = ["version"]
-description = "Aria - AI Assistant with web UI, CLI management, and local LLM support"
+description = "Aria - local AI assistant with a terminal UI, CLI, and API"
 readme = "README.md"
 authors = [
     { name = "Malvavisc0", email = "207609879+malvavisc0@users.noreply.github.com" },
@@ -9,9 +9,10 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4",
-    "chainlit",
     "chromadb",
+    "markdown-it-py",
     "markdownify",
+    "mcp",
     "httpx",
     "huggingface-hub",
     "imdbinfo",
@@ -25,25 +26,27 @@ dependencies = [
     "markitdown[pdf, docx, pptx, xlsx, xls]",
     "openinference-instrumentation-llama-index",
     "playwright",
+    "prompt-toolkit",
     "pydantic",
     "pillow",
     "pypdfium2",
     "python-dotenv",
+    "rich",
     "sqlalchemy",
+    "transformers",
     "typer",
     "yfinance",
     "youtube-transcript-api",
     "llama-index-embeddings-huggingface",
     "webserp",
+    "textual>=8.2.8,<9",
+    "fastapi>=0.141.1",
+    "uvicorn>=0.54.0",
 ]
-
-[project.optional-dependencies]
-gui = ["pyside6"]
 
 [project.scripts]
 aria = "aria:main"
 ax = "aria.ax_cli:main"
-aria-gui = "aria.gui:main"
 
 [build-system]
 requires = ["setuptools>=75.0"]
@@ -58,34 +61,21 @@ where = ["src"]
 [tool.setuptools.package-data]
 aria = [
     ".env.example",
-    "chainlit.md",
-    ".chainlit/config.toml",
-    ".chainlit/translations/*.json",
-    "public/*.css",
-    "public/*.json",
     "public/*.png",
-    "public/avatars/*.png",
-    "public/icons/*.svg",
     "bootstrap/models.json",
 ]
 
 [dependency-groups]
 dev = [
     "basedpyright",
-    "black",
-    "flake8",
-    "isort",
     "pre-commit",
     "ruff",
     "pytest",
     "pytest-asyncio",
     "pytest-cov",
     "pytest-xdist",
+    "vulture",
 ]
-
-[tool.isort]
-profile = "black"
-line_length = 88
 
 [tool.ruff]
 line-length = 88
@@ -94,23 +84,19 @@ line-length = 88
 quote-style = "double"
 
 [tool.ruff.lint]
+# Baseline gate (E/F/I/W). Ratchet plan: enable B, UP, SIM, and RUF for
+# the new aria.core, aria.tui, and aria.api packages once this baseline
+# stays green; do not add new violations there in the meantime.
 select = ["E", "F", "I", "W"]
 ignore = ["E501"]
 
-# uic-generated files (pyside6-uic *.ui): star-import-style blocks with
-# names used only by Qt's meta-object system — never hand-edit them.
-[tool.ruff.lint.per-file-ignores]
-"src/aria/gui/ui/*.py" = ["F401"]
-
-# Framework registrations (`@app.*` typer commands, `@cl.*` Chainlit hooks)
-# and three known false positives (a storage-client compatibility parameter,
-# a string-annotation type, and a TYPE_CHECKING-only ``__init__`` param that
-# re-declares a hidden runtime parameter) look unused to vulture; tests and
-# generated Qt UI are excluded. The default run is expected to be empty.
+# Framework registrations (`@app.*` Typer commands) and three known false
+# positives look unused to vulture; tests are excluded. The default run is
+# expected to be empty.
 [tool.vulture]
 min_confidence = 80
-exclude = ["*/tests/*", "*/gui/ui/*"]
-ignore_decorators = ["@app.*", "@cl.*"]
+exclude = ["*/tests/*"]
+ignore_decorators = ["@app.*"]
 ignore_names = [
     "async_http_client",
     "content_disposition",
@@ -119,7 +105,6 @@ ignore_names = [
 
 [tool.basedpyright]
 include = ["src/aria"]
-exclude = ["src/aria/gui"]
 venvPath = "."
 venv = ".venv"
 typeCheckingMode = "standard"

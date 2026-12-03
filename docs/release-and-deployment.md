@@ -113,7 +113,7 @@ The push of `vX.Y.Z` triggers `.github/workflows/release.yml`. You can monitor p
 | `build-docker` | ubuntu-latest | Docker matrix (×4) → GHCR: CUDA/CPU + ROCm + Debian lite + ARM64 |
 | `release` | ubuntu-latest | Creates GitHub Release, attaches the whisper tarball |
 
-The standalone Windows/macOS/Linux GUI builds previously produced by PyInstaller have been removed; the GUI is now distributed via PyPI (`pip install aria-ai[gui]` → `aria-gui`) and Docker.
+The standalone desktop GUI has been removed. Aria is terminal-first (Textual TUI + CLI) with an optional headless API.
 
 All build and publish jobs depend on `validate-version` succeeding.
 `build-whisper-cuda` and `publish-pypi` need only `validate-version` and run in
@@ -145,7 +145,6 @@ After this one-time setup, every tagged release automatically publishes to PyPI.
 
 ```bash
 pip install aria-ai
-pip install aria-ai[gui]   # with GUI (PySide6) support
 ```
 
 ---
@@ -161,7 +160,7 @@ Four Docker image variants are built and pushed to GitHub Container Registry (`g
 | Debian (lite) | `debian:trixie-slim` | `ghcr.io/malvavisc0/aria-ai-lite:latest` |
 | ARM64 | Debian-based (no GPU) | `ghcr.io/malvavisc0/aria-ai-arm64:latest` |
 
-The **CUDA/CPU** and **ROCm** images include vLLM for local model serving plus Aria's web UI (Chainlit). The **lite** and **ARM64** images are lightweight alternatives with no GPU/vLLM — designed for users connecting to a remote LLM endpoint or running CPU-only (the ARM64 image targets Raspberry Pi and similar boards). Each image is tagged with both `latest` and the version number (e.g. `0.1.0`).
+The **CUDA/CPU** and **ROCm** images include vLLM for local model serving plus Aria's headless API. The **lite** and **ARM64** images are lightweight alternatives with no GPU/vLLM — designed for users connecting to a remote LLM endpoint or running CPU-only (the ARM64 image targets Raspberry Pi and similar boards). Each image is tagged with both `latest` and the version number (e.g. `0.1.0`).
 
 ### Usage
 
@@ -181,7 +180,7 @@ docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-arm64:lat
 
 | Flag | Purpose |
 |------|---------|
-| `-p 9876:9876` | Expose the Chainlit web UI |
+| `-p 9876:9876` | Expose the Aria API |
 | `-v ./data:/app/data` | Persist databases, models, and config across restarts |
 
 The CUDA/CPU and ROCm images use the same `Dockerfile` with a `BASE_IMAGE` build argument to select the vLLM variant. The lite and ARM64 images use separate lightweight Dockerfiles (no vLLM). Authentication to GHCR uses OIDC (`packages: write` permission) — no secrets required.

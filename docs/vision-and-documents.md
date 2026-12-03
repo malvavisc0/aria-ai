@@ -26,17 +26,17 @@ and leaves the agent in control of *when* and *whether* to convert.
 ## Architecture
 
 ```
-User uploads files in Chainlit UI
+User attaches files in the TUI, CLI, or API
          │
          ▼
-┌─────────────────────────────────┐
-│  message_pipeline._handle_message()
-│                                 │
-│  1. extract_file_paths(msg)     │ ← Non-image files → copy to ~/.aria/workspace/uploads/
-│  2. extract_image_data(msg)     │ ← Images → base64 encoded
-│  3. _describe_image() per image │ ← Vision API call
-│  4. Assemble prompt with metadata│
-└─────────────┬───────────────────┘
+┌──────────────────────────────────────┐
+│  ConversationEngine.run_turn()       │
+│                                      │
+│  1. attachments.process_attachments  │ ← files → ~/.aria/workspace/uploads/
+│  2. prompt.append_files_block        │ ← raw paths in [Uploaded files]
+│  3. prompt.append_images_block       │ ← images → base64 + vision description
+│  4. prompt.handle_request            │ ← assemble the final prompt
+└─────────────┬────────────────────────┘
               │
               ▼
 ┌─────────────────────────────────┐
@@ -224,11 +224,10 @@ Model snapshot: `~/.aria/models/<model-name>/` when
 
 | File | Responsibility |
 |---|---|
-| `src/aria/web/session.py` | `extract_image_data()`, `extract_file_paths()` |
-| `src/aria/web/message_pipeline.py` | `_describe_image()`, `_handle_message()` prompt assembly |
+| `src/aria/core/attachments.py` | `process_attachments()`, image encoding/resizing |
+| `src/aria/core/prompt.py` | `describe_image()`, file/image prompt assembly |
 | `src/aria/config/pdf.py` | `Pdf`, `DoclingVenv` configuration |
 | `src/aria/scripts/docling.py` | Worker install/detect/uninstall |
 | `src/worker/` | Isolated Granite-Docling worker package |
 | `src/aria/tools/documents/` | `ax documents` tool family (`convert`, `status`) |
 | `src/aria/config/api.py` | `Vllm.vision_enabled` configuration |
-| `src/aria/.chainlit/config.toml` | File upload UI settings (`spontaneous_file_upload`) |

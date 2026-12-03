@@ -1,8 +1,12 @@
-"""Bridge between connected MCP servers and the ``ax mcp`` family.
+"""Bridge between configured MCP servers and the ``ax mcp`` family.
 
-Routed via ax: the bridge does NOT add FunctionTools to the agent. It only
+Routed via ax: the bridge does NOT add FunctionTools to the agent. It
 enumerates a server's tools (for ``ax mcp list``) and forwards a raw-dict
 ``call_tool`` invocation, persisting large results per AGENTS.md.
+
+Live client sessions are owned by :class:`aria.core.mcp.McpRegistry`;
+the conversation engine enters a registry around each turn and this
+bridge reads it instead of importing any UI framework.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from typing import Any
 from mcp import ClientSession
 from mcp.types import CallToolResult, TextContent
 
+from aria.core.mcp import current_registry, load_servers
 from aria.tools._output import write_tool_output
 from aria.tools.utils import tool_response
 
@@ -19,26 +24,16 @@ _PERSIST_THRESHOLD = 2000  # chars
 
 
 def _unwrap_client(entry: ClientSession | Any) -> ClientSession:
-    """Extract the ``ClientSession`` from a chainlit ``McpSession`` wrapper."""
-    try:
-        from chainlit.session import McpSession
-    except ImportError:
-        return entry
-    return entry.client if isinstance(entry, McpSession) else entry
+    """Return the client session (kept for a stable call-site signature)."""
+    return entry
 
 
 def resolve_session(server: str) -> ClientSession | None:
-    """Return the connected ClientSession for *server* in this chainlit session.
+    """Return the connected ClientSession for *server*, or None.
 
-    Server names match case-insensitively (the exact name the user typed in
-    the UI is not something the LLM can be trusted to reproduce).
-
-    Returns None outside a chainlit session (workers, CLI) or when the
-    named server is not connected. Uses ``context.session.mcp_sessions``
-    (chainlit's in-memory, never-persisted store) rather than
-    ``cl.user_session`` — storing live ``ClientSession`` objects in
-    ``cl.user_session`` leaks them into thread metadata and breaks JSON
-    serialization on resume.
+    Looks up the current-turn registry entered by the engine. Configured
+    but unconnected servers are reported by :func:`list_servers` with
+    ``connected: false``.
     """
     sessions = _connected_sessions()
     if not sessions:
@@ -52,6 +47,11 @@ def resolve_session(server: str) -> ClientSession | None:
     return None
 
 
+def _is_error(result: CallToolResult) -> bool:
+    """Read the error flag across mcp 1.x (isError) and 2.x (is_error)."""
+    return bool(getattr(result, "is_error", getattr(result, "isError", False)))
+
+
 def _content_to_text(result: CallToolResult) -> str:
     parts: list[str] = []
     for block in result.content:
@@ -59,32 +59,21 @@ def _content_to_text(result: CallToolResult) -> str:
             parts.append(block.text)
         else:
             parts.append(repr(block))
-    if result.isError:
+    if _is_error(result):
         parts.insert(0, "[MCP tool returned isError=True]")
     return "\n".join(parts) or "[empty result]"
 
 
 def _connected_sessions() -> dict[str, Any] | None:
-    """Return the per-session map of connected MCP servers, or None.
-
-    Each value is chainlit's ``McpSession`` wrapper (accessed via
-    :func:`_unwrap_client`); the mapping itself lives on
-    ``context.session.mcp_sessions`` — an in-memory struct chainlit never
-    JSON-serializes.
-
-    Returns None outside a chainlit session (workers, CLI, tests) —
-    the lazy ``context`` proxy raises ``ChainlitContextException`` there.
-    That's the documented degradation path for non-web contexts, not an
-    error.
-    """
-    import chainlit as cl
-    from chainlit.context import ChainlitContextException
-
-    try:
-        session = cl.context.session
-    except ChainlitContextException:
+    """Return the live session map from the current-turn registry, if any."""
+    registry = current_registry()
+    if registry is None:
         return None
-    return getattr(session, "mcp_sessions", None)
+    return {
+        name: session
+        for name in registry.connected_names()
+        if (session := registry.session(name)) is not None
+    }
 
 
 def connected_server_names() -> list[str]:
@@ -101,36 +90,36 @@ def connected_server_names() -> list[str]:
 
 
 async def list_servers() -> str:
-    """Return the connected-server index for ``ax mcp list`` (no server arg).
+    """Return the server index for ``ax mcp list`` (no server arg).
 
-    Cheap one-liner per server (name + tool count) so a small model sees
-    what's connected in a single call without pulling full schemas. This is
-    the discovery entry point. Tool names are surfaced per turn by
-    :func:`connected_tool_map`, so the index does not repeat them.
+    One row per configured or connected server with connection state (and
+    tool count when connected) so a small model sees the whole picture in
+    one call. Connection errors are surfaced per row.
     """
-    sessions = _connected_sessions()
-    if not sessions:
-        return tool_response(
-            tool="ax",
-            reason="mcp list",
-            data={
-                "servers": [],
-                "hint": "No MCP servers connected in this session.",
-            },
-        )
-    index = []
-    for name, entry in sessions.items():
-        try:
-            tools = await _unwrap_client(entry).list_tools()
-            index.append(
-                {
-                    "server": name,
-                    "tools": len(tools.tools),
-                }
-            )
-        except Exception as exc:
-            index.append({"server": name, "error": str(exc)})
-    return tool_response(tool="ax", reason="mcp list", data={"servers": index})
+    sessions = _connected_sessions() or {}
+    registry = current_registry()
+    errors = registry.errors() if registry is not None else {}
+    names = set(sessions)
+    if registry is not None:
+        names.update(registry.connected_names())
+    for server in load_servers():
+        names.add(server.name)
+    rows = []
+    for name in sorted(names):
+        row: dict[str, Any] = {
+            "server": name,
+            "connected": name in sessions,
+        }
+        if name in errors:
+            row["error"] = errors[name]
+        if name in sessions:
+            try:
+                tools = await _unwrap_client(sessions[name]).list_tools()
+                row["tools"] = len(tools.tools)
+            except Exception as exc:
+                row["error"] = str(exc)
+        rows.append(row)
+    return tool_response(tool="ax", reason="mcp list", data={"servers": rows})
 
 
 async def list_tools(server: str, client: ClientSession) -> str:
@@ -153,7 +142,7 @@ async def list_tools(server: str, client: ClientSession) -> str:
             "server": server,
             "name": t.name,
             "description": (t.description or "")[:200],
-            "inputSchema": t.inputSchema,
+            "inputSchema": getattr(t, "input_schema", getattr(t, "inputSchema", {})),
         }
         for t in result.tools
     ]
@@ -201,7 +190,7 @@ async def call_tool(
                 "server": server,
                 "name": name,
                 "path": path,
-                "isError": result.isError,
+                "isError": _is_error(result),
             },
         )
     return tool_response(
@@ -211,6 +200,6 @@ async def call_tool(
             "server": server,
             "name": name,
             "content": text,
-            "isError": result.isError,
+            "isError": _is_error(result),
         },
     )

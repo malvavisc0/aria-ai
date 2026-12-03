@@ -1,0 +1,420 @@
+"""Assistant turns, numbered citations, and the evidence inspector."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+from pathlib import Path
+from time import monotonic
+from urllib.parse import urlsplit
+
+from loguru import logger
+from markdown_it import MarkdownIt
+from markdown_it.rules_core import StateCore
+from markdown_it.token import Token
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.content import Content
+from textual.screen import ModalScreen
+from textual.widgets import Button, Collapsible, Label, Markdown, OptionList, Static
+
+# Private API: textual 8.x exports no MarkdownTable/MarkdownTableContent
+# publicly; the >=8.2.8,<9 pin makes upgrades deliberate.
+from textual.widgets._markdown import MarkdownTable, MarkdownTableContent
+from textual.widgets.markdown import MarkdownBlock
+from textual.widgets.option_list import Option
+
+from aria.core.events import Artifact
+from aria.core.render import sources_footer
+from aria.core.store.store import ArtifactRecord
+
+type Evidence = Artifact | ArtifactRecord
+
+_PREVIEW_SUFFIXES = {
+    ".csv",
+    ".gif",
+    ".jpeg",
+    ".jpg",
+    ".json",
+    ".md",
+    ".mp3",
+    ".mp4",
+    ".pdf",
+    ".png",
+    ".txt",
+    ".wav",
+    ".webp",
+}
+
+
+class NotebookTable(MarkdownTable):
+    """Keep short cells intact and give prose columns room to wrap."""
+
+    BINDINGS = [
+        Binding("left", "scroll_left", show=False),
+        Binding("right", "scroll_right", show=False),
+    ]
+
+    def allow_focus(self) -> bool:
+        return self.max_scroll_x > 0
+
+    def compose(self) -> ComposeResult:
+        self._headers, self._rows = self._get_headers_and_rows()
+        grid = MarkdownTableContent(self._headers, self._rows)
+        self._size_columns(grid)
+        yield grid
+
+    def _size_columns(self, grid: MarkdownTableContent) -> None:
+        widths = [header.cell_length for header in self._headers]
+        for row in self._rows:
+            for index, cell in enumerate(row[: len(widths)]):
+                widths[index] = max(widths[index], cell.cell_length)
+
+        columns: list[str] = []
+        min_width = len(widths) + 1  # Inner dividers and two outer keylines.
+        for header, width in zip(self._headers, widths, strict=True):
+            if width <= 16:
+                padded = max(4, width) + 2
+                columns.append(str(padded))
+                min_width += padded
+            else:
+                columns.append("1fr")
+                min_width += min(16, max(8, header.cell_length)) + 2
+
+        grid.styles.grid_columns = " ".join(columns)
+        grid.styles.min_width = min_width
+        grid.styles.width = "1fr" if "1fr" in columns else min_width
+
+    async def _update_from_block(self, block: MarkdownBlock) -> None:
+        await super()._update_from_block(block)
+        if isinstance(block, NotebookTable) and self.is_attached:
+            self._size_columns(self.query_one(MarkdownTableContent))
+
+
+class NotebookMarkdown(Markdown):
+    BLOCKS = {**Markdown.BLOCKS, "table_open": NotebookTable}
+
+
+class TurnAnswer(Vertical):
+    """A streamed answer with activity above it and evidence below."""
+
+    def __init__(self, heading: Horizontal, *, live: bool = False) -> None:
+        super().__init__(classes="message answer-message")
+        self._heading = heading
+        self._started_at = monotonic() if live else None
+        self._steps = Vertical(classes="activity-steps")
+        self._pending: dict[str, tuple[Static, str]] = {}
+        self._failed_steps = 0
+        self._thought = False
+        self.finished = False
+        self.artifacts: list[Evidence] = []
+        self.activity = Collapsible(
+            self._steps,
+            collapsed=False,
+            collapsed_symbol="▸",
+            expanded_symbol="▾",
+            classes="activity",
+        )
+        self.activity.display = False
+        self.answer = NotebookMarkdown(parser_factory=self._parser, open_links=False)
+        self._evidence = Button(classes="quiet-button evidence-button")
+        self._evidence.display = False
+
+    def compose(self) -> ComposeResult:
+        yield self._heading
+        yield self.activity
+        yield self.answer
+        yield self._evidence
+
+    async def think(self) -> None:
+        """Reveal the activity area with a reasoning marker, at most once.
+
+        Only the first ``ThinkingDelta`` of a turn opens it; later calls are
+        no-ops so streaming does not spam duplicate rows.
+        """
+        if self._thought:
+            return
+        self._thought = True
+        await self._steps.mount(Static("·  Reasoning", classes="activity-step"))
+        self._show_activity()
+
+    async def start_step(self, tool_id: str, label: str) -> None:
+        row = Static(f"◌  {label}", classes="activity-step -running", markup=False)
+        await self._steps.mount(row)
+        self._pending[tool_id] = (row, label)
+        self._show_activity()
+
+    async def finish_step(self, tool_id: str, fallback: str, *, error: bool) -> None:
+        """Resolve a running step row, or append a standalone one.
+
+        Args:
+            tool_id: Key from the matching ``start_step``. Unknown ids (for
+                example steps restored from history without a stored tool id)
+                get a fresh row labelled ``fallback`` instead.
+            fallback: Label to show when no running row matches.
+            error: Mark the row failed and count it in the summary.
+        """
+        step = self._pending.pop(tool_id, None)
+        mark = "✗" if error else "✓"
+        if step is None:
+            row = Static(f"{mark}  {fallback}", classes="activity-step", markup=False)
+            await self._steps.mount(row)
+        else:
+            row, label = step
+            row.update(f"{mark}  {label}")
+            row.remove_class("-running")
+        row.set_class(error, "-error")
+        self._failed_steps += int(error)
+        self._show_activity()
+
+    def _show_activity(self) -> None:
+        if not self.activity.display:
+            self.activity.title = "Activity"
+            self.activity.display = True
+
+    def _end_activity(self, *, interrupted: bool) -> None:
+        self.finished = True
+        for row, label in self._pending.values():
+            row.update(f"·  {label} ({'stopped' if interrupted else 'no result'})")
+            row.remove_class("-running")
+        self._pending.clear()
+        count = len(self._steps.children) - int(self._thought)
+        if count == 0:
+            self.activity.display = False
+            return
+        parts = [f"{count} {'step' if count == 1 else 'steps'}"]
+        if self._failed_steps:
+            parts.append(f"{self._failed_steps} failed")
+        if self._started_at is not None:
+            elapsed = monotonic() - self._started_at
+            parts.append(f"{elapsed:.1f}s" if elapsed < 10 else f"{elapsed:.0f}s")
+        self.activity.title = " · ".join(parts)
+        self.activity.collapsed = True
+
+    def toggle_activity(self) -> None:
+        self.query_ancestor(VerticalScroll).release_anchor()
+        self.activity.collapsed = not self.activity.collapsed
+        if not self.activity.collapsed:
+            self.activity.scroll_visible(top=True, animate=False)
+
+    @property
+    def sources(self) -> list[Evidence]:
+        return [item for item in self.artifacts if item.kind == "citation"]
+
+    async def finish_answer(self, text: str, *, interrupted: bool = False) -> None:
+        """Render the final answer text and close the activity area.
+
+        Strips the numbered sources footer from ``text`` (citations surface
+        as the evidence button instead), shows that button when the turn
+        produced any artifacts, and collapses the activity summary.
+
+        Args:
+            text: Final answer, sources footer still attached.
+            interrupted: Relabel still-running steps as stopped rather than
+                finished, for cancelled or failed turns.
+        """
+        self._end_activity(interrupted=interrupted)
+        sources = self.sources
+        if sources:
+            text = text.removesuffix(sources_footer([item.name for item in sources]))
+        await self.answer.update(text)
+        if self.artifacts:
+            files = [item.name for item in self.artifacts if item.kind != "citation"]
+            parts = []
+            if sources:
+                parts.append(
+                    f"{len(sources)} {'source' if len(sources) == 1 else 'sources'}"
+                )
+            if files:
+                parts.append(files[0] if len(files) == 1 else f"{len(files)} artifacts")
+            label = " · ".join(parts)
+            self._evidence.label = Content(f"◆  {label}  ›")
+            self._evidence.tooltip = "Inspect sources and artifacts · Ctrl+J"
+            self._evidence.display = True
+
+    def _parser(self) -> MarkdownIt:
+        parser = MarkdownIt("gfm-like", {"html": False})
+        numbers = {
+            parser.normalizeLink(item.url): index
+            for index, item in enumerate(self.sources, 1)
+            if item.url
+        }
+        if not numbers:
+            return parser
+
+        def number_links(state: StateCore) -> None:
+            # Use parsed links so references inside code stay literal and link labels survive.
+            for block in state.tokens:
+                if not block.children:
+                    continue
+                children: list[Token] = []
+                number = None
+                automatic = False
+                for token in block.children:
+                    if token.type == "link_open":
+                        href = token.attrGet("href")
+                        number = numbers.get(href) if isinstance(href, str) else None
+                        automatic = number is not None and token.info == "auto"
+                        if number is not None:
+                            token.attrSet("href", f"aria-citation:{number}")
+                    elif token.type == "link_close" and number is not None:
+                        children.append(
+                            Token(
+                                "text",
+                                "",
+                                0,
+                                content=f"{'' if automatic else ' '}[{number}]",
+                            )
+                        )
+                        number = None
+                        automatic = False
+                    elif automatic:
+                        continue
+                    children.append(token)
+                block.children = children
+
+        parser.core.ruler.after("text_join", "aria_citations", number_links)
+        return parser
+
+
+class EvidenceScreen(ModalScreen[None]):
+    """Inspect a single answer's sources and files without leaving the thread."""
+
+    BINDINGS = [
+        Binding("escape,ctrl+j", "close", "Close", priority=True),
+        Binding("o", "open", "Open"),
+        Binding("c", "copy", "Copy address"),
+    ]
+
+    def __init__(self, artifacts: list[Evidence], *, selected: int = 0) -> None:
+        super().__init__()
+        self._sources = [item for item in artifacts if item.kind == "citation"]
+        self._files = [item for item in artifacts if item.kind != "citation"]
+        self._items = self._sources + self._files
+        self._selected_index = selected
+
+    @staticmethod
+    def _item_context(item: Evidence) -> str:
+        if item.url:
+            try:
+                return urlsplit(item.url).hostname or item.kind
+            except ValueError:
+                pass
+        return item.mime or item.kind
+
+    def compose(self) -> ComposeResult:
+        options: list[Option] = []
+        for group, items, start in (
+            ("Sources", self._sources, 0),
+            ("Artifacts", self._files, len(self._sources)),
+        ):
+            if not items:
+                continue
+            options.append(
+                Option(Content(f"{group.upper()}  {len(items)}"), disabled=True)
+            )
+            for index, item in enumerate(items, start):
+                prefix = f"[{index + 1}]  " if group == "Sources" else " ◆   "
+                prompt = Content.assemble(
+                    prefix, item.name, "\n     ", (self._item_context(item), "dim")
+                )
+                options.append(Option(prompt, id=str(index)))
+        with Vertical(id="evidence-dialog"):
+            yield Label("◆  Evidence", id="evidence-title")
+            yield OptionList(*options, id="evidence-list", compact=True, markup=False)
+            yield Static("", id="evidence-address", markup=False)
+            yield Label("Enter / O  Open     C  Copy     Esc  Back", id="evidence-keys")
+
+    def on_mount(self) -> None:
+        options = self.query_one(OptionList)
+        options.highlighted = options.get_option_index(str(self._selected_index))
+        options.focus()
+
+    def _selected(self) -> Evidence | None:
+        option = self.query_one(OptionList).highlighted_option
+        return (
+            self._items[int(option.id)]
+            if option is not None and option.id is not None
+            else None
+        )
+
+    @staticmethod
+    def _address(item: Evidence) -> str:
+        return (
+            (item.url or item.path or "")
+            if item.kind == "citation"
+            else (item.path or item.url or "")
+        )
+
+    def on_option_list_option_highlighted(
+        self, event: OptionList.OptionHighlighted
+    ) -> None:
+        if event.option_id is not None:
+            self._show_address(self._address(self._items[int(event.option_id)]))
+
+    def _show_address(self, text: str) -> None:
+        self.query_one("#evidence-address", Static).update(text)
+
+    def action_close(self) -> None:
+        self.dismiss()
+
+    def action_copy(self) -> None:
+        if (item := self._selected()) is not None and (address := self._address(item)):
+            self.app.copy_to_clipboard(address)
+            self._show_address(f"Copied · {address}")
+
+    async def on_option_list_option_selected(self) -> None:
+        await self.action_open()
+
+    async def action_open(self) -> None:
+        """Open the highlighted evidence item with the platform handler.
+
+        Files are resolved and restricted to previewable types (scripts and
+        executables are refused); web citations go to the browser.
+        """
+        item = self._selected()
+        if item is None:
+            return
+        address = self._address(item)
+        if address and address == item.path:
+            try:
+                path = await asyncio.to_thread(
+                    Path(address).expanduser().resolve, strict=True
+                )
+                if not await asyncio.to_thread(path.is_file):
+                    raise FileNotFoundError(address)
+            except (OSError, RuntimeError):
+                self._show_address("This file is no longer available.")
+                return
+            # Do not dispatch scripts or executables to the platform file opener.
+            if path.suffix.lower() not in _PREVIEW_SUFFIXES:
+                self._show_address(
+                    "No preview for this file type. Press C to copy its path."
+                )
+                return
+            try:
+                if sys.platform == "win32":
+                    await asyncio.to_thread(os.startfile, str(path))
+                else:
+                    opener = "open" if sys.platform == "darwin" else "xdg-open"
+                    process = await asyncio.create_subprocess_exec(
+                        opener,
+                        str(path),
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                    )
+                    async with asyncio.timeout(2):
+                        if await process.wait() != 0:
+                            self._show_address(
+                                "No desktop opener. Press C to copy the file path."
+                            )
+            except TimeoutError:
+                # Some desktop openers wait for the launched application to
+                # exit, so a timeout here still means the file opened.
+                logger.debug("opener outlived the wait; treating file as opened")
+            except OSError:
+                self._show_address("No desktop opener. Press C to copy the file path.")
+        elif address.startswith(("https://", "http://")):
+            await asyncio.to_thread(self.app.open_url, address)

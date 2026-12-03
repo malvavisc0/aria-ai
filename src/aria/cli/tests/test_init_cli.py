@@ -79,11 +79,6 @@ def _copy_template_env(tmp_path: Path) -> None:
 
     with as_file(files("aria").joinpath(".env.example")) as src:
         (tmp_path / ".env").write_text(src.read_text(), encoding="utf-8")
-    (tmp_path / ".chainlit").mkdir(parents=True, exist_ok=True)
-    with as_file(files("aria").joinpath(".chainlit", "config.toml")) as src:
-        (tmp_path / ".chainlit" / "config.toml").write_text(
-            src.read_text(), encoding="utf-8"
-        )
 
 
 def _passed_preflight():
@@ -222,7 +217,7 @@ def test_init_non_interactive_readonly_env_tolerated(
     monkeypatch, tmp_path: Path
 ) -> None:
     """A read-only .env (Docker ``:ro`` mount) is tolerated: run_init's
-    env write is skipped, but the marker + config.toml sync still run."""
+    env write is skipped, but the completion marker still runs."""
     monkeypatch.setenv("ARIA_HOME", str(tmp_path))
     _copy_template_env(tmp_path)
     env = tmp_path / ".env"

@@ -153,6 +153,7 @@ async def _run(args):
     from llama_index.core.memory import Memory
 
     from aria.agents.worker import get_worker_agent
+    from aria.config.api import Vllm as VllmConfig
     from aria.config.models import Chat as ChatConfig
     from aria.config.models import Embeddings as EmbeddingsConfig
     from aria.llm import get_chat_llm, get_instructions_extras
@@ -178,6 +179,7 @@ async def _run(args):
         llm = get_chat_llm(
             api_base=ChatConfig.api_url,
             model=ChatConfig.model,
+            api_key=VllmConfig.api_key,
             disable_thinking=True,
         )
         extras = get_instructions_extras(agent_name="worker")

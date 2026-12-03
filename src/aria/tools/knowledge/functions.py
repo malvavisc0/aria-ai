@@ -18,7 +18,9 @@ def _index_status() -> dict[str, Any]:
     """Read indexed-file count, skipped files, and last index time from state."""
     from aria.tools.database import get_tools_database
 
-    with get_tools_database().get_session() as session:
+    db = get_tools_database()
+    db.create_tables()
+    with db.get_session() as session:
         indexed_count = session.execute(
             select(func.count())
             .select_from(KnowledgeIndexStateModel)

@@ -43,6 +43,7 @@ from aria.cli import (
     server,
     storage,
     system,
+    threads,
     users,
     voice,
 )
@@ -53,7 +54,7 @@ from aria.cli import (
     tools as tools_cli,
 )
 from aria.cli import vllm as vllm_cli
-from aria.config import DEBUG
+from aria.cli.chat import ask, chat
 
 app = typer.Typer(
     name="aria",
@@ -79,26 +80,39 @@ app.add_typer(tools_cli.app, name="tools")
 app.add_typer(storage.app, name="storage")
 app.add_typer(mcp.app, name="mcp")
 app.add_typer(init.app, name="init")
+app.add_typer(threads.app, name="threads")
+app.command(name="ask")(ask)
+app.command(name="chat")(chat)
 
 console = Console()
 
 
 def _configure_logging():
-    # Rich handles CLI output formatting; set root level via DEBUG flag.
+    # Rich handles CLI output formatting; root stays WARNING so third-party
+    # libraries never pollute stdout/stderr. DEBUG=true only widens Aria's
+    # own loguru file logs, not the console.
     import logging
 
-    logging.basicConfig(level=logging.DEBUG if DEBUG else logging.INFO)
+    logging.basicConfig(level=logging.WARNING)
+    # basicConfig is a no-op if anything added a root handler first — force it.
+    logging.getLogger().setLevel(logging.WARNING)
 
     # Keep CLI entry points clean: Loguru logs go to files, not stdout/stderr.
     logger.remove()
 
     # Always silence noisy low-level loggers — never useful in CLI output.
     for _name in (
+        "aiosqlite",
+        "asyncio",
+        "chromadb",
+        "filelock",
+        "huggingface_hub",
         "httpcore",
         "httpx",
-        "huggingface_hub",
+        "markdown_it",
+        "sentence_transformers",
+        "transformers",
         "urllib3",
-        "filelock",
     ):
         logging.getLogger(_name).setLevel(logging.WARNING)
 
@@ -124,12 +138,20 @@ def _print_banner():
 # Command groups for display
 COMMAND_GROUPS = [
     {
+        "title": "Assistant",
+        "commands": [
+            ("chat", "Interactive terminal assistant"),
+            ("ask", "One-shot question or task"),
+            ("threads", "List, inspect, export, or delete threads"),
+        ],
+    },
+    {
         "title": "Setup",
         "commands": [
             ("init", "Bootstrap, detect hardware, install and download"),
             ("config", "Show settings, paths, and keys"),
             ("users", "Manage user accounts"),
-            ("mcp", "Manage MCP servers for the web UI"),
+            ("mcp", "Manage MCP servers"),
         ],
     },
     {
@@ -140,7 +162,7 @@ COMMAND_GROUPS = [
             ("docling", "Install and manage Granite-Docling worker"),
             ("lightpanda", "Download and manage Lightpanda browser"),
             ("voice", "Download and manage voice assistant"),
-            ("server", "Start or stop the web UI"),
+            ("server", "Start or stop the API service"),
             ("system", "Inspect hardware and GPU"),
         ],
     },

@@ -5,8 +5,8 @@ from this module rather than defining their own DeclarativeBase.
 This ensures all tool tables share the same metadata and can coexist
 in the same database file.
 
-Note: This is separate from aria.db.models.Base which is used for
-the Chainlit UI database - Users, Threads, Steps, etc.
+Note: This is separate from aria.core.store.models.Base, which owns the
+conversation store tables (users, threads, messages, artifacts).
 """
 
 from datetime import UTC, datetime

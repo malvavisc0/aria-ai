@@ -9,8 +9,7 @@
 #
 # The read-only `./.env:/app/.env:ro` mount is handled by init's
 # non-interactive read-only branch — env vars in the process environment
-# are adopted as-is and the config.toml sync still runs (it writes
-# inside the writable /app/data volume).
+# are adopted as-is.
 set -e
 
 aria init --non-interactive

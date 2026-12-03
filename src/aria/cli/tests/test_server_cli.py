@@ -39,7 +39,7 @@ def test_server_run_shows_clean_failure_panel() -> None:
         mock_manager = mock_manager_cls.return_value
         mock_manager.host = "127.0.0.1"
         mock_manager.port = 9876
-        mock_manager.run.side_effect = RuntimeError("Web UI exited with status 1")
+        mock_manager.run.side_effect = RuntimeError("API exited with status 1")
 
         result = runner.invoke(app, ["run"])
 

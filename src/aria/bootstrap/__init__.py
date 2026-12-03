@@ -6,13 +6,12 @@ Public API:
 - :func:`resolve_defaults` — VRAM-tiered model defaults from
   ``models.json``.
 - :func:`apply_mode_to_env` — write the feature matrix to ``.env``.
-- :func:`run_init` — full orchestration used by ``aria init`` and reusable
-  by the GUI wizard (returns an :class:`InitReport`).
+- :func:`run_init` — full orchestration used by ``aria init``
+  (returns an :class:`InitReport`).
 - :func:`write_init_completed_marker` / :func:`is_init_completed` — the
   ``$ARIA_HOME/.init-completed.json`` gate the entry points check.
 
-The GUI wizard reuses ``detect_hardware`` for its connection page; the
-CLI ``aria init`` command drives ``run_init``.
+The CLI ``aria init`` command drives ``run_init``.
 """
 
 from __future__ import annotations
@@ -101,7 +100,7 @@ def write_init_completed_marker(chat_mode: str, tier: TierDefaults | None) -> No
     """Write the ``.init-completed.json`` marker at the end of a successful init.
 
     Records version, timestamp, chat mode, and the resolved tier so the
-    entry-point gate passes for both the CLI and GUI front-ends.
+    entry-point gate passes for the CLI.
     """
     from aria import __version__
 
@@ -157,21 +156,19 @@ def run_init(
     progress: ProgressFn | None = None,
     write_marker: bool = True,
 ) -> InitReport:
-    """Apply the feature matrix to ``.env`` + ``config.toml`` and return a report.
+    """Apply the feature matrix to ``.env`` and return a report.
 
-    This is the orchestrator shared by ``aria init`` and the GUI wizard's
+    This is the orchestrator used by ``aria init``.
     save step. It **only** handles feature application (plan step 4) +
     the small-GPU advisory (step 7); binary installs, model downloads,
     and preflight (steps 5/6/8) stay in the CLI flow because they need
     progress UI and are not idempotent no-ops the way env/config writes
     are. The completion marker is written by the caller on success — the
-    CLI writes it after preflight passes; the GUI wizard writes it in its
+    CLI writes it after preflight passes.
     finalize step.
 
     A read-only ``.env`` (Docker ``:ro`` mount) is tolerated: the env
-    write is skipped with a notice, process env vars are adopted as-is,
-    and the ``config.toml`` sync still runs (it writes inside the writable
-    ``/app/data`` volume).
+    write is skipped with a notice and process env vars are adopted as-is.
 
     Args:
         chat_mode: ``"local"`` or ``"remote"``.
@@ -197,22 +194,13 @@ def run_init(
 
     changed: list[str] = []
     if dry_run:
-        _say("[dry-run] would apply feature matrix to .env + config.toml")
+        _say("[dry-run] would apply feature matrix to .env")
     elif not _env_writable(env_path):
         _say(".env is read-only (Docker mount) — adopting process env as-is")
     else:
         changed = apply_mode_to_env(env_path, chat_mode, hardware, choices, tier)
         if changed:
             _say(f"Updated .env: {', '.join(changed)}")
-
-    # config.toml sync (writes inside the writable ARIA_HOME/.chainlit dir;
-    # safe even when the .env mount is read-only).
-    if not dry_run:
-        from aria.server.manager import sync_chainlit_features
-
-        vision = vision_enabled_for_config(hardware, chat_mode, choices)
-        sync_chainlit_features(_aria_home(), vision_enabled=vision)
-        _say("Synced .chainlit/config.toml features")
 
     # Voice value for the small-GPU warning: reflect what was just written
     # (or would be), honoring the no-GPU forced-false rule.

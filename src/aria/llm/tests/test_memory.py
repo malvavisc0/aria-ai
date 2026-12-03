@@ -466,3 +466,18 @@ class TestBackgroundFlushMemory:
         inner, _manage = self._make_inner()
         wrapper = BackgroundFlushMemory(inner)
         assert wrapper.session_id == inner.session_id
+
+    @pytest.mark.asyncio
+    async def test_estimate_token_count_delegates_to_inner(self) -> None:
+        """Regression: ``aria.core.memory`` trims through this public method.
+        It must match the inner Memory's token estimate for a real message
+        (the pre-wrapper code reached into ``_estimate_token_count`` directly,
+        which fails when the wrapper intercepts the attribute lookup)."""
+        inner, _manage = self._make_inner()
+        wrapper = BackgroundFlushMemory(inner)
+        message = _msg(MessageRole.USER, "count my tokens")
+
+        assert wrapper.estimate_token_count(message) == (
+            inner._estimate_token_count(message)
+        )
+        assert wrapper.estimate_token_count(message) > 0

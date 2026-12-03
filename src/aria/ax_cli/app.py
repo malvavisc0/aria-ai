@@ -17,7 +17,6 @@ from aria.cli import memory as memory_cli
 from aria.cli import processes as processes_cli
 from aria.cli import web as web_cli
 from aria.cli import worker as worker_cli
-from aria.config import DEBUG
 
 app = typer.Typer(
     name="ax",
@@ -46,17 +45,24 @@ def _configure_logging():
     """Silence noisy loggers for clean CLI output."""
     import logging
 
-    logging.basicConfig(level=logging.DEBUG if DEBUG else logging.INFO)
+    logging.basicConfig(level=logging.WARNING)
+    logging.getLogger().setLevel(logging.WARNING)
 
     # Keep CLI entry points clean: Loguru logs go to files, not stdout/stderr.
     logger.remove()
 
     for _name in (
+        "aiosqlite",
+        "asyncio",
+        "chromadb",
+        "filelock",
+        "huggingface_hub",
         "httpcore",
         "httpx",
-        "huggingface_hub",
+        "markdown_it",
+        "sentence_transformers",
+        "transformers",
         "urllib3",
-        "filelock",
     ):
         logging.getLogger(_name).setLevel(logging.WARNING)
 

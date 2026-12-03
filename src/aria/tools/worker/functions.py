@@ -322,7 +322,7 @@ def _list_workers(reason: str, thread_id: str | None = None) -> str:
             _mark_zombie(audit)
             save_state(f, audit)
         _attach_manifest(audit)
-        workers.append(audit)
+        workers.append(_public_audit(audit))
 
     return tool_response(tool="worker", reason=reason, data={"workers": workers})
 
@@ -359,7 +359,7 @@ def _status(reason: str, worker_id: str | None = None) -> str:
         save_state(path, audit)
 
     _attach_manifest(audit)
-    return tool_response(tool="worker", reason=reason, data=audit)
+    return tool_response(tool="worker", reason=reason, data=_public_audit(audit))
 
 
 def _mark_zombie(audit: dict[str, Any]) -> None:
@@ -397,6 +397,15 @@ def _attach_manifest(audit: dict[str, Any]) -> None:
     audit["result_manifest_data"] = manifest.model_dump(mode="json")
 
 
+def _public_audit(audit: dict[str, Any]) -> dict[str, Any]:
+    """Drop a null ``error`` key so a healthy worker reports success."""
+    return {
+        key: value
+        for key, value in audit.items()
+        if not (key == "error" and value is None)
+    }
+
+
 def _logs(reason: str, worker_id: str | None = None, tail: int = 50) -> str:
     if not worker_id:
         return tool_response(
@@ -418,7 +427,7 @@ def _logs(reason: str, worker_id: str | None = None, tail: int = 50) -> str:
             data={"error": {"code": "no_logs", "message": "No logs found"}},
         )
 
-    lines = log_file.read_text().splitlines()
+    lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
     return tool_response(
         tool="worker",
         reason=reason,

@@ -63,7 +63,7 @@ Aria uses per-model context sizes configured via environment variables:
 **Embeddings model (8192 tokens):**
 - Loaded in-process via HuggingFace (not vLLM)
 - 8K context allows embedding longer documents
-- Runs on system RAM (~600 MB for a 311M model)
+- Runs on system RAM: ~1.2 GB at FP32 (the transformers default) for a 311M model; an int8/ONNX build would halve that (see below)
 
 ## vLLM Quantization
 
@@ -85,12 +85,37 @@ ARIA_VLLM_QUANT = gptq_marlin    # Recommended for 8 GB GPUs
 
 ## KV Cache Data Type
 
-vLLM supports FP8 KV cache, which halves the VRAM used by the KV cache at minimal quality cost. This is essential for 8 GB GPUs:
+vLLM supports FP8 KV cache, which halves the VRAM used by the KV cache at minimal quality cost. **FP8 is the default since 0.5.0** (it was `auto`/FP16 before):
 
 ```bash
-ARIA_VLLM_KV_CACHE_DTYPE = fp8   # Recommended for 8 GB GPUs
-# ARIA_VLLM_KV_CACHE_DTYPE = auto  # Use model default (FP16)
+ARIA_VLLM_KV_CACHE_DTYPE = fp8   # default — halves KV cache VRAM
+# ARIA_VLLM_KV_CACHE_DTYPE = auto  # FP16 cache; use on hardware without fp8 support
 ```
+
+Concrete saving: a 32K-context 8B INT4 model uses ~3 GB of KV cache at FP16 and ~1.5 GB at FP8 — the difference is what makes 8 GB cards comfortable.
+
+## System RAM: Where It Goes, How to Reclaim 1–2 GB
+
+VRAM gets the attention, but system RAM is what squeezes dev machines (running
+the test suite next to the stack, small boxes, Docker). Measured footprints on
+a dev machine (2026-12-02):
+
+| Consumer | RAM | Notes |
+|----------|-----|-------|
+| `torch` + `transformers` import | ~230 MB RSS | Paid by every process that imports the embeddings path. **Lazy since 0.5.0** — CLI/help/tests no longer pay it. |
+| Embeddings weights (311M, FP32) | ~1.2 GB | In-process. The dominant system-RAM model. |
+| whisper.cpp `large-v3-turbo-q5_0` | ~600 MB | Only when voice is installed/enabled. Q5 is already the smallest practical quant (Q4 saves ~100 MB more). |
+| kokoro TTS | ~300 MB | Only when voice is installed/enabled. |
+| Full test suite (pytest) | ~1.2 GB peak | Serial (`pytest-xdist` is deliberately off). |
+| basedpyright | several GB | Run gates serially, not alongside test runs. |
+
+**Quant-reduction playbook** (largest first):
+
+1. **FP8 KV cache (default now)** — saves ~1.5 GB VRAM at 32K context. Nothing to do unless you overrode `ARIA_VLLM_KV_CACHE_DTYPE` before; delete the override to inherit `fp8`.
+2. **Smaller chat quant** — a 14B NVFP4 model carries ~8 GB of weights; a 9B GPTQ-INT4 carries ~5 GB. Swapping saves 2–3 GB VRAM and the same again in transient host RAM during model load. See `docs/env/.env.12gb.example` for a ready config.
+3. **Embeddings int8/ONNX (planned)** — loading the embeddings model as int8 (~300 MB instead of ~1.2 GB) is the biggest *system-RAM* lever left. Today the model loads FP32 via `transformers`; an ONNX-int8 backend is the follow-up.
+4. **Lower `CHAT_CONTEXT_SIZE`** — KV cache scales linearly; 32K → 16K halves it (~1.5 GB at fp8 for an 8B model) at the cost of conversation/memory budget.
+5. **Don't stack processes** — the test suite, basedpyright, and the running stack are each fine alone; overlapping them is what drops a machine to a few GB available.
 
 ## KV Cache RAM Offloading
 

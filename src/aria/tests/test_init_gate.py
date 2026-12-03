@@ -1,15 +1,13 @@
 """Tests for the entry-point init-completed gate (Decision 3).
 
-The ``aria``, ``ax``, and ``aria-gui`` entry points refuse to run non-init
-commands until ``$ARIA_HOME/.init-completed.json`` exists. ``init`` and
-``config paths`` plus help-style invocation are exempt; the GUI routes
-into the wizard instead of exiting.
+The ``aria`` and ``ax`` entry points refuse to run non-init commands until
+``$ARIA_HOME/.init-completed.json`` exists. ``init`` and ``config paths``
+plus help-style invocation are exempt.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -121,25 +119,3 @@ def test_aria_main_allows_anything_when_marker_present(
     from aria import _init_gate_should_pass
 
     assert _init_gate_should_pass() is True
-
-
-def test_should_show_wizard_keys_off_marker(monkeypatch, tmp_path: Path) -> None:
-    """The GUI wizard shows when the marker is absent (the wizard IS the
-    GUI's init path), and stops showing once it's written."""
-    with (
-        patch("aria.gui.wizard.flow._has_admin_user", return_value=True),
-        patch("aria.gui.wizard.flow._is_model_downloaded", return_value=True),
-        patch("aria.config.api.Vllm") as mock_vllm,
-        patch("aria.config.api.Lightpanda") as mock_lightpanda,
-    ):
-        mock_vllm.remote = False
-        mock_lightpanda.is_available.return_value = True
-
-        from aria.gui.wizard.flow import should_show_wizard
-
-        monkeypatch.setenv("ARIA_HOME", str(tmp_path))
-        # No marker → wizard shows.
-        assert should_show_wizard() is True
-        # Marker written → wizard no longer shows (other gates pass here).
-        write_init_completed_marker("local", None)
-        assert should_show_wizard() is False

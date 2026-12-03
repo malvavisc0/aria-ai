@@ -142,13 +142,19 @@ jobs:
         run: uv python install
 
       - name: Sync dependencies
-        run: uv sync --group dev --all-extras
+        run: uv sync --group dev
 
       - name: Ruff check
         run: uv run ruff check src/
 
       - name: Ruff format check
         run: uv run ruff format --check src/
+
+      - name: Basedpyright
+        run: uv run basedpyright
+
+      - name: Vulture
+        run: uv run vulture src/aria
 
   # ────────────────────────────────────────────────────────────────────────────
   # Job 2: Build static CUDA whisper-server

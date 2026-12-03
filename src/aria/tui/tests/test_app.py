@@ -1,0 +1,541 @@
+"""Behavior tests for the Aria notebook."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncGenerator
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from textual.command import CommandPalette
+from textual.containers import VerticalScroll
+from textual.widgets import Button, Input, Label, ListView, Markdown, OptionList, Static
+
+from aria.core.capabilities import Capability, Status
+from aria.core.engine import ConversationEngine
+from aria.core.events import (
+    AnswerDelta,
+    Artifact,
+    ArtifactCreated,
+    ThinkingDelta,
+    ThreadRenamed,
+    ToolCallFinished,
+    ToolCallStarted,
+    TurnEvent,
+    TurnFailed,
+    TurnFinished,
+    TurnRequest,
+)
+from aria.core.render import sources_footer
+from aria.core.store.store import (
+    ConversationRecord,
+    ConversationStore,
+    UserRecord,
+)
+from aria.tui.app import AriaTUI
+from aria.tui.capabilities import CapabilitiesScreen
+from aria.tui.transcript import EvidenceScreen, NotebookTable, TurnAnswer
+
+
+def _fixtures() -> tuple[
+    ConversationStore, UserRecord, ConversationRecord, ConversationEngine
+]:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    store = ConversationStore(engine=engine)
+    store.initialize()
+    user = store.create_user("local")
+    conversation = store.create_conversation(user.id, title="Test")
+    return store, user, conversation, ConversationEngine(store)
+
+
+async def test_tui_mounts_core_widgets() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        prompt = app.query_one("#prompt", Input)
+        assert prompt.has_focus
+        assert not app.query_one("#task-section").display
+        assert not app.query_one("#sidebar").display
+        reading = app.query_one("#reading").region
+        assert reading.width == 74
+
+        await pilot.press("ctrl+b")
+        assert app.query_one("#sidebar").display
+        assert app.query_one(ListView).has_focus
+        assert app.query_one("#reading").region == reading
+        await pilot.press("escape")
+        assert not app.query_one("#sidebar").display
+        assert prompt.has_focus
+
+        await pilot.resize_terminal(212, 49)
+        sidebar = app.query_one("#sidebar")
+        assert sidebar.display
+        reading = app.query_one("#reading").region
+        assert reading.x == 3
+        assert sidebar.region.x - reading.right == 3
+        chat = app.query_one("#chat").region
+        composer = app.query_one("#composer").region
+        assert chat.x == composer.x and chat.width == composer.width
+        assert (
+            app.query_one("#transcript").region.y
+            == app.query_one("#masthead").region.bottom
+        )
+        assert app.query_one("#welcome-kicker").region.y == chat.y + 1
+
+        await pilot.click("#starter-0")
+        assert prompt.value == "Research this and cite the key claims: "
+        assert prompt.cursor_position == len(prompt.value)
+        assert not list(app.query(TurnAnswer))
+
+        await pilot.press("ctrl+k")
+        assert isinstance(app.screen, CommandPalette)
+
+
+@pytest.mark.parametrize("size", [(52, 20), (80, 24), (160, 45)])
+async def test_capabilities_opens_and_scrolls_without_losing_draft(
+    size: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, user, conversation, engine = _fixtures()
+
+    async def snapshot(
+        expected_engine: ConversationEngine,
+    ) -> dict[str, list[Capability]]:
+        assert expected_engine is engine
+        return {
+            "Runtime": [Capability("Chat model", Status.LOADED, "Remote / qwen-test")],
+            "MCP integrations": [
+                Capability(
+                    f"Integration [{i}]",
+                    Status.NOT_CHECKED,
+                    "Connection is attempted on the first turn.",
+                )
+                for i in range(32)
+            ],
+        }
+
+    monkeypatch.setattr("aria.tui.capabilities.snapshot_capabilities", snapshot)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    async with app.run_test(size=size) as pilot:
+        prompt = app.query_one("#prompt", Input)
+        prompt.value = "A draft to keep"
+        if size[0] < 100:
+            assert await pilot.click("#model")
+        else:
+            await pilot.press("ctrl+k")
+            assert isinstance(app.screen, CommandPalette)
+            app.screen.query_one(Input).value = "Capabilities"
+            await pilot.pause()
+            await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert isinstance(app.screen, CapabilitiesScreen)
+        listing = app.screen.query_one(VerticalScroll)
+        assert listing.has_focus and listing.max_scroll_y > 0
+        assert "Integration [0]" in [
+            str(label.content)
+            for label in listing.query(Label).filter(".capability-name")
+        ]
+        assert listing.region.right <= size[0] and listing.region.bottom < size[1]
+        heading = listing.query_one(".capability-heading")
+        detail = listing.query_one(".capability-detail")
+        if size[0] < 74:
+            assert detail.region.y == heading.region.bottom
+        else:
+            assert detail.region.y == heading.region.y
+        await pilot.press("end")
+        await pilot.wait_for_animation()
+        assert listing.is_vertical_scroll_end
+        if size[0] < 100:
+            await pilot.press("escape")
+        else:
+            assert await pilot.click("#close-capabilities")
+        assert not isinstance(app.screen, CapabilitiesScreen)
+        assert prompt.value == "A draft to keep"
+
+
+async def test_drawer_switches_to_history_and_restores_evidence(tmp_path: Path) -> None:
+    store, user, current, engine = _fixtures()
+    target = store.create_conversation(user.id, title="Battery survey [pilot]")
+    store.append_message(target.id, "user", "How are the pilots going?")
+    url = "https://example.org/pilots"
+    other_url = "https://example.org/roadmap"
+    brief = f"A [pilot report]({url}) and <{other_url}>.\n\n`{url}` is a literal URL."
+    message = store.append_message(
+        target.id, "assistant", brief + sources_footer(["Pilot report", "Roadmap"])
+    )
+    store.add_tool_run(message.id, tool_id="search", name="search", label="Find pilots")
+    store.add_artifact(message.id, kind="citation", name="Pilot report", url=url)
+    store.add_artifact(message.id, kind="citation", name="Roadmap", url=other_url)
+    brief_path = str(tmp_path / "brief.md")
+    store.add_artifact(message.id, kind="text", name="brief.md", path=brief_path)
+    app = AriaTUI(engine, store, user, current)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("ctrl+b", "up", "enter")
+        assert app.conversation.id == target.id
+        assert not app.query_one("#sidebar").display
+        assert str(app.query_one("#thread-title", Label).content) == target.title
+        answer = app.query_one(TurnAnswer)
+        assert answer.answer.source == brief
+        assert answer.activity.collapsed and answer.activity.title == "1 step"
+        assert "2 sources · brief.md" in str(answer.query_one(Button).label)
+        svg = app.export_screenshot(simplify=True)
+        assert "pilot&#160;report&#160;[1]" in svg
+        assert "[2]" in svg and "Sources:" not in svg
+        assert url in svg  # Inline code was not turned into a numbered link.
+
+        await pilot.press("ctrl+o")
+        assert not answer.activity.collapsed
+        assert "Find pilots" in str(answer.query_one(".activity-step", Static).content)
+        await pilot.press("ctrl+o", "ctrl+j")
+        assert answer.activity.collapsed
+        assert isinstance(app.screen, EvidenceScreen)
+        options = app.screen.query_one(OptionList)
+        assert "example.org" in str(options.get_option("0").prompt)
+        await pilot.press("down", "down", "c")
+        assert app.clipboard == brief_path
+        await pilot.press("enter")
+        assert "no longer available" in str(
+            app.screen.query_one("#evidence-address", Static).content
+        )
+        await pilot.press("escape")
+        assert app.query_one("#prompt", Input).has_focus
+
+        paragraph = answer.answer.query_one("MarkdownParagraph")
+        citation = (25, 0)  # The [2] reference.
+        normal = paragraph.get_style_at(*citation)
+        assert await pilot.hover(paragraph, offset=citation)
+        await pilot.pause()
+        hovered = paragraph.get_style_at(*citation)
+        assert hovered.underline and hovered.color != normal.color
+        assert hovered.bgcolor == paragraph.get_style_at(0, 0).bgcolor
+        await pilot.click(paragraph, offset=citation)
+        assert isinstance(app.screen, EvidenceScreen)
+        highlighted = app.screen.query_one(OptionList).highlighted_option
+        assert highlighted is not None and highlighted.id == "1"
+
+
+async def test_table_keeps_dates_intact_and_reflows_prose_on_resize() -> None:
+    store, user, conversation, engine = _fixtures()
+    milestone = (
+        "Pilot qualification begins with results from full-sized cells and yield "
+        "measurements from multiple production lots."
+    )
+    store.append_message(
+        conversation.id,
+        "assistant",
+        f"| Date | Milestone |\n| --- | --- |\n| Nov 18 | {milestone} |\n\n"
+        "| Site | Status |\n| --- | --- |\n| 東京支店 | Ready |",
+    )
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        table, compact = app.query(NotebookTable)
+        date, prose = table.query(".row1.cell")
+        assert date.content_region.width == len("Nov 18")
+        assert prose.region.height > 1
+        assert table.max_scroll_x == 0
+        assert "Nov&#160;18" in app.export_screenshot(simplify=True)
+        assert compact.query_one(".row1.cell").content_region.width == 8
+        compact_width = compact.query_one("MarkdownTableContent").region.width
+        assert 0 < compact_width < compact.region.width
+
+        await pilot.resize_terminal(210, 40)
+        assert date.content_region.width == len("Nov 18")
+        assert prose.region.height == 1
+        assert compact.query_one("MarkdownTableContent").region.width == compact_width
+
+
+async def test_streamed_table_reserves_space_for_longer_dates_as_rows_arrive() -> None:
+    store, user, conversation, engine = _fixtures()
+    store.append_message(conversation.id, "assistant", "A report in progress.")
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        markdown = app.query_one(Markdown)
+        await markdown.update("")
+        await markdown.append(
+            "| Date | Milestone |\n| --- | --- |\n| May | Started |\n"
+        )
+        await pilot.pause()
+        table = markdown.query_one(NotebookTable)
+        assert table.query_one(".row1.cell").content_region.width == len("Date")
+
+        await markdown.append("| Nov 18 | Finished |\n")
+        await pilot.pause()
+        assert markdown.query_one(NotebookTable) is table
+        assert table.query_one(".row2.cell").content_region.width == len("Nov 18")
+        assert "Nov&#160;18" in app.export_screenshot(simplify=True)
+
+
+async def test_wide_tables_scroll_without_widening_the_transcript() -> None:
+    store, user, conversation, engine = _fixtures()
+    headers = [
+        "Measurement",
+        "Source",
+        "Materials",
+        "Process",
+        "Yield",
+        "Limitations",
+    ] * 2
+    table = "| " + " | ".join(headers) + " |\n"
+    table += "| " + " | ".join("---" for _ in headers) + " |\n"
+    table += "| " + " | ".join("Recorded result" for _ in headers) + " |\n"
+    store.append_message(conversation.id, "assistant", table)
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        widget = app.query_one(NotebookTable)
+        assert widget.max_scroll_x > 0
+        assert app.query_one("#chat", VerticalScroll).max_scroll_x == 0
+        widget.focus()
+        await pilot.press("right")
+        await pilot.wait_for_animation()
+        assert widget.scroll_x > 0
+
+
+async def test_live_and_saved_exchanges_share_one_timestamp_and_skip_empty_activity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    store.append_message(conversation.id, "assistant", "A note on its own.")
+    store.append_message(conversation.id, "user", "Hello")
+    store.append_message(
+        conversation.id, "assistant", "Hi!", metadata={"has_thinking": True}
+    )
+    thinking = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield ThinkingDelta("Internal reasoning")
+        thinking.set()
+        await finish.wait()
+        yield AnswerDelta("You're welcome.")
+        yield TurnFinished(request.thread_id, "result", "You're welcome.")
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        note, saved = app.query(TurnAnswer)
+        assert note.query_one(".timestamp")
+        assert len(app.query(".timestamp")) == 2
+        assert not saved.query(".timestamp")
+        assert not saved.activity.display
+
+        app.query_one(Input).value = "Thanks"
+        await pilot.press("enter")
+        await asyncio.wait_for(thinking.wait(), timeout=3)
+        live = app.query(TurnAnswer).last()
+        assert live.activity.display
+        assert len(app.query(".timestamp")) == 3
+        assert not live.query(".timestamp")
+        task = app._turn_task
+        assert task is not None
+        finish.set()
+        await asyncio.wait_for(task, timeout=3)
+        await pilot.pause()
+
+        assert not live.activity.display
+        prompts = app.query(".user-message")
+        assert live.region.y == prompts.last().region.bottom
+        assert prompts.last().region.y > saved.region.bottom
+
+
+async def test_turn_finishes_while_inspecting_an_earlier_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    first = store.append_message(conversation.id, "assistant", "Earlier answer")
+    store.add_artifact(first.id, kind="text", name="prior.md", path="/tmp/prior.md")
+    streaming = asyncio.Event()
+    finish = asyncio.Event()
+    url = "https://example.com/report"
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield ThinkingDelta("Internal thinking never shown verbatim")
+        yield ToolCallStarted("report", "search", "Find the report", {})
+        yield ToolCallFinished("report", "Done")
+        yield AnswerDelta("Partial answer")
+        streaming.set()
+        await finish.wait()
+        yield ArtifactCreated(Artifact("citation", "Reports", url=url))
+        yield TurnFinished(
+            request.thread_id,
+            "result",
+            f"Final [report]({url})." + sources_footer(["Reports"]),
+        )
+        yield ThreadRenamed(request.thread_id, "New title")
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test(size=(160, 45)) as pilot:
+        prompt = app.query_one(Input)
+        prompt.value = "Find the report"
+        await pilot.click("#send")
+        await asyncio.wait_for(streaming.wait(), timeout=3)
+        answer = list(app.query(TurnAnswer))[-1]
+        assert answer.answer.source == "Partial answer"
+        assert not answer.activity.collapsed
+        assert "Internal thinking" not in app.export_screenshot()
+        await pilot.press("ctrl+j")
+        assert isinstance(app.screen, EvidenceScreen)
+        turn_task = app._turn_task
+        assert turn_task is not None
+        finish.set()
+        await asyncio.wait_for(turn_task, timeout=3)
+        assert isinstance(app.screen, EvidenceScreen)
+        await pilot.press("escape")
+        assert answer.activity.collapsed and answer.activity.title.startswith(
+            "1 step · "
+        )
+        assert answer.answer.source == f"Final [report]({url})."
+        assert str(app.query_one("#thread-title", Label).content) == "New title"
+        assert prompt.has_focus
+
+
+async def test_cancel_keeps_partial_answer_and_draft(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    streaming = asyncio.Event()
+
+    async def fake_turn(_: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield AnswerDelta("Partial answer")
+        streaming.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test() as pilot:
+        prompt = app.query_one(Input)
+        prompt.value = "Start"
+        await pilot.press("enter")
+        await asyncio.wait_for(streaming.wait(), timeout=3)
+        prompt.value = "Follow-up draft"
+        await pilot.press("enter")
+        assert prompt.value == "Follow-up draft"
+        turn_task = app._turn_task
+        assert turn_task is not None
+        await pilot.press("ctrl+c")
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(turn_task, timeout=3)
+        assert app.query_one(Markdown).source == "Partial answer"
+        assert "Turn cancelled" in str(app.query_one(".event", Static).content)
+        assert prompt.value == "Follow-up draft"
+
+
+async def test_turn_failed_event_renders_error_notice_and_keeps_partial_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    streaming = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield AnswerDelta("Partial answer")
+        streaming.set()
+        await release.wait()
+        yield TurnFailed(request.thread_id, request.text, "model overloaded")
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test() as pilot:
+        prompt = app.query_one(Input)
+        prompt.value = "Summarize the pilot results"
+        await pilot.press("enter")
+        await asyncio.wait_for(streaming.wait(), timeout=3)
+        turn_task = app._turn_task
+        assert turn_task is not None
+        release.set()
+        await asyncio.wait_for(turn_task, timeout=3)
+        await pilot.pause()
+
+        notice = app.query_one(".event.error", Static)
+        notice_text = str(notice.content)
+        assert "Turn failed" in notice_text
+        assert "model overloaded" in notice_text
+        assert "Partial answer kept" in notice_text
+        assert app.query_one(Markdown).source == "Partial answer"
+        status = app.query_one("#status", Static)
+        assert "Turn failed" in str(status.content)
+        assert status.has_class("-error")
+        assert not app._turn_active
+
+
+async def test_engine_exception_renders_error_notice_and_keeps_partial_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    streaming = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield AnswerDelta("Partial answer")
+        streaming.set()
+        await release.wait()
+        raise RuntimeError("engine exploded")
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test() as pilot:
+        prompt = app.query_one(Input)
+        prompt.value = "Summarize the pilot results"
+        await pilot.press("enter")
+        await asyncio.wait_for(streaming.wait(), timeout=3)
+        turn_task = app._turn_task
+        assert turn_task is not None
+        release.set()
+        await asyncio.wait_for(turn_task, timeout=3)
+        await pilot.pause()
+
+        notice = app.query_one(".event.error", Static)
+        notice_text = str(notice.content)
+        assert "Turn failed" in notice_text
+        assert "engine exploded" in notice_text
+        assert "Partial answer kept" in notice_text
+        assert app.query_one(Markdown).source == "Partial answer"
+        status = app.query_one("#status", Static)
+        assert "Turn failed" in str(status.content)
+        assert status.has_class("-error")
+        assert not app._turn_active
+
+
+async def test_del_twice_deletes_selected_thread() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test():
+        list_view = app.query_one("#threads", ListView)
+        list_view.index = 0
+        await app.action_delete_thread()
+        # First press only arms the confirmation.
+        assert store.get_conversation(conversation.id) is not None
+        await app.action_delete_thread()
+        assert store.get_conversation(conversation.id) is None
+        # Deleting the open thread starts a fresh one.
+        assert app.conversation.id != conversation.id
+
+
+async def test_del_arms_again_when_selection_changes() -> None:
+    store, user, conversation, engine = _fixtures()
+    other = store.create_conversation(user.id, title="Other")
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test():
+        list_view = app.query_one("#threads", ListView)
+        list_view.index = 0
+        await app.action_delete_thread()
+        list_view.index = 1
+        await app.action_delete_thread()
+        # Second press targeted a different thread — re-arms instead of deleting.
+        assert store.get_conversation(conversation.id) is not None
+        assert store.get_conversation(other.id) is not None

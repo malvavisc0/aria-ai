@@ -5,11 +5,8 @@ Chat mode and GPU are independent axes (see the plan's feature matrix).
 keyed on ``(chat_mode, has_gpu)`` decides the rest. The ``.env`` writer
 never overwrites a user-set value — init is re-runnable.
 
-``config.toml`` accept/image stripping lives in
-``aria.server.manager.sync_chainlit_features`` (regex-rewrite in place,
-never re-copy the file) so both the CLI and GUI front-ends share one
-writer. This module only computes the ``vision_enabled`` flag the
-config.toml writer consumes.
+``vision_enabled_for_config`` computes the ``ARIA_VLLM_VISION_ENABLED``
+value written to ``.env``.
 """
 
 from __future__ import annotations
@@ -203,12 +200,7 @@ def apply_mode_to_env(
 def vision_enabled_for_config(
     hardware: HardwareProfile, chat_mode: str, choices: FeatureChoices
 ) -> bool:
-    """Decide whether ``image/*`` MIME types should be kept in config.toml.
-
-    Image uploads are only useful when vision is on. The user's explicit
-    ``.env`` choice (handled by ``apply_mode_to_env``) is the source of
-    truth at server start; this helper computes the post-init flag the
-    config.toml writer consumes so the deployed file matches immediately.
+    """Decide whether vision should be enabled in the ``.env`` matrix.
 
     In local mode, vision needs a local GPU to serve a VLM. In remote mode,
     vision is the user's explicit choice (a remote endpoint may or may not

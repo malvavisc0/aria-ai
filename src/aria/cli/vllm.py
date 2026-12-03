@@ -32,7 +32,7 @@ Example:
     # Start the vLLM server
     aria vllm start
 
-    # Restart only the vLLM server (no web UI / model-download side effects)
+    # Restart only the vLLM server (no API / model-download side effects)
     aria vllm restart
 
     # Stop the vLLM server
@@ -461,7 +461,7 @@ def restart_command():
     """Restart only the vLLM server (stop then start).
 
     Equivalent to ``aria server start --force-restart-vllm`` but scoped
-    to the vLLM server only — no web UI / preflight / model-download
+    to the vLLM server only — no API / preflight / model-download
     side effects.  Useful for reloading a model with new config (e.g.
     changed ``CHAT_CONTEXT_SIZE``) without bouncing the whole web stack.
 

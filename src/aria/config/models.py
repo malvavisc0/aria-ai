@@ -106,6 +106,9 @@ class Chat:
     model_path = _Lazy(
         lambda: _resolve_model_path(get_optional_env("CHAT_MODEL_PATH", ""))
     )
+    # Wall-clock budget for one full agent turn (stream + tool calls).
+    # 0 disables the deadline.
+    turn_timeout = _Lazy(lambda: float(get_optional_env("ARIA_TURN_TIMEOUT", "900")))
 
     @classmethod
     def get_port(cls) -> int:

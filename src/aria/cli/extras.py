@@ -29,7 +29,6 @@ _EXCLUDED_BINARIES: set[str] = {
     "pydoc.bat",
     # Aria internals
     "aria",
-    "aria-gui",
     "ax",
     # AI
     "huggingface-cli",
@@ -49,7 +48,6 @@ _EXCLUDED_BINARIES: set[str] = {
     "standard-supervisor",
     # Misc internals / not useful standalone
     "cbor2",
-    "chainlit",
     "chevron",
     "chroma",
     "coverage",
@@ -107,10 +105,9 @@ _EXCLUDED_BINARIES: set[str] = {
     "pre-commit",
 }
 
-# Glob patterns for excluded binaries (e.g. "pyside6*" excludes all pyside6-* binaries).
+# Glob patterns for excluded binaries (e.g. "torch*" excludes all torch-* binaries).
 # Also excludes shell-script wrappers that aren't useful to agents.
 _EXCLUDED_PATTERNS: set[str] = {
-    "pyside6*",
     "gguf-*",
     "*.bat",
     "*.csh",
@@ -185,7 +182,6 @@ _CATEGORIES: dict[str, list[str]] = {
         "cpuinfo",
         "distro",
         "tqdm",
-        "chainlit",
         "supervisorctl",
         "supervisord",
         "z3",

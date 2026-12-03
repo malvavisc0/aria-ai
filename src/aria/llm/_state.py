@@ -21,6 +21,8 @@ from llama_index.core.tools.types import ToolOutput
 from loguru import logger
 from typing_extensions import TypedDict
 
+from aria.core.context import current_thread_id
+
 
 def _env_float(key: str, default: float) -> float:
     try:
@@ -35,7 +37,7 @@ SCRATCHPAD_PRESSURE_THRESHOLD = _env_float("ARIA_SCRATCHPAD_PRESSURE_THRESHOLD",
 
 
 def _inject_thread_id(ev: ToolCall) -> None:
-    """Populate ``thread_id`` on worker-spawn calls from the Chainlit session.
+    """Populate ``thread_id`` on worker-spawn calls from the turn context.
 
     The agent's only registered tool is ``ax`` (a unified dispatcher).  Worker
     spawns are dispatched as ``ax(family="worker", command="spawn",
@@ -43,11 +45,10 @@ def _inject_thread_id(ev: ToolCall) -> None:
     dict — not the top-level ``tool_kwargs``.
 
     Rather than injecting ``[Thread ID: ...]`` into the user prompt and relying
-    on the LLM to scrape it, we set it deterministically here from
-    ``cl.user_session`` — a per-request contextvar that the message pipeline
-    populates before each workflow run.
+    on the LLM to scrape it, we set it deterministically here from the
+    per-turn :data:`aria.core.context.current_thread_id` contextvar.
 
-    No-op outside a Chainlit request context (tests, CLI) or when the tool call
+    No-op outside a turn context (tests, direct tool use) or when the tool call
     already provides ``thread_id`` (the agent explicitly set it).
     """
     if ev.tool_name != "ax":
@@ -60,12 +61,7 @@ def _inject_thread_id(ev: ToolCall) -> None:
         ev.tool_kwargs["args"] = args
     if args.get("thread_id"):
         return
-    try:
-        import chainlit as cl
-
-        tid = cl.user_session.get("thread_id")
-    except Exception:
-        return
+    tid = current_thread_id.get()
     if tid:
         args["thread_id"] = tid
 
@@ -265,7 +261,7 @@ class StatefulAgentWorkflow(AgentWorkflow):
         """Run the parent tool call step and synchronize custom state.
 
         Before dispatching, injects the current ``thread_id`` from the
-        Chainlit session into ``worker`` tool calls that omit it.  This
+        per-turn contextvar into ``worker`` tool calls that omit it.  This
         replaces the old ``[Thread ID: ...]`` prompt injection — the
         agent no longer needs to scrape a magic string from the user
         message.

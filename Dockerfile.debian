@@ -48,7 +48,7 @@ ENV ARIA_HOME=/app/data
 RUN mkdir -p /app/data
 WORKDIR /app
 
-# ── Expose Chainlit web UI port ───────────────────────────────────────────────
+# ── Expose the Aria API port ──────────────────────────────────────────────────
 EXPOSE 9876
 
 # ── Entrypoint ────────────────────────────────────────────────────────────────

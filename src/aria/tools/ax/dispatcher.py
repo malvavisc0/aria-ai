@@ -221,6 +221,11 @@ _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
 }
 
 
+def registered_families() -> tuple[str, ...]:
+    """List built-in tool families without loading their implementations."""
+    return tuple(sorted(_DISPATCH))
+
+
 def _build_help(family: str | None) -> str:
     """Return help text for a family or all families."""
     if family and family in _DISPATCH:

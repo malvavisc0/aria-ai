@@ -15,7 +15,7 @@ REQUIRED_ENV_VARS = [
     "MAX_ITERATIONS",
     "TOKEN_LIMIT_RATIO",
     "EMBEDDINGS_MODEL",
-    "CHAINLIT_AUTH_SECRET",
+    "ARIA_AUTH_SECRET",
 ]
 
 
@@ -344,10 +344,10 @@ def _check_vision(checks: list[CheckResult]) -> None:
     """Report the vision (image upload) state as an informational row.
 
     Vision is opt-in (``ARIA_VLLM_VISION_ENABLED=true``) and gates
-    ``image/*`` uploads in the Chainlit UI. It has no installable
+    ``image/*`` attachments in the CLI, TUI, and API. It has no installable
     artifact — it depends on the chat model supporting vision — so the
     row is purely informational and never blocks or offers a download.
-    Both the GUI wizard deps page and ``aria check preflight`` render it.
+    ``aria check preflight`` renders it.
     """
     from aria.config.api import Vllm as VllmConfig
 

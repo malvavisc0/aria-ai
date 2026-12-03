@@ -40,7 +40,6 @@ wheels/
 .env
 .cache/
 .DS_Store
-.chainlit/
 
 # Test/coverage artifacts
 .coverage
@@ -48,3 +47,6 @@ htmlcov/
 .pytest_cache/
 # Kilo agent config
 .kilo/
+
+# Textual key-capture debug output
+keys.log

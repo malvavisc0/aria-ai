@@ -11,12 +11,8 @@
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-*Run a local AI assistant with a web UI, CLI, and desktop GUI*
+*Run a local AI assistant in your terminal, with a CLI and headless API*
 
-</div>
-
-<div align="center">
-<img src="https://github.com/malvavisc0/aria-ai/blob/master/screenshot.png?raw=true" alt="Aria Screenshot" width="80%">
 </div>
 
 ---
@@ -26,7 +22,7 @@
 | | Feature | Description |
 |:--|:--------|:------------|
 | 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 13 domain families (46 commands) |
-| 🖥️ | **Multiple Interfaces** | Web UI, CLI, and native PySide6 desktop GUI |
+| 🖥️ | **Terminal-first** | Textual TUI, plain REPL, one-shot CLI, and headless API |
 | 🤖 | **Local LLM Support** | Run models locally with vLLM (GPU-accelerated inference with GPTQ/AWQ quantization) |
 | 🌐 | **Browser Automation** | Lightpanda headless browser with CDP/Playwright support |
 | 🔒 | **Privacy First** | Your data stays on your machine |
@@ -44,13 +40,20 @@
 
 ### Option A — Run from source
 
+> **Breaking change in v0.5.0:** the browser UI and desktop GUI are gone,
+> and chat history is **not** migrated. Before the first run, delete the
+> old database (`rm -rf ~/.aria/db/aria.db ~/.aria/db/chromadb/` — or point
+> `ARIA_HOME` at a fresh directory), run `aria init`, re-add accounts with
+> `aria users add` if you used multi-user mode, then start `aria chat`.
+> Threads now live in a fresh native store; the old Chainlit database is
+> refused with a reset hint if left in place.
+
 ```bash
 git clone git@github.com:malvavisc0/aria-ai.git
 cd aria-ai
 uv sync   # pins CPU-only torch automatically (embeddings run on CPU; vLLM has its own isolated CUDA venv)
 aria init            # detect hardware, install binaries, download models (run once)
-aria server start    # start the web UI in the background
-# → Open http://localhost:9876
+aria chat            # Textual TUI; use --plain for the inline REPL
 ```
 
 `aria init` walks you through setup: it detects your GPU, picks a chat
@@ -64,29 +67,28 @@ every step is idempotent and your `.env` customizations are preserved.
 ```bash
 pip install aria-ai
 aria init
-aria server start
-# → Open http://localhost:9876
+aria chat
 ```
 
-### Option C — Docker (CUDA)
+### Option C — One-shot and scripted use
+
+```bash
+aria ask "summarize the attached report" --file report.pdf
+aria ask "research solid-state batteries" --json
+```
+
+### Option D — Docker (CUDA)
 
 ```bash
 docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-cuda:latest
-# → Open http://localhost:9876
+curl http://localhost:9876/health
 ```
 
 The container entrypoint runs `aria init --non-interactive` on every boot
 (idempotent — a populated `/app/data` volume makes it a no-op) before
-`aria server run`, so a fresh volume is bootstrapped automatically. Pass
-`ARIA_VLLM_REMOTE=true` plus `CHAT_OPENAI_API`/`ARIA_VLLM_API_KEY`/`CHAT_MODEL`
-via `--env-file .env` for remote mode.
-
-### Option D — Desktop GUI
-
-```bash
-pip install aria-ai[gui]
-aria-gui
-```
+`aria server run`, so a fresh volume is bootstrapped automatically. The
+container runs the headless FastAPI service; use `aria chat` locally or
+call the API.
 
 ---
 
@@ -163,9 +165,6 @@ cd aria-ai
 
 # Install dependencies
 uv sync   # CPU-only torch pinned automatically via [tool.uv] index
-
-# Or with GUI support
-uv sync --extra gui
 ```
 
 ### First Run
@@ -180,10 +179,11 @@ aria init --dry-run  # print the plan, change nothing
 aria init --non-interactive  # derive everything from env vars (Docker)
 ```
 
-Then start the server:
+Then start chatting:
 
 ```bash
-aria server start    # Start in background (preflight verifies, then serves)
+aria chat            # Textual TUI
+aria ask "..."       # One-shot
 ax check preflight   # Verify installation
 ```
 
@@ -195,7 +195,7 @@ Aria ships with two CLI entry points:
 
 | CLI | Purpose | Commands |
 |:----|:--------|:---------|
-| `aria` | Management CLI | Server, users, models, vLLM, config, system, Lightpanda |
+| `aria` | Assistant + management | Chat, ask, threads, server, users, models, vLLM, config, system, Lightpanda |
 | `ax` | Agent Experience CLI | Web, knowledge, dev, worker, processes, check |
 
 ### `aria` — Management CLI
@@ -207,10 +207,17 @@ Human-facing commands for infrastructure and system management.
 aria init               # Bootstrap, detect hardware, install binaries, download models
 aria init --mode remote # Configure a remote OpenAI-compatible endpoint
 
-# Server management
+# Assistant
+aria chat              # Textual TUI (--plain for the inline REPL)
+aria ask "question"    # One-shot answer
+aria threads list      # List threads
+aria threads show ID   # Inspect a thread
+aria threads export ID # Export a thread as markdown
+
+# API service
 aria server run       # Run in foreground (preflight verifies, then serves)
 aria server start     # Start in background (no auto-install — run `aria init` first)
-aria server stop      # Stop the server
+aria server stop      # Stop the service
 aria server status    # Check status
 
 # Inference engine
@@ -221,7 +228,7 @@ aria vllm status          # Check installation status, version, and venv path
 aria vllm info            # Show vLLM configuration details
 aria vllm start           # Start the vLLM server
 aria vllm stop            # Stop the vLLM server
-aria vllm restart         # Restart only the vLLM server (no web UI side effects)
+aria vllm restart         # Restart only the vLLM server (no API side effects)
 aria vllm uninstall       # Remove the isolated vLLM venv
 aria vllm uninstall --legacy  # Remove a pre-detach vLLM from Aria's own .venv
 
@@ -237,11 +244,11 @@ aria models memory        # Show model memory requirements
 # User management
 aria users list           # List users
 aria users add            # Add new user
-aria users reset-password # Reset user password
-aria users update         # Update user details
+aria users reset        # Reset user password
+aria users edit          # Update user details
 aria users delete         # Delete a user
 
-# MCP servers (web UI)
+# MCP servers (CLI/TUI/API)
 aria mcp list                                  # List configured MCP servers
 aria mcp add fs --command "uvx mcp-server-fs ~"  # Add a stdio server
 aria mcp add remote --url "https://mcp.example.com/mcp"  # Add a remote server
@@ -291,35 +298,39 @@ ax check preflight            # Verify installation
 
 ---
 
-## 🖥️ GUI Application
+## 🖥️ Terminal UI
+
+`aria chat` opens the Aria notebook: a focused reading column with streaming
+Markdown, collapsible tool activity, numbered sources, and `@path` attachments.
 
 ```bash
-aria-gui    # Launch desktop application (requires: uv sync --extra gui)
+aria chat              # Textual TUI
+aria chat --plain      # inline Rich REPL
+aria chat --continue   # resume the most recent thread
 ```
 
-The native PySide6 desktop GUI provides:
+Use `Ctrl+K` for commands and starter prompts, `Ctrl+B` for threads, `Ctrl+O`
+for activity, and `Ctrl+J` to inspect an answer's sources and files. On narrow
+terminals, the Threads drawer opens over the transcript instead of shrinking it.
+Click the model name or choose **Capabilities** from `Ctrl+K` to see which tools
+and integrations are loaded, disabled, or not yet checked. The inspector does
+not start services or run health checks.
 
-| Tab | Features |
-|:----|:---------|
-| **Overview** | System status, database info, API endpoints, debug log viewer |
-| **Setup** | Install vLLM, download models from Hugging Face, and manage Lightpanda browser — with real-time output and cancel support |
-| **Users** | Create, edit, delete users with password strength validation |
-| **Settings** | Configure model paths, API URLs, and service parameters |
-| **Logs** | View application logs with search, level filtering, and auto-refresh |
+## 🌐 Headless API
 
-Additional features:
-- **System tray** — minimizes to tray on close; force-quit via menu or Ctrl+Q
-- **First-run wizard** — guided setup on first launch
-- **Responsive layout** — adapts to window size
-- **Preflight checks** — validates configuration on tab switch
+`aria server start` runs the FastAPI service on `http://localhost:9876`.
 
----
+| Endpoint | Purpose |
+|:---------|:--------|
+| `GET /health` | Health and startup status |
+| `GET /v1/threads` | List threads |
+| `POST /v1/threads` | Create a thread |
+| `GET /v1/threads/{id}` | Fetch a thread with messages, tool runs, and artifacts |
+| `DELETE /v1/threads/{id}` | Delete a thread |
+| `POST /v1/threads/{id}/messages` | Stream a turn as Server-Sent Events |
 
-## 🌐 Web UI
-
-After starting the server, access the web interface at `http://localhost:9876`
-
-The web UI is powered by [Chainlit](https://github.com/Chainlit/chainlit) and provides a chat interface to interact with Aria.
+Set `ARIA_API_TOKEN` to require `Authorization: Bearer <token>`. The API
+streams the same typed `TurnEvent` values the TUI consumes.
 
 ---
 
@@ -356,7 +367,7 @@ docker compose --profile rocm up -d aria-rocm
 | `ghcr.io/malvavisc0/aria-ai-cuda:latest` | vLLM (CUDA/CPU) | NVIDIA |
 | `ghcr.io/malvavisc0/aria-ai-rocm:latest` | vLLM (ROCm) | AMD |
 
-> **First run:** the container auto-generates a `CHAINLIT_AUTH_SECRET` and
+> **First run:** the container auto-generates a `ARIA_AUTH_SECRET` and
 > persists it to the data volume. You still need to create a login user:
 > ```bash
 > docker exec -it aria aria users add --identifier admin@example.com --name "Admin" --role admin
@@ -371,7 +382,7 @@ Aria uses environment variables stored in `.env`:
 ```bash
 # Runtime data lives under ~/.aria (override with ARIA_HOME)
 #ARIA_HOME=~/.aria
-CHAINLIT_AUTH_SECRET=<auto-generated>
+ARIA_AUTH_SECRET=<auto-generated>
 
 # Chat model (served by vLLM)
 CHAT_MODEL = Granite-4.1-8B
@@ -423,13 +434,12 @@ ARIA_VLLM_GPU_MEMORY_UTILIZATION = 0.85
 
 ```
 ~/.aria/                   # Runtime data root (ARIA_HOME)
-├── workspace/             # Agent-facing workspace (file tools)
+├── workspace/             # Agent-facing workspace (uploads, reports, citations)
 ├── bin/                   # Downloaded binaries (lightpanda, etc.)
 ├── db/                    # SQLite (aria.db, tools.db) and ChromaDB
 ├── models/                # Downloaded model files
 ├── logs/                  # Runtime logs
-├── storage/               # Chainlit file storage
-├── uploads/               # User-uploaded files
+├── storage/               # Legacy worker/tool file storage
 └── workers/               # Worker agent state
 
 <project>/.env             # Configuration
@@ -449,13 +459,18 @@ Contributions are welcome! Please feel free to submit issues and pull requests.
 # Install dev dependencies
 uv sync --group dev
 
-# Run tests
-uv run pytest
-
-# Lint and format code
+# Lint, format, type-check, and audit dead code
 uv run ruff check src/
-uv run ruff format src/
+uv run ruff format --check src/
+uv run basedpyright
+uv run vulture src/aria
+
+# Run the CI test suite (excludes heavy voice tests)
+uv run pytest -m "not voice"
 ```
+
+See [docs/coding-standards.md](docs/coding-standards.md) for the full standards,
+the legacy-code exceptions, and the enforcement ratchet.
 
 ---
 

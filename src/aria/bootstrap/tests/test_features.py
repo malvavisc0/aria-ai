@@ -1,8 +1,7 @@
-"""Tests for the feature matrix and .env / config.toml writers.
+"""Tests for the feature matrix and .env writer.
 
-Covers the four quadrants of the (chat_mode, has_gpu) matrix plus
-re-run idempotence: user-set .env values are never overwritten, and the
-config.toml accept/image block round-trips when vision is flipped.
+Covers the four quadrants of the (chat_mode, has_gpu) matrix plus re-run
+idempotence: user-set .env values are never overwritten.
 """
 
 from __future__ import annotations
@@ -199,60 +198,6 @@ def test_rerun_preserves_user_voice_choice(monkeypatch, tmp_path: Path) -> None:
     )
     assert _read_env_value(env, "ARIA_VOICE_ENABLED") == "true"
     assert "ARIA_VOICE_ENABLED" not in changed
-
-
-# ---------------------------------------------------------------------------
-# config.toml accept/image round-trip via sync_chainlit_features
-# ---------------------------------------------------------------------------
-
-
-def _copy_template_chainlit(tmp_path: Path) -> Path:
-    with as_file(files("aria").joinpath(".chainlit", "config.toml")) as src:
-        dest = tmp_path / ".chainlit" / "config.toml"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(src.read_text(), encoding="utf-8")
-    return dest
-
-
-def _accept_image_count(text: str) -> int:
-    import re
-
-    block = re.search(
-        r"\[features\.spontaneous_file_upload\](.*?)(?=\n\[|\Z)",
-        text,
-        re.DOTALL,
-    )
-    assert block is not None
-    return len(re.findall(r'"image/', block.group(1)))
-
-
-def test_config_vision_off_strips_images_then_restores(
-    monkeypatch, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
-    config = _copy_template_chainlit(tmp_path)
-    from aria.server.manager import sync_chainlit_features
-
-    sync_chainlit_features(tmp_path, vision_enabled=False)
-    assert _accept_image_count(config.read_text()) == 0
-    # Round-trip: re-enabling vision restores the image MIME block.
-    sync_chainlit_features(tmp_path, vision_enabled=True)
-    assert _accept_image_count(config.read_text()) == 6
-
-
-def test_config_preserves_user_edits_elsewhere(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
-    config = _copy_template_chainlit(tmp_path)
-    text = config.read_text()
-    # Simulate a user customization in an unrelated section.
-    text = text.replace('name = "Aria"', 'name = "My Assistant"')
-    config.write_text(text, encoding="utf-8")
-    from aria.server.manager import sync_chainlit_features
-
-    sync_chainlit_features(tmp_path, vision_enabled=False)
-    after = config.read_text()
-    assert 'name = "My Assistant"' in after  # user edit survived
-    assert _accept_image_count(after) == 0
 
 
 # ---------------------------------------------------------------------------

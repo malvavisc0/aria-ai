@@ -465,8 +465,7 @@ memory store. Only two commands:
 | `status` | Report indexing state (counts, indexed/skipped files) |
 | `reindex` | Re-scan the configured directory and index new/changed documents |
 
-The background reindex also runs automatically at startup when enabled
-(see the Web UI initialization docs).
+The background reindex also runs automatically at startup when enabled.
 
 ---
 
@@ -856,11 +855,11 @@ Unified dispatcher that routes `family`/`command` pairs to native Python functio
 | `documents` | `convert`, `status` | Convert office/PDF/HTML to markdown; check the Granite-Docling worker status |
 | `check` | `extras` | Discover additional CLI tools available in the virtual environment |
 | `worker` | `spawn`, `list`, `status`, `logs`, `cancel`, `clean` | Manage workers; `spawn` requires `prompt`, `expected`, ordered `steps`; terminal results include summary, step counts, and an absolute Markdown report path |
-| `voice` | `transcribe` | Transcribe local audio files to text via the in-process whisper server (requires voice enabled + web UI running) |
+| `voice` | `transcribe` | Transcribe local audio files to text via the in-process whisper server (requires voice enabled + the Aria runtime running) |
 | `mcp` | `list`, `call` | Discover and invoke Model Context Protocol servers |
 | `help` | *(any)*, `lookup` | List families/commands; `lookup` fetches a family's detailed reference |
 
-MCP servers are connected per chat session from the web UI's plug menu.
+MCP servers are configured in `~/.aria/mcp.json`; live client sessions are wired in the MCP milestone.
 Named servers (including stdio) are configured with `aria mcp add`
 (see the README CLI reference); users can also paste SSE/streamable-http
 URLs directly when `features.mcp.user_servers.enabled` is on.

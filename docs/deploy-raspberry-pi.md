@@ -54,7 +54,7 @@ This guide walks through deploying Aria on a Raspberry Pi (ARM64) using Docker. 
   └───────────────┘
 ```
 
-- **Aria** — the AI assistant (web UI on port 9876)
+- **Aria** — the AI assistant API on port 9876
 - **Byparr** — optional headless browser proxy to bypass CAPTCHA/rate-limit blocks
 - Web search is handled by **webserp** — a metasearch CLI that queries Google, DuckDuckGo, Brave, and others in parallel with browser impersonation.
 
@@ -98,14 +98,15 @@ After deployment, the data directory will look like this:
 
 ```
 /home/ubuntu/docker/data/aria/
-├── .chainlit/          # Chainlit config (auto-created)
-├── .files/             # Chainlit file storage (auto-created)
-├── chainlit.md         # Chainlit welcome message (auto-created)
-├── data/               # Aria runtime data (SQLite, ChromaDB, logs)
+├── workspace/          # Agent workspace (uploads, reports, citations)
+├── db/                 # SQLite (aria.db) + ChromaDB
+├── logs/               # Runtime logs
+├── models/             # Model files
+├── storage/            # Worker/tool file storage
 └── .env                # Aria configuration (you create this)
 ```
 
-> **Note:** `.chainlit/`, `.files/`, `chainlit.md`, and `data/` are auto-created by Aria on first launch. You only need to create `.env`.
+> **Note:** The runtime directories are auto-created by Aria on first launch. You only need to create `.env`.
 
 ---
 
@@ -180,9 +181,9 @@ ARIA_HOME = /app
 SERVER_HOST = 0.0.0.0
 SERVER_PORT = 9876
 
-# ── Chainlit auth secret ────────────────────────────────────────────────────
+# ── Aria auth secret ────────────────────────────────────────────────────────
 # Generate with: python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-CHAINLIT_AUTH_SECRET = <your-generated-secret>
+ARIA_AUTH_SECRET = <your-generated-secret>
 
 # ── Agent loop safety ───────────────────────────────────────────────────────
 MAX_ITERATIONS = 50
@@ -298,7 +299,7 @@ This starts Aria and optionally Byparr. If Byparr is present in `docker-compose.
 
 | Container | Image | Port | Purpose |
 |-----------|-------|------|---------|
-| `aria` | `ghcr.io/malvavisc0/aria-ai-arm64:latest` | `9876` | Aria web UI |
+| `aria` | `ghcr.io/malvavisc0/aria-ai-arm64:latest` | `9876` | Aria API |
 | `byparr` | `ghcr.io/thephaseless/byparr:main` | `8191` (internal) | Browser proxy (optional) |
 
 ### Check status
@@ -334,21 +335,18 @@ docker exec aria ax check preflight
 
 ## Access Aria
 
-Open your browser and navigate to:
+The container runs the headless API. Check that it is serving:
 
 ```
-http://<pi-ip-address>:9876
+curl http://<pi-ip-address>:9876/health
 ```
 
-### Create a user account
+### Authentication
 
-Aria requires authentication. On first launch, you need to create at least one user:
-
-```bash
-docker exec -it aria aria users add
-```
-
-You will be prompted to enter a username and password. Once created, use these credentials to log in at the web UI.
+Set `ARIA_API_TOKEN` in `.env` to require `Authorization: Bearer <token>`
+on the `/v1` endpoints. `aria users add` manages accounts in the native store
+for future multi-user API support; it is not required for the single-user
+local API.
 
 ### Other user management commands
 
@@ -357,13 +355,13 @@ You will be prompted to enter a username and password. Once created, use these c
 docker exec aria aria users list
 
 # Reset a user's password
-docker exec -it aria aria users reset-password
+docker exec -it aria aria users reset --identifier <email>
 
 # Update user details
-docker exec -it aria aria users update
+docker exec -it aria aria users edit --identifier <email> --role admin
 
 # Delete a user
-docker exec -it aria aria users delete
+docker exec -it aria aria users delete --identifier <email>
 ```
 
 ---

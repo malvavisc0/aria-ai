@@ -18,9 +18,9 @@ class TestGetVenvExtras:
             assert f"`{excluded}`" not in result
 
     def test_excludes_aria_internals(self):
-        """Should not list aria, ax, aria-gui."""
+        """Should not list aria or ax."""
         result = get_venv_extras()
-        for excluded in ["`aria`", "`ax`", "`aria-gui`"]:
+        for excluded in ["`aria`", "`ax`"]:
             assert excluded not in result
 
 

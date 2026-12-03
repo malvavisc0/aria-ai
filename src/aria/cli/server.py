@@ -1,12 +1,12 @@
 """Server CLI commands for the Aria application.
 
-This module provides CLI commands to manage the Aria webserver:
+This module provides CLI commands to manage the Aria API service:
 - run: Run the server in foreground (blocking)
 - start: Start the server in background
 - stop: Stop the server
-- status: Show server status (web_ui and vLLM servers)
+- status: Show server status (API and vLLM servers)
 
-vLLM servers are managed internally by the web_ui via Chainlit lifecycle hooks.
+vLLM servers are managed internally by the API lifecycle.
 
 Example:
     ```bash
@@ -48,7 +48,7 @@ from aria.server.lifecycle import (
 
 app = typer.Typer(
     name="server",
-    help="Manage the Aria webserver",
+    help="Manage the Aria API service",
 )
 console = Console()
 error_console = Console(stderr=True, style="bold red")
@@ -59,7 +59,7 @@ HEALTH_CHECK_TIMEOUT = 180  # seconds (vLLM model loading can take 30s+)
 
 def _print_startup_banner(host: str, port: int, background: bool = False) -> None:
     mode = "Background" if background else "Foreground"
-    action = "Starting Aria Web UI"
+    action = "Starting Aria API"
     console.print()
     console.print(
         Panel(
@@ -110,7 +110,7 @@ def _get_startup_failure_message(exc: Exception | None = None) -> str:
         return captured
     if exc is not None:
         return str(exc)
-    return "Aria Web UI failed to start. Check the log files for details."
+    return "Aria API failed to start. Check the log files for details."
 
 
 def _format_check_line(check) -> str:
@@ -205,15 +205,15 @@ def _wait_for_health(
     *,
     process_alive: Callable[[], bool] | None = None,
 ) -> bool:
-    """Wait for the web UI to become healthy (delegates to shared lifecycle)."""
+    """Wait for the API to become healthy (delegates to shared lifecycle)."""
     return wait_for_web_health(host, port, timeout, process_alive=process_alive)
 
 
 @app.command("run")
 def server_run():
-    """Run the Aria webserver in foreground (blocking).
+    """Run the Aria API service in foreground (blocking).
 
-    vLLM server processes are started automatically by the web_ui.
+    vLLM server processes are started automatically by the API lifecycle.
     Press Ctrl+C to stop.
 
     Preflight verifies binaries and models are present — run ``aria init``
@@ -271,8 +271,8 @@ def _ensure_vllm_running() -> None:
     """Start vLLM servers if they are not already running.
 
     This is a safety net for two scenarios:
-    1. The web UI is already running but vLLM crashed or was never started.
-    2. The web UI just started but its lifecycle hook failed to start vLLM.
+    1. The API is already running but vLLM crashed or was never started.
+    2. The API just started but its lifecycle hook failed to start vLLM.
 
     In remote mode, just verifies the remote endpoint is reachable.
     """
@@ -311,12 +311,12 @@ def server_start(
     force_restart_vllm: bool = typer.Option(
         False,
         "--force-restart-vllm",
-        help="Stop any running vLLM servers before starting the web UI.",
+        help="Stop any running vLLM servers before starting the API.",
     ),
 ):
-    """Start the Aria webserver in background.
+    """Start the Aria API service in background.
 
-    vLLM server processes are started automatically by the web_ui.
+    vLLM server processes are started automatically by the API lifecycle.
 
     Preflight verifies binaries and models are present — run ``aria init``
     first to install and download them.
@@ -337,7 +337,9 @@ def server_start(
 
     manager = ServerManager()
     if manager.is_running():
-        console.print(f"[yellow]Web UI is already running[/yellow] (PID {manager.pid})")
+        console.print(
+            f"[yellow]Aria API is already running[/yellow] (PID {manager.pid})"
+        )
         # Still verify vLLM in case it crashed independently.
         _ensure_vllm_running()
         return
@@ -368,8 +370,8 @@ def server_start(
         manager.stop()
         raise typer.Exit(1)
 
-    # Verify vLLM is running after web UI is up (safety net in case
-    # the Chainlit lifecycle hook failed to start it).
+    # Verify vLLM is running after the API is up (safety net in case
+    # the API lifecycle failed to start it).
     _ensure_vllm_running()
 
 
@@ -378,7 +380,7 @@ def server_stop(
     skip_vllm: bool = typer.Option(
         False,
         "--skip-vllm",
-        help="Keep vLLM servers running (only stop the web UI).",
+        help="Keep vLLM servers running (only stop the API).",
     ),
     force_stop: bool = typer.Option(
         False,
@@ -386,9 +388,9 @@ def server_stop(
         help="Stop even while the knowledge hub is digesting documents.",
     ),
 ):
-    """Stop the Aria webserver.
+    """Stop the Aria API service.
 
-    Also stops all vLLM server processes managed by the web_ui,
+    Also stops all vLLM server processes managed by the API,
     unless --skip-vllm is specified.
 
     Refuses to stop while the knowledge hub is digesting documents,
@@ -430,7 +432,7 @@ def server_stop(
 
 @app.command("status")
 def server_status():
-    """Show the current status of the Aria webserver and vLLM servers."""
+    """Show the current status of the Aria API and vLLM servers."""
     from aria.config.models import Chat
 
     manager = ServerManager()
@@ -476,7 +478,7 @@ def server_status():
 
     console.print(table)
 
-    # vLLM servers status (always show, not just when web_ui is running)
+    # vLLM servers status (always show, not just when the API is running)
     console.print()
     from aria.config.api import Vllm as VllmConfig
 

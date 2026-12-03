@@ -1,85 +1,76 @@
-"""Storage management CLI commands.
+"""Storage maintenance for Aria artifacts.
 
-Reclaims element files on disk that have no matching ``elements`` row.
-These "orphans" accumulate when a thread or element is deleted while the
-``objectKey`` column is NULL (the C1 bug fixed in
-[`layer.py`](aria/db/layer.py)). ``delete_thread`` / ``delete_element`` key
-file cleanup off ``objectKey``, so a NULL value skips the file and leaves it
-stranded on disk after the row is gone.
+Sweeps files in the workspace ``uploads/`` and ``citations/`` directories
+that are no longer referenced by an ``artifacts`` row. Tool-generated reports
+and other workspace files are intentionally left alone.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import typer
 from rich.console import Console
-from sqlalchemy import create_engine, text
 
-from aria.config.database import SQLite
-from aria.config.folders import Storage
+from aria.config.folders import Workspace
+from aria.core.store.store import ConversationStore, LegacyDatabaseError
 from aria.helpers.format import format_size
 
 app = typer.Typer(
-    help="Storage — reclaim orphaned element files on disk.",
+    help="Storage — reclaim orphaned upload/citation files on disk.",
 )
 
 console = Console()
 error_console = Console(stderr=True, style="bold red")
 
+_SWEEP_DIRS = ("uploads", "citations")
+
 
 def _iter_orphans() -> list[tuple[str, int]]:
-    """Return ``(relative_path, size_bytes)`` for files with no element row.
-
-    The storage layout is ``<user_id>/<element_id>/<filename>``; the second
-    path segment is the element id, which should match ``elements.id``. A
-    file whose element id has no row is an orphan.
-    """
-    if not Storage.path.exists():
-        return []
-
-    engine = create_engine(SQLite.db_url)
-    orphans: list[tuple[str, int]] = []
+    """Return ``(relative_path, size_bytes)`` for unreferenced artifacts."""
     try:
-        with engine.connect() as conn:
-            for path in Storage.path.rglob("*"):
-                if not path.is_file():
-                    continue
-                rel = path.relative_to(Storage.path).as_posix()
-                parts = rel.split("/")
-                if len(parts) < 2:
-                    continue
-                element_id = parts[1]
-                exists = conn.execute(
-                    text("SELECT 1 FROM elements WHERE id = :id"),
-                    {"id": element_id},
-                ).first()
-                if exists is None:
-                    orphans.append((rel, path.stat().st_size))
-    finally:
-        engine.dispose()
+        store = ConversationStore()
+        store.initialize()
+        referenced = {Path(path).resolve() for path in store.list_artifact_paths()}
+        store.dispose()
+    except LegacyDatabaseError as exc:
+        error_console.print(str(exc))
+        raise typer.Exit(1) from exc
 
+    orphans: list[tuple[str, int]] = []
+    for dirname in _SWEEP_DIRS:
+        directory = Workspace.path / dirname
+        if not directory.exists():
+            continue
+        for path in directory.rglob("*"):
+            if not path.is_file():
+                continue
+            try:
+                resolved = path.resolve()
+            except OSError:
+                continue
+            if resolved in referenced:
+                continue
+            orphans.append(
+                (path.relative_to(Workspace.path).as_posix(), path.stat().st_size)
+            )
     return orphans
 
 
 def sweep_orphans() -> tuple[int, int]:
-    """Delete orphaned files; return ``(deleted_count, total_bytes)``.
-
-    Shared by the ``aria storage sweep`` CLI command and the web startup
-    hook so the reclaim logic lives in one place. Safe to call when the
-    storage directory or database is empty (returns ``(0, 0)``).
-    """
+    """Delete orphaned artifact files; return ``(deleted_count, bytes)``."""
     orphans = _iter_orphans()
-    if not orphans:
-        return 0, 0
-
     deleted = 0
-    for rel, _ in orphans:
-        full = Storage.path / rel
+    reclaimed = 0
+    for rel, size in orphans:
+        full = Workspace.path / rel
         try:
             full.unlink()
             deleted += 1
+            reclaimed += size
         except OSError:
             pass
-    return deleted, sum(size for _, size in orphans)
+    return deleted, reclaimed
 
 
 @app.command("sweep")
@@ -90,15 +81,9 @@ def sweep_cmd(
     dry_run: bool = typer.Option(
         False, "--dry-run", help="List orphans without deleting."
     ),
-):
-    """Delete orphaned element files (no matching ``elements`` row).
-
-    A dry run (default when not ``--yes``) lists what would be removed.
-    Pass ``--yes`` to delete, or ``--dry-run`` to always list without
-    deleting.
-    """
+) -> None:
+    """Delete orphaned upload/citation files."""
     orphans = _iter_orphans()
-
     if not orphans:
         console.print("[green]✓[/green] No orphaned files found.")
         return
@@ -113,12 +98,10 @@ def sweep_cmd(
 
     if dry_run:
         return
-
     if not yes:
         typer.confirm("Delete these files?", abort=True)
 
     deleted, reclaimed = sweep_orphans()
-
     console.print(
         f"[green]✓[/green] Deleted {deleted} of {len(orphans)} orphaned file(s) "
         f"({format_size(reclaimed)} reclaimed)."

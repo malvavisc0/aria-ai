@@ -1,0 +1,429 @@
+"""UI-agnostic conversation engine.
+
+``ConversationEngine.run_turn`` is the single entry point for the TUI,
+plain REPL, one-shot CLI, and API. It emits typed events and persists the
+turn through the native store.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncGenerator
+from dataclasses import dataclass
+
+from loguru import logger
+
+from aria.config.models import Chat as ChatConfig
+from aria.core.context import current_thread_id
+from aria.core.events import (
+    ArtifactCreated,
+    ThreadRenamed,
+    ToolCallFinished,
+    ToolCallStarted,
+    TurnEvent,
+    TurnFailed,
+    TurnFinished,
+    TurnRequest,
+    TurnStarted,
+)
+from aria.core.mcp import (
+    McpRegistry,
+    McpStatus,
+    load_servers,
+    reset_current_registry,
+    set_current_registry,
+)
+from aria.core.memory import (
+    _reset_memory_for_edit,
+    create_memory,
+    drain_memory,
+    restore_chat_history,
+)
+from aria.core.prompt import handle_request
+from aria.core.render import (
+    create_artifacts,
+    extract_renderable_items,
+    sources_footer,
+    strip_model_sources,
+)
+from aria.core.state import AppStateNotInitializedError, _state
+from aria.core.store.store import ConversationStore
+from aria.core.streaming import StreamAccumulator, stream_agent_response
+from aria.core.title import maybe_title_thread
+from aria.core.tracing import trace_session
+from aria.llm.memory import BackgroundFlushMemory
+
+
+@dataclass
+class _PendingTool:
+    name: str
+    label: str
+    arguments: dict[str, object]
+
+
+class ConversationEngine:
+    """Run conversation turns against the initialized runtime."""
+
+    def __init__(self, store: ConversationStore | None = None) -> None:
+        self._store = store
+        self._owns_store = store is not None
+        self._memories: dict[str, BackgroundFlushMemory] = {}
+        self._mcp_registry: McpRegistry | None = None
+        self._mcp_checked = False
+        self._mcp_config_error = False
+        self._mcp_lock = asyncio.Lock()
+
+    async def _mcp(self) -> McpRegistry | None:
+        """Return the shared MCP registry, connecting servers once per engine."""
+        async with self._mcp_lock:
+            if not self._mcp_checked:
+                try:
+                    servers = await asyncio.to_thread(load_servers, strict=True)
+                except (OSError, ValueError):
+                    logger.warning(
+                        "Could not read MCP configuration; integrations skipped"
+                    )
+                    self._mcp_config_error = True
+                    self._mcp_checked = True
+                    return None
+                if not servers:
+                    self._mcp_checked = True
+                    return None
+                registry = McpRegistry(servers)
+                self._mcp_registry = registry
+                try:
+                    await registry.connect_all()
+                    self._mcp_checked = True
+                finally:
+                    if not self._mcp_checked:
+                        self._mcp_registry = None
+                        await registry.close()
+            return self._mcp_registry
+
+    async def mcp_status(self) -> dict[str, McpStatus] | None:
+        """Read known server states without connecting; None means invalid config."""
+        servers = []
+        if not self._mcp_checked and self._mcp_registry is None:
+            try:
+                servers = await asyncio.to_thread(load_servers, strict=True)
+            except (OSError, ValueError):
+                return None
+        if self._mcp_config_error:
+            return None
+        if (registry := self._mcp_registry) is not None:
+            connected = set(registry.connected_names())
+            pending = McpStatus.UNAVAILABLE if self._mcp_checked else McpStatus.CHECKING
+            return {
+                name: McpStatus.CONNECTED if name in connected else pending
+                for name in registry.configured_names()
+            }
+        if self._mcp_checked:
+            return {}
+        return {server.name: McpStatus.NOT_CHECKED for server in servers}
+
+    @property
+    def store(self) -> ConversationStore:
+        if self._store is not None:
+            return self._store
+        if _state.store is None:
+            raise AppStateNotInitializedError("Conversation store is not initialized")
+        return _state.store
+
+    async def run_turn(self, request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        """Execute one turn, yielding events and persisting the result."""
+        workflow = _state.agents_workflow
+        if workflow is None:
+            raise AppStateNotInitializedError("Agent workflow is not initialized")
+        if not request.thread_id:
+            raise ValueError("TurnRequest.thread_id must be non-empty")
+
+        store = self.store
+        conversation = await asyncio.to_thread(
+            store.get_conversation, request.thread_id
+        )
+        if conversation is None:
+            user = await asyncio.to_thread(store.get_or_create_user, request.user_id)
+            conversation = await asyncio.to_thread(
+                store.create_conversation,
+                user.id,
+                conversation_id=request.thread_id,
+            )
+
+        if request.is_edit and request.edit_message_id:
+            await asyncio.to_thread(
+                store.delete_messages_after,
+                request.thread_id,
+                request.edit_message_id,
+            )
+            old_memory = self._memories.pop(request.thread_id, None)
+            await drain_memory(old_memory)
+
+        user_message = await asyncio.to_thread(
+            store.append_message,
+            request.thread_id,
+            "user",
+            request.text,
+        )
+        assistant_message = await asyncio.to_thread(
+            store.append_message,
+            request.thread_id,
+            "assistant",
+            "",
+        )
+
+        yield TurnStarted(
+            thread_id=request.thread_id,
+            user_message_id=user_message.id,
+            assistant_message_id=assistant_message.id,
+        )
+
+        mcp_token = set_current_registry(await self._mcp())
+        try:
+            prompt, prompt_meta = await handle_request(request)
+        except Exception as exc:
+            logger.bind(thread_id=request.thread_id).exception(
+                "Prompt construction failed"
+            )
+            await self._fail(request, assistant_message.id, "", str(exc))
+            yield TurnFailed(
+                thread_id=request.thread_id,
+                user_message=request.text,
+                error=str(exc),
+            )
+            return
+        finally:
+            reset_current_registry(mcp_token)
+
+        try:
+            if request.is_edit and request.edit_message_id:
+                memory = await _reset_memory_for_edit(request.thread_id, store)
+            else:
+                memory = self._memories.get(request.thread_id)
+                if memory is None:
+                    messages = await asyncio.to_thread(
+                        store.get_messages, request.thread_id
+                    )
+                    memory = (
+                        await restore_chat_history(request.thread_id, messages)
+                        if messages
+                        else create_memory(request.thread_id)
+                    )
+            self._memories[request.thread_id] = memory
+        except Exception as exc:
+            logger.bind(thread_id=request.thread_id).exception(
+                "Memory preparation failed"
+            )
+            await self._fail(request, assistant_message.id, "", str(exc))
+            yield TurnFailed(
+                thread_id=request.thread_id,
+                user_message=request.text,
+                error=str(exc),
+            )
+            return
+
+        accumulator = StreamAccumulator()
+        pending: dict[str, _PendingTool] = {}
+        token = current_thread_id.set(request.thread_id)
+        mcp_token = set_current_registry(await self._mcp())
+        try:
+            with trace_session(request.thread_id, request.user_id):
+                handler = workflow.run(
+                    user_msg=prompt,
+                    memory=memory,
+                    max_iterations=ChatConfig.max_iteration,
+                )
+                # One wall-clock budget for the whole agent stream; without
+                # it a hung model connection stalls the turn forever.
+                async with asyncio.timeout(ChatConfig.turn_timeout):
+                    async for event in stream_agent_response(handler, accumulator):
+                        if isinstance(event, ToolCallStarted):
+                            pending[event.tool_id] = _PendingTool(
+                                name=event.name,
+                                label=event.label,
+                                arguments=event.arguments,
+                            )
+                        elif isinstance(event, ToolCallFinished):
+                            started = pending.pop(event.tool_id, None)
+                            await asyncio.to_thread(
+                                store.add_tool_run,
+                                assistant_message.id,
+                                tool_id=event.tool_id or None,
+                                name=started.name if started else "tool",
+                                label=started.label if started else "",
+                                arguments=started.arguments if started else {},
+                                output=event.output,
+                                is_error=event.is_error,
+                            )
+                        yield event
+        except GeneratorExit:
+            # The consumer abandoned the stream (aclose): persist the partial
+            # answer best-effort. Never yield here; GeneratorExit propagates.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(
+                    self._fail(
+                        request,
+                        assistant_message.id,
+                        accumulator.answer_text,
+                        "abandoned",
+                    )
+                )
+            raise
+        except asyncio.CancelledError:
+            logger.bind(thread_id=request.thread_id).info("Turn cancelled")
+            # The shield keeps the partial-answer persist running even under a
+            # repeated cancellation; suppress absorbs that extra cancel so the
+            # failure event is still emitted before the original re-raise.
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(
+                    self._fail(
+                        request,
+                        assistant_message.id,
+                        accumulator.answer_text,
+                        "cancelled",
+                        cancelled=True,
+                    )
+                )
+            yield TurnFailed(
+                thread_id=request.thread_id,
+                user_message=request.text,
+                error="cancelled",
+                cancelled=True,
+            )
+            raise
+        except TimeoutError:
+            logger.bind(thread_id=request.thread_id).warning(
+                f"Turn timed out after {ChatConfig.turn_timeout}s"
+            )
+            await self._fail(
+                request, assistant_message.id, accumulator.answer_text, "timeout"
+            )
+            yield TurnFailed(
+                thread_id=request.thread_id,
+                user_message=request.text,
+                error="timeout",
+            )
+            return
+        except Exception as exc:
+            logger.bind(thread_id=request.thread_id).exception("Turn failed")
+            await self._fail(
+                request, assistant_message.id, accumulator.answer_text, str(exc)
+            )
+            yield TurnFailed(
+                thread_id=request.thread_id,
+                user_message=request.text,
+                error=str(exc),
+            )
+            return
+        finally:
+            current_thread_id.reset(token)
+            reset_current_registry(mcp_token)
+
+        clean_text = strip_model_sources(accumulator.answer_text)
+        paths, refs = extract_renderable_items(clean_text)
+        try:
+            artifacts, citation_names = await create_artifacts(paths, refs)
+        except Exception:
+            logger.bind(thread_id=request.thread_id).warning(
+                "Artifact/citation processing failed"
+            )
+            artifacts, citation_names = [], []
+        final_text = clean_text + sources_footer(citation_names)
+
+        for artifact in artifacts:
+            try:
+                await asyncio.to_thread(
+                    store.add_artifact,
+                    assistant_message.id,
+                    kind=artifact.kind,
+                    name=artifact.name,
+                    path=artifact.path,
+                    url=artifact.url,
+                    mime=artifact.mime,
+                    size=artifact.size,
+                )
+            except Exception:
+                logger.bind(
+                    thread_id=request.thread_id, artifact=artifact.name
+                ).warning("Failed to persist artifact", exc_info=True)
+
+        metadata = {
+            "tools_called": accumulator.tools_called,
+            "has_thinking": accumulator.has_thinking,
+            **prompt_meta,
+        }
+        await asyncio.to_thread(
+            store.update_message,
+            assistant_message.id,
+            content=final_text,
+            metadata=metadata,
+        )
+
+        for artifact in artifacts:
+            yield ArtifactCreated(artifact)
+
+        yield TurnFinished(
+            thread_id=request.thread_id,
+            assistant_message_id=assistant_message.id,
+            answer_text=final_text,
+            tools_called=tuple(accumulator.tools_called),
+            has_thinking=accumulator.has_thinking,
+            metadata=metadata,
+        )
+
+        if conversation.title == "Untitled":
+            title = await maybe_title_thread(
+                request.thread_id,
+                request.text,
+                accumulator.answer_text,
+                store,
+            )
+            if title:
+                yield ThreadRenamed(thread_id=request.thread_id, title=title)
+
+    async def _fail(
+        self,
+        request: TurnRequest,
+        assistant_message_id: str,
+        partial: str,
+        error: str,
+        *,
+        cancelled: bool = False,
+    ) -> None:
+        metadata = {"error": error, "cancelled": cancelled}
+        try:
+            await asyncio.to_thread(
+                self.store.update_message,
+                assistant_message_id,
+                content=partial,
+                metadata=metadata,
+            )
+        except Exception:
+            logger.warning("Failed to persist failed turn", exc_info=True)
+
+    async def delete(self, thread_id: str) -> None:
+        """Delete a thread, its persisted data, and its memory state."""
+        memory = self._memories.pop(thread_id, None)
+        await drain_memory(memory)
+        if _state.vector_db is not None:
+            try:
+                await asyncio.to_thread(_state.vector_db.delete_collection, thread_id)
+            except Exception:
+                # Best-effort cleanup: any failure (not just a missing
+                # collection) must not block the store delete below.
+                logger.bind(thread_id=thread_id).debug(
+                    "Vector collection cleanup failed", exc_info=True
+                )
+        if self._store is not None:
+            await asyncio.to_thread(self._store.delete_conversation, thread_id)
+
+    async def close(self) -> None:
+        """Drain memory flushes, close MCP sessions, dispose an owned store."""
+        for memory in list(self._memories.values()):
+            await drain_memory(memory)
+        self._memories.clear()
+        if self._mcp_registry is not None:
+            await self._mcp_registry.close()
+            self._mcp_registry = None
+        if self._owns_store and self._store is not None:
+            await asyncio.to_thread(self._store.dispose)

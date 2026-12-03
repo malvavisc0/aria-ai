@@ -1,10 +1,10 @@
 """vLLM inference server manager.
 
-Manages the vLLM chat process required by the Aria web UI:
+Manages the vLLM chat process required by the Aria API:
   - Chat server (port 9090): ``python -m vllm.entrypoints.openai.api_server``
 
 Process state is persisted to ``data/vllm_servers.json`` so the manager
-can track servers started by other processes (e.g. CLI to GUI).
+can track servers started by other processes (e.g. CLI to API).
 
 Example:
     ```python
@@ -12,7 +12,7 @@ Example:
 
     manager = VllmServerManager()
     manager.start_all()   # starts chat, waits for /health
-    # ... run Chainlit ...
+    # ... run the API ...
     manager.stop_all()    # graceful shutdown
     ```
 """
@@ -45,7 +45,7 @@ class VllmServerManager(_VllmCommandMixin):
     ``python -m vllm.entrypoints.openai.api_server`` with model-specific flags.
 
     Process state is persisted to ``data/vllm_servers.json`` so the manager
-    can track servers started by other processes (e.g. CLI to GUI).
+    can track servers started by other processes (e.g. CLI to API).
 
     Args:
         host: Host address for all servers.
@@ -54,7 +54,7 @@ class VllmServerManager(_VllmCommandMixin):
         ```python
         manager = VllmServerManager()
         manager.start_all()
-        # ... run Chainlit ...
+        # ... run the API ...
         manager.stop_all()
         ```
     """
@@ -426,7 +426,7 @@ class VllmServerManager(_VllmCommandMixin):
             timeout: Maximum seconds to wait for graceful shutdown per process.
             skip_vllm: If True, clear PID tracking without killing the
                 vLLM processes. The processes will keep running as orphans.
-                Useful for rapid web UI restarts without model reload.
+                Useful for rapid API restarts without model reload.
         """
         if skip_vllm:
             logger.info("Skipping vLLM shutdown — processes will keep running")

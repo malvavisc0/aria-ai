@@ -9,12 +9,12 @@ import chromadb
 import pytest
 
 from aria.config.api import KnowledgeHub
+from aria.core.state import _state
 from aria.server.knowledge_hub import (
     KnowledgeHubIndexer,
     _chunk_id,
     _merge_small,
 )
-from aria.web.state import _state
 
 _DIM = 64
 

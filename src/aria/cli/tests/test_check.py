@@ -1,6 +1,6 @@
 """Tests for check CLI commands (preflight and instructions)."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from typer.testing import CliRunner
 
@@ -12,9 +12,8 @@ runner = CliRunner()
 class TestCheckPreflight:
     """Test the ``aria check preflight`` subcommand."""
 
-    @patch("aria.cli.get_db_session")
     @patch("aria.preflight.run_preflight_checks")
-    def test_preflight_runs_all_checks(self, mock_run, mock_db):
+    def test_preflight_runs_all_checks(self, mock_run):
         """Should call run_preflight_checks and display results."""
         from aria.preflight import CheckResult, PreflightResult
 
@@ -29,18 +28,12 @@ class TestCheckPreflight:
                 ),
             ],
         )
-        mock_ctx = MagicMock()
-        mock_db.return_value.__enter__ = MagicMock(return_value=mock_ctx)
-        mock_db.return_value.__exit__ = MagicMock(return_value=False)
-        mock_ctx.execute.return_value = None
-
         result = runner.invoke(app, ["preflight"])
         assert result.exit_code == 0
         mock_run.assert_called_once()
 
-    @patch("aria.cli.get_db_session")
     @patch("aria.preflight.run_preflight_checks")
-    def test_preflight_exits_1_on_failure(self, mock_run, mock_db):
+    def test_preflight_exits_1_on_failure(self, mock_run):
         """Should exit with code 1 when any check fails."""
         from aria.preflight import CheckResult, PreflightResult
 
@@ -56,11 +49,6 @@ class TestCheckPreflight:
                 ),
             ],
         )
-        mock_ctx = MagicMock()
-        mock_db.return_value.__enter__ = MagicMock(return_value=mock_ctx)
-        mock_db.return_value.__exit__ = MagicMock(return_value=False)
-        mock_ctx.execute.return_value = None
-
         result = runner.invoke(app, ["preflight"])
         assert result.exit_code == 1
 

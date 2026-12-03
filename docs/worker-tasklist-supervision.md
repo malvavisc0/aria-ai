@@ -1,3 +1,11 @@
+# Worker Tasklist & Supervision
+
+> **Historical design note (2026-12-02):** The Chainlit `TaskList` adapter and
+> the `aria/web` implementation were removed with the web UI. The UI-agnostic
+> supervision core (`aria/supervision`, `WorkerView`, `watch_worker`) remains
+> and feeds the TUI Tasks panel. The Chainlit-specific sections below are kept
+> for historical reference only.
+
 # Plan — Worker TaskList Supervision
 
 **Date:** 2026-08-14 · **Status:** proposed, revised 2026-08-15 · **Scope:** `worker spawn` now **requires** `steps` and always creates a plan; the worker's plan renders live as a Chainlit `TaskList`, and Aria supervises execution without coupling the tracking logic to the web UI (future CLI reuse). No backward compatibility for unsupervised spawns.

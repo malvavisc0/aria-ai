@@ -2,7 +2,7 @@
 
 Provides subcommands under ``aria check``:
 
-- ``aria check preflight`` — verify all prerequisites for running the web UI
+- ``aria check preflight`` — verify all prerequisites for running the runtime
 - ``aria check instructions`` — display the full system prompt for each agent
 
 Example:
@@ -145,7 +145,7 @@ def _print_summary_panel(total_passed: int, total_failed: int, hints: list):
 
 @app.command("preflight")
 def preflight():
-    """Verify all prerequisites for running the Aria web UI.
+    """Verify all prerequisites for running the Aria runtime.
 
     Performs comprehensive preflight checks:
     1. Required environment variables are set
@@ -166,7 +166,7 @@ def preflight():
     """
     from sqlalchemy import text
 
-    from aria.cli import get_db_session
+    from aria.core.store.store import ConversationStore
     from aria.preflight import CheckResult, run_preflight_checks
 
     _print_check_header()
@@ -177,11 +177,15 @@ def preflight():
     # Database check (add to storage category)
     db_check = CheckResult(name="Database", passed=True, category="storage")
     try:
-        with get_db_session() as session:
-            session.execute(text("SELECT 1"))
-            session.execute(text("CREATE TABLE IF NOT EXISTS health (id int)"))
-            session.execute(text("DROP TABLE health"))
-            db_check.details = "connection healthy (writable)"
+        store = ConversationStore()
+        store.initialize()
+        with store.engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+            connection.execute(text("CREATE TABLE IF NOT EXISTS health (id int)"))
+            connection.execute(text("DROP TABLE health"))
+            connection.commit()
+        store.dispose()
+        db_check.details = "connection healthy (writable)"
     except Exception:
         db_check.passed = False
         db_check.error = "connection failed"

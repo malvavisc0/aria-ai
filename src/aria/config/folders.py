@@ -11,7 +11,7 @@ is::
     ├── logs/        all runtime logs (debug, tool-calls, vllm, processes, workers)
     ├── models/      downloaded model files
     ├── db/          sqlite, chromadb
-    ├── storage/     local file storage (Chainlit elements)
+    ├── storage/     local file storage for worker/tool outputs
     ├── workers/     worker agent state
     └── ...
 
@@ -73,7 +73,7 @@ LOG_FORMAT = "{time:YYYY-MM-DD HH:mm:ss} - {level} - {name}.{function} : {messag
 
 
 class Storage:
-    """Local file storage for Chainlit elements."""
+    """Local file storage for worker/tool outputs."""
 
     path = _ARIA_HOME / "storage"
 

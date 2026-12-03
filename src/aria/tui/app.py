@@ -1,0 +1,787 @@
+"""Clean, answer-first Textual TUI for the Aria assistant."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterable
+from contextlib import aclosing
+from datetime import datetime
+from functools import partial
+from pathlib import Path
+
+from loguru import logger
+from textual import events, on
+from textual.app import App, ComposeResult, SystemCommand
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.content import Content
+from textual.screen import Screen
+from textual.timer import Timer
+from textual.widget import Widget
+from textual.widgets import (
+    Button,
+    Footer,
+    Input,
+    Label,
+    ListItem,
+    ListView,
+    Markdown,
+    Static,
+)
+
+from aria.config.services import Vllm
+from aria.core.attachments import process_attachments
+from aria.core.engine import ConversationEngine
+from aria.core.events import (
+    AnswerDelta,
+    ArtifactCreated,
+    ThinkingDelta,
+    ThreadRenamed,
+    ToolCallFinished,
+    ToolCallStarted,
+    TurnEvent,
+    TurnFailed,
+    TurnFinished,
+    TurnRequest,
+    WorkerUpdate,
+)
+from aria.core.state import get_state
+from aria.core.store.store import (
+    ArtifactRecord,
+    ConversationRecord,
+    ConversationStore,
+    MessageRecord,
+    ToolRunRecord,
+    UserRecord,
+)
+from aria.core.workers import worker_ids
+from aria.supervision.snapshot import load_worker_view
+from aria.tui.capabilities import CapabilitiesScreen
+from aria.tui.theme import NOTEBOOK_CSS, NOTEBOOK_DARK, NOTEBOOK_LIGHT
+from aria.tui.transcript import EvidenceScreen, TurnAnswer
+
+_STARTERS = (
+    ("Research", "Write a cited brief", "Research this and cite the key claims: "),
+    ("Report", "Draft a document", "Draft a report with an executive summary on: "),
+    ("Review", "Prioritize findings", "Review this and prioritize the findings: "),
+    ("Experiment", "Test a hypothesis", "Design an experiment to test: "),
+)
+_COMPACT_WIDTH = 110
+
+
+def _attachments_from_text(text: str) -> list[str]:
+    found: list[str] = []
+    for token in text.split():
+        if not token.startswith("@") or len(token) < 2:
+            continue
+        candidate = Path(token[1:]).expanduser()
+        if candidate.is_file():
+            found.append(str(candidate))
+    return found
+
+
+class AriaTUI(App[None]):
+    """An answer-first notebook for the terminal."""
+
+    TITLE = "Aria"
+    CSS = NOTEBOOK_CSS
+
+    BINDINGS = [
+        Binding(
+            "ctrl+k", "command_palette", "Commands", key_display="^K", priority=True
+        ),
+        Binding("ctrl+b", "toggle_sidebar", "Threads", key_display="^B"),
+        Binding("ctrl+j", "inspect_evidence", "Evidence", key_display="^J"),
+        Binding("ctrl+o", "toggle_activity", "Activity", key_display="^O"),
+        Binding("ctrl+n", "new_thread", "New", key_display="^N"),
+        Binding("ctrl+q", "quit", "Quit", show=False),
+        Binding("ctrl+w", "refresh_tasks", "Tasks", show=False),
+        Binding("ctrl+c", "cancel_turn", "Cancel", priority=True),
+        Binding("delete", "delete_thread", "Delete thread", show=False),
+        Binding("escape", "close_threads", show=False),
+        Binding("pageup", "scroll_chat(-1)", show=False),
+        Binding("pagedown", "scroll_chat(1)", show=False),
+        Binding("ctrl+p", "command_palette", show=False),
+    ]
+
+    def __init__(
+        self,
+        engine: ConversationEngine,
+        store: ConversationStore,
+        user: UserRecord,
+        conversation: ConversationRecord,
+        *,
+        model: str | None = None,
+        remote: bool = False,
+    ) -> None:
+        super().__init__()
+        self.register_theme(NOTEBOOK_DARK)
+        self.register_theme(NOTEBOOK_LIGHT)
+        self.theme = NOTEBOOK_DARK.name
+        self.engine = engine
+        self.store = store
+        self.user = user
+        self.conversation = conversation
+        self._model = model
+        self._mode = "Remote" if remote else "Local"
+        self._thread_ids: list[str] = []
+        self._thread_titles: list[str] = []
+        self._pending_delete: str | None = None
+        self._turn_task: asyncio.Task[None] | None = None
+        self._active_answer: TurnAnswer | None = None
+        self._task_refresh: Timer | None = None
+
+    @property
+    def _notebook(self) -> Screen:
+        # Stream events can arrive while a modal is the active screen.
+        return self.screen_stack[0]
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="masthead"):
+            yield Label("A R I A", id="wordmark")
+            yield Label("/", id="mast-divider")
+            yield Label(
+                self.conversation.title, id="thread-title", markup=False
+            ).with_tooltip(self.conversation.title)
+            model = f"{self._mode} · {self._model}" if self._model else self._mode
+            yield Button(
+                Content.assemble(("◆ ", "bold"), model),
+                id="model",
+                classes="quiet-button",
+                tooltip=Content.assemble("Capabilities · ", model),
+            )
+        with Horizontal(id="body"):
+            with Vertical(id="main"):
+                with Vertical(id="reading"):
+                    yield VerticalScroll(Vertical(id="transcript"), id="chat")
+                    with Vertical(id="composer"):
+                        yield Static("@path  Attach a file", id="status", markup=False)
+                        with Horizontal(id="prompt-frame"):
+                            yield Label("›", id="prompt-mark")
+                            yield Input(
+                                placeholder="Ask Aria…", id="prompt", compact=True
+                            )
+                            yield Button("↵ Send", id="send", classes="quiet-button")
+                        yield Footer(show_command_palette=False, compact=True)
+            with Vertical(id="sidebar"):
+                with Horizontal(id="sidebar-heading"):
+                    yield Label("THREADS", classes="section")
+                    yield Button("Esc", id="close-threads", classes="quiet-button")
+                yield ListView(id="threads", initial_index=None)
+                with Vertical(id="task-section"):
+                    yield Label("TASKS", classes="section")
+                    yield Static("", id="tasks", markup=False)
+                yield Label("", id="thread-note", markup=False)
+
+    async def on_mount(self) -> None:
+        self._notebook.set_class(self.size.width < _COMPACT_WIDTH, "-compact")
+        self._notebook.query_one("#prompt", Input).focus()
+        self._task_refresh = self.set_interval(3, self._refresh_tasks, pause=True)
+        await self._refresh_threads()
+        await self._refresh_tasks()
+        await self._load_transcript()
+
+    def on_resize(self, event: events.Resize) -> None:
+        compact = event.size.width < _COMPACT_WIDTH
+        self._notebook.set_class(compact, "-compact")
+        if compact and self.focused and self.focused.id in {"threads", "close-threads"}:
+            self._notebook.query_one("#sidebar", Vertical).add_class("-open")
+
+    def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
+        """Extend the command palette, but only on the base notebook screen.
+
+        Modal screens (evidence, capabilities) keep Textual's default
+        commands so palette entries cannot reach behind the dialog.
+        """
+        yield from super().get_system_commands(screen)
+        if screen is not self._notebook:
+            return
+        yield SystemCommand(
+            "Capabilities",
+            "See this session's model, features, and integrations",
+            self.action_capabilities,
+        )
+        yield SystemCommand(
+            "New thread", "Start a clean notebook page", self.action_new_thread
+        )
+        yield SystemCommand(
+            "Threads", "Browse and resume a recent thread", self._focus_threads
+        )
+        yield SystemCommand(
+            "Evidence", "Inspect sources and artifacts", self.action_inspect_evidence
+        )
+        yield SystemCommand(
+            "Activity", "Expand or fold tool steps", self.action_toggle_activity
+        )
+        yield SystemCommand(
+            "Tasks",
+            "Refresh background work for this thread",
+            self.action_refresh_tasks,
+        )
+        for name, description, prompt in _STARTERS:
+            yield SystemCommand(name, description, partial(self._seed_prompt, prompt))
+
+    def _seed_prompt(self, text: str) -> None:
+        prompt = self._notebook.query_one("#prompt", Input)
+        prompt.value = text
+        prompt.focus()
+        prompt.cursor_position = len(text)
+
+    def _read_history(
+        self, thread_id: str
+    ) -> list[tuple[MessageRecord, list[ToolRunRecord], list[ArtifactRecord]]]:
+        return [
+            (
+                message,
+                self.store.get_tool_runs(message.id)
+                if message.role == "assistant"
+                else [],
+                self.store.get_artifacts(message.id)
+                if message.role == "assistant"
+                else [],
+            )
+            for message in self.store.get_messages(thread_id)
+        ]
+
+    async def _add_history(self) -> bool:
+        transcript = self._notebook.query_one("#transcript", Vertical)
+        history = await asyncio.to_thread(self._read_history, self.conversation.id)
+        follows_prompt = False
+        with self.batch_update():
+            for message, steps, artifacts in history:
+                error = message.metadata.get("error")
+                if not (message.content or error or steps or artifacts):
+                    continue
+                if message.role == "user":
+                    await self._add_prompt(message.content, message.created_at)
+                    follows_prompt = True
+                    continue
+                answer = TurnAnswer(
+                    self._turn_heading(
+                        "Aria", message.created_at, show_timestamp=not follows_prompt
+                    )
+                )
+                follows_prompt = False
+                await transcript.mount(answer)
+                if steps and message.metadata.get("has_thinking"):
+                    await answer.think()
+                for step in steps:
+                    await answer.finish_step(
+                        step.tool_id or "", step.label or step.name, error=step.is_error
+                    )
+                answer.artifacts.extend(artifacts)
+                if error:
+                    await self._show_turn_error(
+                        answer,
+                        str(error),
+                        cancelled=bool(message.metadata.get("cancelled")),
+                        partial=message.content,
+                    )
+                else:
+                    await answer.finish_answer(message.content)
+        return bool(transcript.children)
+
+    async def _load_transcript(self) -> None:
+        chat = self._notebook.query_one("#chat", VerticalScroll)
+        chat.anchor(False)
+        if await self._add_history():
+            chat.scroll_end(animate=False)
+        else:
+            chat.scroll_home(animate=False)
+            await self._add_welcome()
+
+    async def _add_welcome(self) -> None:
+        starters = [
+            Button(
+                Content.assemble((f"{name:<12} ", "bold"), description),
+                id=f"starter-{index}",
+                classes="quiet-button starter",
+            )
+            for index, (name, description, _) in enumerate(_STARTERS)
+        ]
+        welcome = Vertical(
+            Label("◆  ARIA NOTEBOOK", id="welcome-kicker"),
+            Label("What are we working on?", id="welcome-title"),
+            Label("Ask a question or start from a template.", id="welcome-description"),
+            Horizontal(*starters[:2], classes="starter-group"),
+            Horizontal(*starters[2:], classes="starter-group -second"),
+            id="welcome",
+        )
+        await self._notebook.query_one("#transcript", Vertical).mount(welcome)
+
+    @staticmethod
+    def _turn_heading(
+        role: str, created_at: str | None = None, *, show_timestamp: bool = True
+    ) -> Horizontal:
+        is_aria = role == "Aria"
+        labels = [
+            Label(
+                "◆  Aria" if is_aria else role,
+                classes="role role-aria" if is_aria else "role",
+            )
+        ]
+        if show_timestamp:
+            timestamp = (
+                datetime.fromisoformat(created_at) if created_at else datetime.now()
+            )
+            labels.append(
+                Label(timestamp.astimezone().strftime("%H:%M"), classes="timestamp")
+            )
+        return Horizontal(*labels, classes="turn-heading")
+
+    async def _add_prompt(self, text: str, created_at: str | None = None) -> None:
+        await self._notebook.query_one("#transcript", Vertical).mount(
+            Vertical(
+                self._turn_heading("You", created_at),
+                Static(text, classes="prompt-text", markup=False),
+                classes="message user-message",
+            )
+        )
+
+    @staticmethod
+    async def _show_turn_error(
+        answer: TurnAnswer,
+        error: str,
+        *,
+        cancelled: bool = False,
+        partial: str | None = None,
+    ) -> None:
+        await answer.finish_answer(
+            answer.answer.source if partial is None else partial, interrupted=True
+        )
+        text = "Turn cancelled" if cancelled else f"Turn failed · {error}"
+        if answer.answer.source:
+            text += " · Partial answer kept"
+        await answer.mount(Static(f"✗  {text}", classes="event error", markup=False))
+
+    def _set_status(
+        self, text: str = "@path  Attach a file", *, error: bool = False
+    ) -> None:
+        status = self._notebook.query_one("#status", Static)
+        status.update(text)
+        status.set_class(text.startswith("◌") and not error, "-busy")
+        status.set_class(error, "-error")
+
+    def _confirm_delete(self, thread_id: str | None = None) -> None:
+        self._pending_delete = thread_id
+        note = self._notebook.query_one("#thread-note", Label)
+        note.update("Delete again to confirm")
+        note.display = thread_id is not None
+
+    @property
+    def _turn_active(self) -> bool:
+        return self._turn_task is not None and not self._turn_task.done()
+
+    def _update_title(self, title: str) -> None:
+        label = self._notebook.query_one("#thread-title", Label)
+        label.update(title)
+        label.tooltip = title
+
+    async def _refresh_threads(self) -> None:
+        list_view = self._notebook.query_one("#threads", ListView)
+        conversations = await asyncio.to_thread(
+            self.store.list_conversations, self.user.id, limit=30
+        )
+        self._thread_ids = [conversation.id for conversation in conversations]
+        self._thread_titles = [conversation.title for conversation in conversations]
+        await list_view.clear()
+        await list_view.extend(
+            ListItem(
+                Horizontal(
+                    Label(
+                        "▎" if record.id == self.conversation.id else "",
+                        classes="thread-marker",
+                    ),
+                    Label(record.title, classes="thread-name", markup=False),
+                    classes="turn-heading",
+                ).with_tooltip(record.title),
+                classes="-current" if record.id == self.conversation.id else None,
+            )
+            for record in conversations
+        )
+        if self.conversation.id in self._thread_ids:
+            list_view.index = self._thread_ids.index(self.conversation.id)
+
+    async def action_delete_thread(self) -> None:
+        """Delete the sidebar-highlighted thread (DEL twice to confirm)."""
+        if self._turn_active:
+            self._set_status("Cancel the current turn before deleting a thread.")
+            return
+        list_view = self._notebook.query_one("#threads", ListView)
+        index = list_view.index
+        if index is None or not (0 <= index < len(self._thread_ids)):
+            self._set_status("no thread selected in the sidebar")
+            return
+        thread_id = self._thread_ids[index]
+        title = (
+            self._thread_titles[index]
+            if index < len(self._thread_titles)
+            else thread_id[:8]
+        )
+        if self._pending_delete != thread_id:
+            self._confirm_delete(thread_id)
+            return
+        self._confirm_delete()
+        await self.engine.delete(thread_id)
+        if thread_id == self.conversation.id:
+            conversation = await asyncio.to_thread(
+                self.store.create_conversation, self.user.id
+            )
+            await self._show_thread(conversation)
+        else:
+            await self._refresh_threads()
+        self._set_status(f"deleted '{title}'")
+
+    @staticmethod
+    def _task_lines(thread_id: str) -> list[str]:
+        lines: list[str] = []
+        for worker_id in worker_ids(thread_id):
+            view = load_worker_view(worker_id)
+            if view is None:
+                lines.append(f"{worker_id} · unavailable")
+                continue
+            done = sum(1 for step in view.steps if step.status == "completed")
+            lines.append(f"◌ {done}/{len(view.steps)} · {view.task or worker_id}")
+        return lines
+
+    async def _refresh_tasks(self) -> bool:
+        thread_id = self.conversation.id
+        lines = await asyncio.to_thread(self._task_lines, thread_id)
+        if thread_id != self.conversation.id:
+            return False
+        self._notebook.query_one("#task-section", Vertical).display = bool(lines)
+        self._notebook.query_one("#tasks", Static).update("\n".join(lines))
+        if self._task_refresh is not None:
+            if lines:
+                self._task_refresh.resume()
+            else:
+                self._task_refresh.pause()
+        return bool(lines)
+
+    async def _switch_thread(self, thread_id: str) -> None:
+        if thread_id == self.conversation.id:
+            self.action_close_threads()
+            return
+        if self._turn_active:
+            self._set_status("Wait for the current turn before switching threads.")
+            return
+        conversation = await asyncio.to_thread(self.store.get_conversation, thread_id)
+        if conversation is None:
+            self._set_status(f"thread not found: {thread_id}")
+            return
+        await self._show_thread(conversation)
+
+    async def _show_thread(self, conversation: ConversationRecord) -> None:
+        self.conversation = conversation
+        self._confirm_delete()
+        self._update_title(conversation.title)
+        self._set_status()
+        await self._notebook.query_one("#transcript", Vertical).remove_children()
+        await self._load_transcript()
+        await self._refresh_threads()
+        await self._refresh_tasks()
+        self.action_close_threads()
+
+    async def on_list_view_selected(self, event: ListView.Selected) -> None:
+        index = event.index
+        if 0 <= index < len(self._thread_ids):
+            await self._switch_thread(self._thread_ids[index])
+
+    def on_list_view_highlighted(self, event: ListView.Highlighted) -> None:
+        index = event.list_view.index
+        if self._pending_delete and (
+            index is None
+            or index >= len(self._thread_ids)
+            or self._pending_delete != self._thread_ids[index]
+        ):
+            self._confirm_delete()
+
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
+        text = event.value.strip()
+        if not text:
+            return
+        if self._turn_active:
+            self._set_status("A turn is running. Your draft is kept.")
+            return
+        event.input.value = ""
+        if text.startswith("/"):
+            await self._handle_command(text)
+            return
+
+        await self._notebook.query("#welcome").remove()
+        self._notebook.query_one("#chat", VerticalScroll).anchor()
+        await self._add_prompt(text)
+        answer = TurnAnswer(self._turn_heading("Aria", show_timestamp=False), live=True)
+        await self._notebook.query_one("#transcript", Vertical).mount(answer)
+        self._active_answer = answer
+        self._turn_task = asyncio.create_task(self._run_turn(text, answer))
+        self._set_status("◌  Starting turn · Ctrl+C to cancel")
+        self.refresh_bindings()
+
+    @on(Button.Pressed, "#send")
+    async def _send(self) -> None:
+        prompt = self._notebook.query_one("#prompt", Input)
+        prompt.focus()
+        await prompt.action_submit()
+
+    @on(Button.Pressed, ".starter")
+    def _pick_starter(self, event: Button.Pressed) -> None:
+        assert event.button.id is not None
+        index = int(event.button.id.rsplit("-", 1)[1])
+        self._seed_prompt(_STARTERS[index][2])
+
+    @on(Button.Pressed, "#model")
+    def action_capabilities(self) -> None:
+        if self.screen is self._notebook:
+            self.push_screen(CapabilitiesScreen(self.engine))
+
+    @on(Button.Pressed, ".evidence-button")
+    def _inspect_answer(self, event: Button.Pressed) -> None:
+        self.push_screen(
+            EvidenceScreen(event.button.query_ancestor(TurnAnswer).artifacts)
+        )
+
+    async def on_markdown_link_clicked(self, event: Markdown.LinkClicked) -> None:
+        """Dispatch an answer's links by scheme.
+
+        ``aria-citation:`` anchors open the evidence screen focused on the
+        numbered source, web links go to the platform browser, and markdown
+        anchors scroll the answer in place.
+        """
+        answer = event.markdown.query_ancestor(TurnAnswer)
+        if event.href.startswith("aria-citation:"):
+            number = event.href.removeprefix("aria-citation:")
+            if number.isascii() and number.isdecimal() and len(number) < 4:
+                index = int(number) - 1
+                if 0 <= index < len(answer.sources):
+                    self.push_screen(EvidenceScreen(answer.artifacts, selected=index))
+        elif event.href.startswith(("https://", "http://")):
+            await asyncio.to_thread(self.open_url, event.href)
+        elif event.href.startswith("#"):
+            event.markdown.goto_anchor(event.href[1:])
+
+    async def _handle_command(self, text: str) -> None:
+        command, _, _ = text.partition(" ")
+        command = command.lower()
+        if command in {"/quit", "/exit"}:
+            await self.action_quit()
+            return
+        if command == "/help":
+            self.action_command_palette()
+            return
+        if command == "/new":
+            await self.action_new_thread()
+            return
+        if command == "/threads":
+            self._focus_threads()
+            return
+        if command == "/tasks":
+            await self.action_refresh_tasks()
+            return
+        self._set_status(f"unknown command: {command}")
+
+    async def _run_turn(self, text: str, answer: TurnAnswer) -> None:
+        thread_id = self.conversation.id
+        try:
+            attachments = await asyncio.to_thread(_attachments_from_text, text)
+            processed, images = await asyncio.to_thread(
+                process_attachments, tuple(attachments), thread_id
+            )
+            request = TurnRequest(
+                thread_id=thread_id,
+                user_id=self.user.identifier,
+                text=text,
+                attachment_paths=tuple(processed),
+                image_data=tuple(images),
+            )
+            async with aclosing(self.engine.run_turn(request)) as stream:
+                async for event in stream:
+                    await self._handle_event(event, answer)
+        except asyncio.CancelledError:
+            if not answer.finished:
+                await self._show_turn_error(answer, "cancelled", cancelled=True)
+                self._set_status("Turn cancelled")
+            raise
+        except Exception as exc:
+            logger.bind(thread_id=thread_id).opt(exception=True).error("turn failed")
+            self._set_status("Turn failed", error=True)
+            await self._show_turn_error(answer, str(exc))
+        finally:
+            self._active_answer = None
+            self._turn_task = None
+            self.refresh_bindings()
+            await self._refresh_tasks()
+
+    async def _handle_event(self, event: TurnEvent, answer: TurnAnswer) -> None:
+        if isinstance(event, ThinkingDelta):
+            await answer.think()
+            self._set_status("◌  Thinking · Ctrl+C to cancel")
+        elif isinstance(event, AnswerDelta):
+            self._set_status("◌  Writing · Ctrl+C to cancel")
+            await answer.answer.append(event.text)
+        elif isinstance(event, ToolCallStarted):
+            label = event.label or event.name
+            self._set_status(f"◌  {label}")
+            await answer.start_step(event.tool_id, label)
+        elif isinstance(event, ToolCallFinished):
+            await answer.finish_step(
+                event.tool_id, event.tool_id or "Tool", error=event.is_error
+            )
+            self._set_status("◌  Working · Ctrl+C to cancel")
+        elif isinstance(event, ArtifactCreated):
+            answer.artifacts.append(event.artifact)
+        elif isinstance(event, WorkerUpdate):
+            await self._refresh_tasks()
+        elif isinstance(event, ThreadRenamed):
+            self._update_title(event.title)
+            await self._refresh_threads()
+        elif isinstance(event, TurnFinished):
+            await answer.finish_answer(event.answer_text)
+            self._active_answer = None
+            self._set_status()
+            self.refresh_bindings()
+            await self._refresh_threads()
+        elif isinstance(event, TurnFailed):
+            self._active_answer = None
+            self._set_status(
+                "Turn cancelled" if event.cancelled else "Turn failed", error=True
+            )
+            await self._show_turn_error(answer, event.error, cancelled=event.cancelled)
+
+    def _nearby_answer(self, selector: str) -> TurnAnswer | None:
+        chat = self._notebook.query_one("#chat", VerticalScroll)
+        # A focused disclosure wins. Otherwise prefer the last applicable turn in view.
+        widgets = [
+            widget
+            for widget in chat.query(selector)
+            if widget.display
+            and isinstance(widget.parent, Widget)
+            and widget.parent.display
+        ]
+        focused = self.focused
+        visible = [
+            widget for widget in widgets if chat.content_region.overlaps(widget.region)
+        ]
+        if focused in widgets and isinstance(focused, Widget):
+            return focused.query_ancestor(TurnAnswer)
+        candidates = visible or widgets
+        return candidates[-1].query_ancestor(TurnAnswer) if candidates else None
+
+    def action_inspect_evidence(self) -> None:
+        if self.screen is not self._notebook:
+            return
+        answer = self._nearby_answer(".evidence-button")
+        if answer is not None and answer.artifacts:
+            self.push_screen(EvidenceScreen(answer.artifacts))
+        else:
+            self._set_status("No sources or artifacts in this thread yet.")
+
+    def action_toggle_activity(self) -> None:
+        if self.screen is not self._notebook:
+            return
+        answer = self._nearby_answer(".activity CollapsibleTitle")
+        if answer is not None:
+            answer.toggle_activity()
+        else:
+            self._set_status("No activity in this thread yet.")
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Enable key bindings from live UI state.
+
+        Cancel needs a running turn, delete needs the thread list focused,
+        and closing the sidebar needs the drawer open or the list focused.
+        """
+        if action == "cancel_turn":
+            return self._active_answer is not None
+        if action == "delete_thread":
+            return self.focused is not None and self.focused.id == "threads"
+        if action == "close_threads":
+            return self.screen is self._notebook and (
+                self._notebook.query_one("#sidebar", Vertical).has_class("-open")
+                or (self.focused is not None and self.focused.id == "threads")
+            )
+        return super().check_action(action, parameters)
+
+    def action_cancel_turn(self) -> None:
+        """Cancel the in-flight turn task, keeping any partial answer shown."""
+        if (
+            self._active_answer is not None
+            and self._turn_task is not None
+            and not self._turn_task.cancelling()
+        ):
+            self._turn_task.cancel()
+            self._set_status("Cancelling…")
+
+    async def action_new_thread(self) -> None:
+        if self._turn_active:
+            self._set_status("Cancel the current turn before starting a new thread.")
+            return
+        conversation = await asyncio.to_thread(
+            self.store.create_conversation, self.user.id
+        )
+        await self._show_thread(conversation)
+
+    def _focus_threads(self) -> None:
+        sidebar = self._notebook.query_one("#sidebar", Vertical)
+        sidebar.remove_class("-hidden")
+        sidebar.add_class("-open")
+        self._notebook.query_one("#threads", ListView).focus()
+
+    @on(Button.Pressed, "#close-threads")
+    def action_close_threads(self) -> None:
+        self._notebook.query_one("#sidebar", Vertical).remove_class("-open")
+        if self._pending_delete is not None:
+            self._confirm_delete()
+        self._notebook.query_one("#prompt", Input).focus()
+
+    def action_toggle_sidebar(self) -> None:
+        sidebar = self._notebook.query_one("#sidebar", Vertical)
+        if self._notebook.has_class("-compact"):
+            if sidebar.has_class("-open"):
+                self.action_close_threads()
+            else:
+                self._focus_threads()
+        elif sidebar.has_class("-hidden"):
+            self._focus_threads()
+        else:
+            sidebar.add_class("-hidden")
+            self.action_close_threads()
+
+    def action_scroll_chat(self, direction: int) -> None:
+        chat = self._notebook.query_one("#chat", VerticalScroll)
+        if direction < 0:
+            chat.scroll_page_up(animate=False)
+        else:
+            chat.scroll_page_down(animate=False)
+
+    async def action_refresh_tasks(self) -> None:
+        if await self._refresh_tasks():
+            self._focus_threads()
+        else:
+            self._set_status("No active tasks in this thread.")
+
+    async def action_quit(self) -> None:
+        task = self._turn_task
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await super().action_quit()
+
+
+async def run_tui(
+    engine: ConversationEngine,
+    store: ConversationStore,
+    user: UserRecord,
+    conversation: ConversationRecord,
+) -> None:
+    """Run the TUI until the user quits."""
+    state = get_state()
+    app = AriaTUI(
+        engine,
+        store,
+        user,
+        conversation,
+        model=state.llm.model if state.llm else None,
+        remote=Vllm.remote,
+    )
+    await app.run_async()

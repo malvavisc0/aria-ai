@@ -163,6 +163,14 @@ class BackgroundFlushMemory:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._memory, name)
 
+    def estimate_token_count(self, message: ChatMessage) -> int:
+        """Return the budget cost of *message* from the wrapped memory.
+
+        Exposes LlamaIndex ``Memory._estimate_token_count`` so callers (the
+        resume trim in ``aria.core.memory``) do not reach into privates.
+        """
+        return self._memory._estimate_token_count(message)
+
     # ---- async API (the only supported one) ----
 
     async def aput(self, message: ChatMessage) -> None:

@@ -1,10 +1,9 @@
-"""Shared server lifecycle orchestration for the CLI and GUI.
+"""Shared server lifecycle orchestration for the CLI and API.
 
-Keeps the Chainlit + vLLM startup and shutdown control flow in one place
-so ``aria.cli.server`` and ``aria.gui.windows.server_handlers`` cannot
-drift apart.  Presentation (Rich console output, Qt status-bar messages)
-is left to callers via an optional ``progress`` callback; this module
-only orchestrates and reports structured results.
+Keeps the API + vLLM startup and shutdown control flow in one place so
+``aria.cli.server`` and the API lifespan cannot drift apart. Presentation
+(Rich console output) is left to callers via an optional ``progress``
+callback; this module only orchestrates and reports structured results.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ class StepResult:
 
 @dataclass
 class StopResult:
-    """Outcome of a full server stop (web UI + vLLM)."""
+    """Outcome of a full server stop (API + vLLM)."""
 
     web_stopped: bool
     vllm_skipped: bool
@@ -245,8 +244,8 @@ def ensure_endpoint_reachable(progress: ProgressFn | None = None) -> StepResult:
     Remote mode: validate the configured endpoint (fail-fast).
     Local mode: require CUDA, start vLLM if unhealthy, wait for health.
 
-    The web UI adopts an already-healthy vLLM instead of restarting it
-    (see ``aria.web.lifecycle._init_vllm_servers``), so starting vLLM here
+    The API adopts an already-healthy vLLM instead of restarting it
+    (see ``aria.core.lifecycle._init_vllm_servers``), so starting vLLM here
     is the supported pattern — the same one the CLI uses.
     """
     from aria.config.api import Vllm as VllmConfig
@@ -261,7 +260,7 @@ def ensure_endpoint_reachable(progress: ProgressFn | None = None) -> StepResult:
 
 
 def ensure_vllm_running(progress: ProgressFn | None = None) -> StepResult:
-    """Start vLLM if not already running (safety net after web UI startup).
+    """Start vLLM if not already running (safety net after API startup).
 
     Remote mode: verify the remote endpoint is reachable.
     Local mode: if vLLM is already healthy, adopt it; otherwise start it.
@@ -301,7 +300,7 @@ def wait_for_web_health(
     *,
     process_alive: Callable[[], bool] | None = None,
 ) -> bool:
-    """Poll ``/health`` until the web UI returns 200 or *timeout* elapses.
+    """Poll ``/health`` until the API returns 200 or *timeout* elapses.
 
     Exits early if ``process_alive`` reports the subprocess has died.
     """
@@ -325,16 +324,15 @@ def stop_server(
     progress: ProgressFn | None = None,
     force: bool = False,
 ) -> StopResult:
-    """Stop the web UI, then vLLM (with orphan cleanup).
+    """Stop the API, then vLLM (with orphan cleanup).
 
     Refuses to stop while the knowledge hub is digesting documents (live
     digest lease) unless *force* is set — stopping mid-digest orphans the
     in-flight docling subprocess and loses the index-state flush.
 
-    Snapshots vLLM PIDs before stopping the web UI because the Chainlit
-    shutdown hook may clear the PID file during teardown. Always
-    attempts to stop vLLM — even if the web server was already dead, vLLM
-    may survive as an orphan.
+    Snapshots vLLM PIDs before stopping the API because the API shutdown
+    hook may clear the PID file during teardown. Always attempts to stop
+    vLLM — even if the API was already dead, vLLM may survive as an orphan.
     """
     from aria.config.api import Vllm as VllmConfig
     from aria.config.folders import Data as DataConfig
@@ -369,7 +367,7 @@ def stop_server(
             vllm._pids = live_pids
         vllm.stop_all()
 
-    # Detached child servers (voice, browser) can outlive the web UI's own
+    # Detached child servers (voice, browser) can outlive the API's own
     # teardown, so stop them here as an external safety net (same as vLLM).
     from aria.config.api import Lightpanda
     from aria.server.process_utils import stop_port_listeners

@@ -1,7 +1,7 @@
 """Server management module for the Aria application.
 
 This module provides:
-- ``ServerManager``: controls the Chainlit webserver lifecycle (start, stop, restart, status)
+- ``ServerManager``: controls the API service lifecycle (start, stop, restart, status)
 - ``VllmServerManager``: manages the vLLM inference process (chat)
 
 Example:

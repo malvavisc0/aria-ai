@@ -16,7 +16,7 @@ ARG BASE_IMAGE=vllm/vllm-openai:latest
 FROM ${BASE_IMAGE}
 
 LABEL org.opencontainers.image.source="https://github.com/malvavisc0/aria-ai"
-LABEL org.opencontainers.image.description="Aria — AI Assistant with web UI and local LLM support"
+LABEL org.opencontainers.image.description="Aria — local AI assistant with a terminal UI, CLI, and API"
 LABEL org.opencontainers.image.licenses="MIT"
 
 # ── Install Aria ──────────────────────────────────────────────────────────────
@@ -33,7 +33,7 @@ ENV ARIA_HOME=/app/data
 RUN mkdir -p /app/data
 WORKDIR /app
 
-# ── Expose Chainlit web UI port ───────────────────────────────────────────────
+# ── Expose the Aria API port ──────────────────────────────────────────────────
 EXPOSE 9876
 
 # ── Entrypoint ────────────────────────────────────────────────────────────────

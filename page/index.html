@@ -855,8 +855,8 @@
             <h1>An AI that lives on your hardware.</h1>
             <p class="hero-subtitle">
                 No cloud. No telemetry. Just a capable assistant built on 13
-                tool families (46 domain commands), a web UI, a CLI, and a
-                desktop app. Deploy via Docker, pip, or source — entirely
+                tool families (46 domain commands), a terminal UI, a CLI, and a
+                headless API. Deploy via Docker, pip, or source — entirely
                 under your control.
             </p>
             <p class="hero-meta">
@@ -868,14 +868,6 @@
                 </a>
                 <a href="#quickstart" class="btn btn-secondary">Get Started</a>
             </div>
-        </div>
-    </section>
-
-    <!-- Screenshot -->
-    <section class="screenshot-section">
-        <div class="screenshot-frame fade-in">
-            <img src="https://raw.githubusercontent.com/malvavisc0/aria-ai/refs/heads/master/screenshot.png"
-                alt="Aria web interface">
         </div>
     </section>
 
@@ -895,8 +887,8 @@
                 </div>
                 <div class="feature-cell">
                     <i data-lucide="monitor" class="icon"></i>
-                    <h3>Three Interfaces</h3>
-                    <p>Web UI via Chainlit, a full CLI for automation, or a native PySide6 desktop app with tray.</p>
+                    <h3>Terminal-first</h3>
+                    <p>A Textual TUI, a full CLI for automation, and a headless API for remote use.</p>
                 </div>
                 <div class="feature-cell">
                     <i data-lucide="cpu" class="icon"></i>
@@ -1086,14 +1078,13 @@
         <div class="container">
             <div class="section-header centered fade-in">
                 <h2>Get running</h2>
-                <p>Four ways to run — Docker, pip, source, or desktop. You'll be chatting in under a minute.</p>
+                <p>Three ways to run — source, PyPI, or Docker. You'll be chatting in under a minute.</p>
             </div>
             <div class="quickstart-wrapper fade-in">
                 <div class="tabs">
                     <button class="tab-btn active" onclick="switchTab(0)">Source</button>
                     <button class="tab-btn" onclick="switchTab(1)">PyPI</button>
                     <button class="tab-btn" onclick="switchTab(2)">Docker</button>
-                    <button class="tab-btn" onclick="switchTab(3)">Desktop</button>
                 </div>
                 <div class="tab-content">
                     <button class="copy-btn" onclick="copyTab(this)">Copy</button>
@@ -1102,14 +1093,16 @@
 <span class="cmd">git</span> clone <span class="str">git@github.com:malvavisc0/aria-ai.git</span>
 <span class="cmd">cd</span> aria-ai
 <span class="cmd">uv</span> sync
-<span class="cmd">aria</span> server run
-<span class="comment"># → http://localhost:9876</span></pre>
+<span class="cmd">aria</span> init
+<span class="cmd">aria</span> chat
+<span class="comment"># → terminal assistant</span></pre>
                     </div>
                     <div class="tab-pane" id="tab-1">
                         <pre><span class="comment"># Install from PyPI</span>
 <span class="cmd">pip</span> install <span class="str">aria-ai</span>
-<span class="cmd">aria</span> server run
-<span class="comment"># → http://localhost:9876</span></pre>
+<span class="cmd">aria</span> init
+<span class="cmd">aria</span> chat
+<span class="comment"># → terminal assistant</span></pre>
                     </div>
                     <div class="tab-pane" id="tab-2">
                         <pre><span class="comment"># GPU (NVIDIA / AMD)</span>
@@ -1123,13 +1116,7 @@
   <span class="flag">-v</span> ./data:/app/data \
   --env-file .env \
   <span class="str">ghcr.io/malvavisc0/aria-ai-lite:latest</span>
-<span class="comment"># → http://localhost:9876</span></pre>
-                    </div>
-                    <div class="tab-pane" id="tab-3">
-                        <pre><span class="comment"># Install with GUI support</span>
-<span class="cmd">pip</span> install <span class="str">aria-ai[gui]</span>
-<span class="cmd">aria-gui</span>
-<span class="comment"># → opens the Aria desktop UI</span></pre>
+<span class="comment"># → API on :9876 (curl /health)</span></pre>
                     </div>
                 </div>
             </div>
@@ -1148,7 +1135,7 @@
                 <div class="arch-node">
                     <i data-lucide="user" class="icon"></i>
                     <div class="label">User</div>
-                    <div class="sub">Web / CLI / GUI</div>
+                    <div class="sub">TUI / CLI / API</div>
                 </div>
                 <div class="arch-arrow">→</div>
                 <div class="arch-node">

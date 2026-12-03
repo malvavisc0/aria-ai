@@ -91,7 +91,11 @@ class Vllm:
     quantization: str | None = get_optional_env("ARIA_VLLM_QUANT", "") or None
     tensor_parallel_size: int = int(get_optional_env("ARIA_VLLM_TP_SIZE", "1"))
     dtype: str = get_optional_env("ARIA_VLLM_DTYPE", "auto")
-    kv_cache_dtype: str = get_optional_env("ARIA_VLLM_KV_CACHE_DTYPE", "auto")
+    # fp8 KV cache halves the cache footprint (≈1.5 GB saved at 32K on an
+    # 8B model) at negligible quality cost — the default since 0.5.0.
+    # Set ARIA_VLLM_KV_CACHE_DTYPE=auto to restore the old fp16 cache on
+    # hardware where fp8 KV is unsupported.
+    kv_cache_dtype: str = get_optional_env("ARIA_VLLM_KV_CACHE_DTYPE", "fp8")
     api_key: str = get_optional_env("ARIA_VLLM_API_KEY", "sk-aria")
     tool_call_parser: str = get_optional_env(
         "ARIA_VLLM_TOOL_CALL_PARSER", "qwen3_coder"

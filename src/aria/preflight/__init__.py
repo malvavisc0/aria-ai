@@ -1,7 +1,7 @@
-"""Preflight checks for the Aria web UI.
+"""Preflight checks for the Aria runtime.
 
 Verifies that all required dependencies are in place before starting
-the Chainlit web server:
+the Aria runtime:
   - Required environment variables are set
   - Data folder exists
   - vLLM is installed (Python package)
@@ -54,7 +54,7 @@ __all__ = [
 
 
 def run_preflight_checks() -> PreflightResult:
-    """Run all preflight checks required before starting the web UI.
+    """Run all preflight checks required before starting the runtime.
 
     Checks performed (all run before returning so every failure is reported):
         1. All required environment variables are set

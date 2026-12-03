@@ -1,0 +1,104 @@
+"""vLLM server helpers for the Aria runtime lifecycle."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import suppress
+from urllib.parse import urlsplit
+
+from loguru import logger
+
+from aria.config.api import Vllm as VllmConfig
+from aria.config.folders import Data as DataConfig
+from aria.config.models import Chat as ChatConfig
+from aria.core.state import _state
+from aria.llm import get_chat_llm
+
+
+async def _probe_remote_vllm(api_url: str, timeout: float = 10.0) -> bool:
+    """Best-effort health probe of a remote OpenAI-compatible endpoint.
+
+    vLLM exposes ``/health`` at the server root, while OpenAI-compatible
+    providers only expose ``{base}/models``. Accept either a 200 from the
+    root health endpoint or an authenticated 200 from the models endpoint.
+    """
+    # Lazy: httpx is only needed when remote mode is actually probed.
+    import httpx
+
+    parts = urlsplit(api_url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    base = api_url.rstrip("/")
+    candidates = [
+        (f"{origin}/health", {}),
+        (
+            f"{base}/models",
+            {"Authorization": f"Bearer {VllmConfig.api_key}"},
+        ),
+    ]
+    last_error: str | None = None
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            for url, headers in candidates:
+                try:
+                    resp = await client.get(url, headers=headers)
+                except Exception as exc:
+                    last_error = f"{url}: {exc}"
+                    continue
+                if resp.status_code == 200:
+                    logger.info(f"Remote vLLM endpoint reachable at {url}")
+                    return True
+                last_error = f"{url} answered HTTP {resp.status_code}"
+    except Exception as exc:
+        last_error = str(exc)
+    logger.warning(f"Remote vLLM health probe failed: {last_error}")
+    return False
+
+
+def _init_chat_llm() -> None:
+    """Initialize the chat LLM client (requires vLLM to be healthy)."""
+    _state.llm = get_chat_llm(
+        api_base=ChatConfig.api_url,
+        model=ChatConfig.model,
+        api_key=VllmConfig.api_key,
+    )
+
+
+async def _cancel_embed_task(embed_task: asyncio.Task[None]) -> None:
+    """Cancel the concurrent embeddings load and swallow its fallout.
+
+    The caller is already aborting startup; the embed result is worthless.
+    ``CancelledError`` from this specific task must not propagate (it would
+    look like an outer cancellation), so it is absorbed here deliberately.
+    """
+    embed_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await embed_task
+    if not embed_task.cancelled():
+        logger.debug(
+            f"Embeddings load ended with {embed_task.exception()!r}; "
+            "discarded during startup abort"
+        )
+
+
+def _consume_skip_vllm_sentinel() -> bool:
+    sentinel = DataConfig.path / "skip_vllm_shutdown"
+    if not sentinel.is_file():
+        return False
+    try:
+        sentinel.unlink()
+    except OSError:
+        pass
+    return True
+
+
+def _stop_vllm_servers(skip_vllm: bool) -> None:
+    if not _state.vllm_manager:
+        return
+    try:
+        _state.vllm_manager.stop_all(skip_vllm=skip_vllm)
+        if skip_vllm:
+            logger.info("vLLM servers left running (--skip-vllm)")
+        else:
+            logger.info("All vLLM servers stopped")
+    except Exception as exc:
+        logger.error(f"Error stopping vLLM servers: {exc}")

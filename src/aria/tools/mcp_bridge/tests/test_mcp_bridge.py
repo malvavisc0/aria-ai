@@ -2,19 +2,16 @@
 
 Covers the pure-logic branches of ``mcp_bridge``: the connected-server
 index, per-server tool enumeration, raw-dict ``call_tool`` forwarding, and
-the content-to-text mapping. The chainlit ``ClientSession`` is faked with
+the content-to-text mapping. The MCP ``ClientSession`` is faked with
 ``AsyncMock`` so no real MCP server or network is involved.
 """
 
 from __future__ import annotations
 
 import json
-import sys
-from types import ModuleType
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
-from chainlit.context import ChainlitContextException
 from mcp.types import (
     CallToolResult,
     ImageContent,
@@ -38,13 +35,6 @@ def _decode(result: str) -> dict:
     return json.loads(result)
 
 
-@pytest.fixture(autouse=True)
-def _chainlit_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    module = ModuleType("chainlit")
-    monkeypatch.setitem(sys.modules, "chainlit", module)
-    return module
-
-
 def _make_client(
     tools: list[Tool] | None = None, call_result: CallToolResult | None = None
 ):
@@ -61,14 +51,13 @@ def _make_tool(
 
 
 class TestListServers:
-    """``ax mcp list`` with no server arg — connected-server index."""
+    """``ax mcp list`` with no server arg — server index with connection state."""
 
     @pytest.mark.asyncio
     async def test_no_sessions_returns_empty_index(self, monkeypatch):
         monkeypatch.setattr(mcp_bridge, "_connected_sessions", lambda: None)
         data = _decode(await list_servers())["data"]
         assert data["servers"] == []
-        assert "No MCP servers" in data["hint"]
 
     @pytest.mark.asyncio
     async def test_empty_sessions_returns_empty_index(self, monkeypatch):
@@ -86,6 +75,7 @@ class TestListServers:
         assert len(data["servers"]) == 1
         entry = data["servers"][0]
         assert entry["server"] == "github"
+        assert entry["connected"] is True
         assert entry["tools"] == 2
 
     @pytest.mark.asyncio
@@ -94,7 +84,10 @@ class TestListServers:
         client.list_tools.side_effect = RuntimeError("boom")
         monkeypatch.setattr(mcp_bridge, "_connected_sessions", lambda: {"db": client})
         data = _decode(await list_servers())["data"]
-        assert data["servers"][0] == {"server": "db", "error": "boom"}
+        entry = data["servers"][0]
+        assert entry["server"] == "db"
+        assert entry["connected"] is True
+        assert entry["error"] == "boom"
 
 
 class TestListTools:
@@ -236,59 +229,33 @@ class TestContentToText:
 
 
 class TestResolveSession:
-    """``resolve_session`` — ``context.session.mcp_sessions`` lookup."""
+    """``resolve_session`` — connected-session lookup."""
 
-    @pytest.fixture
-    def _fake_mcp_sessions(self, monkeypatch, _chainlit_module):
-        session = MagicMock()
-        context = MagicMock()
-        context.session = session
-        monkeypatch.setattr(_chainlit_module, "context", context, raising=False)
-        return session
-
-    def test_no_sessions_returns_none(self, _fake_mcp_sessions):
-        _fake_mcp_sessions.mcp_sessions = None
+    def test_no_sessions_returns_none(self, monkeypatch):
+        monkeypatch.setattr(mcp_bridge, "_connected_sessions", lambda: None)
         assert resolve_session("any") is None
 
-    def test_missing_server_returns_none(self, _fake_mcp_sessions):
-        _fake_mcp_sessions.mcp_sessions = {"other": object()}
+    def test_missing_server_returns_none(self, monkeypatch):
+        monkeypatch.setattr(
+            mcp_bridge, "_connected_sessions", lambda: {"other": object()}
+        )
         assert resolve_session("missing") is None
 
-    def test_found_returns_session(self, _fake_mcp_sessions):
+    def test_found_returns_session(self, monkeypatch):
         session = object()
-        _fake_mcp_sessions.mcp_sessions = {"github": session}
+        monkeypatch.setattr(
+            mcp_bridge, "_connected_sessions", lambda: {"github": session}
+        )
         assert resolve_session("github") is session
 
-    def test_unwraps_mcp_session_wrapper(self, _fake_mcp_sessions):
-        from chainlit.session import McpSession
-        from mcp import ClientSession
-
-        client = AsyncMock(spec=ClientSession)
-        _fake_mcp_sessions.mcp_sessions = {
-            "github": McpSession(
-                name="github",
-                client=client,
-                task=MagicMock(),
-            )
-        }
-        assert resolve_session("github") is client
-
-    def test_case_insensitive_match(self, _fake_mcp_sessions):
+    def test_case_insensitive_match(self, monkeypatch):
         """The LLM is not trusted to reproduce the user's exact casing."""
         session = object()
-        _fake_mcp_sessions.mcp_sessions = {"Whatsapp": session}
+        monkeypatch.setattr(
+            mcp_bridge, "_connected_sessions", lambda: {"Whatsapp": session}
+        )
         assert resolve_session("whatsapp") is session
         assert resolve_session("WHATSAPP") is session
-
-    def test_no_chainlit_context_returns_none(self, monkeypatch, _chainlit_module):
-        """Outside a chainlit session (workers/CLI/tests) the lazy ``context``
-        proxy raises ``ChainlitContextException`` — degrade to None, not an
-        unhandled exception. This is the documented worker/CLI path.
-        """
-        context = MagicMock()
-        context.session.side_effect = ChainlitContextException
-        monkeypatch.setattr(_chainlit_module, "context", context, raising=False)
-        assert resolve_session("any") is None
 
 
 class TestConnectedServerNames:
@@ -309,9 +276,3 @@ class TestConnectedServerNames:
             lambda: {"github": object(), "db": object()},
         )
         assert sorted(connected_server_names()) == ["db", "github"]
-
-    def test_no_chainlit_context_returns_empty(self, monkeypatch, _chainlit_module):
-        context = MagicMock()
-        context.session.side_effect = ChainlitContextException
-        monkeypatch.setattr(_chainlit_module, "context", context, raising=False)
-        assert connected_server_names() == []

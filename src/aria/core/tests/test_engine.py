@@ -1,0 +1,432 @@
+"""Tests for the UI-agnostic conversation engine."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import nullcontext
+from typing import Any
+
+import pytest
+from llama_index.core.agent.workflow import (
+    AgentOutput,
+    AgentStream,
+    ToolCall,
+    ToolCallResult,
+)
+from llama_index.core.base.llms.types import ChatMessage, MessageRole
+from llama_index.core.tools.types import ToolOutput
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+
+from aria.core.engine import ConversationEngine
+from aria.core.events import (
+    AnswerDelta,
+    ToolCallFinished,
+    ToolCallStarted,
+    TurnFailed,
+    TurnFinished,
+    TurnRequest,
+    TurnStarted,
+)
+from aria.core.mcp import McpRegistry, McpServerConfig, McpStatus
+from aria.core.state import _state
+from aria.core.store.store import ConversationStore
+
+
+class FakeMemory:
+    async def drain(self) -> None:
+        return None
+
+
+class FakeHandler:
+    def __init__(self, events: list[Any], final: AgentOutput) -> None:
+        self._events = events
+        self._final = final
+
+    async def stream_events(self):
+        for event in self._events:
+            yield event
+
+    def __await__(self):
+        async def _result() -> AgentOutput:
+            return self._final
+
+        return _result().__await__()
+
+
+class ExplodingHandler:
+    """A handler whose stream raises mid-turn after yielding one delta."""
+
+    def __init__(self) -> None:
+        self.raised = False
+
+    async def stream_events(self):
+        yield AgentStream(
+            delta="partial", response="partial", current_agent_name="Aria"
+        )
+        self.raised = True
+        raise RuntimeError("model connection exploded")
+
+
+class CancellingHandler:
+    """A handler whose stream is cancelled mid-turn after yielding one delta."""
+
+    def __init__(self) -> None:
+        self.cancelled = False
+
+    async def stream_events(self):
+        yield AgentStream(
+            delta="partial", response="partial", current_agent_name="Aria"
+        )
+        self.cancelled = True
+        raise asyncio.CancelledError()
+
+
+class FakeWorkflow:
+    def __init__(self, handler: Any) -> None:
+        self.handler = handler
+        self.calls: list[dict[str, Any]] = []
+
+    def run(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        return self.handler
+
+
+def _make_store() -> tuple[ConversationStore, str, str]:
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    store = ConversationStore(engine=engine)
+    store.initialize()
+    user = store.create_user("local")
+    conversation = store.create_conversation(user.id, title="Test thread")
+    return store, user.id, conversation.id
+
+
+async def test_mcp_status_does_not_connect_and_reports_known_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    servers = [McpServerConfig("docs", "stdio"), McpServerConfig("calendar", "stdio")]
+    checking = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def fake_connect(_registry: McpRegistry) -> None:
+        checking.set()
+        await finish.wait()
+
+    monkeypatch.setattr("aria.core.engine.load_servers", lambda **_: servers)
+    monkeypatch.setattr(McpRegistry, "connect_all", fake_connect)
+    monkeypatch.setattr(
+        McpRegistry,
+        "connected_names",
+        lambda _registry: ["docs"] if finish.is_set() else [],
+    )
+    engine = ConversationEngine()
+
+    assert await asyncio.wait_for(engine.mcp_status(), timeout=3) == {
+        "docs": McpStatus.NOT_CHECKED,
+        "calendar": McpStatus.NOT_CHECKED,
+    }
+    assert not checking.is_set()
+
+    async with asyncio.TaskGroup() as group:
+        group.create_task(engine._mcp())
+        await asyncio.wait_for(checking.wait(), timeout=3)
+        assert await asyncio.wait_for(engine.mcp_status(), timeout=3) == {
+            "docs": McpStatus.CHECKING,
+            "calendar": McpStatus.CHECKING,
+        }
+        finish.set()
+
+    servers.clear()  # The snapshot now reflects the registry, not a changed config file.
+    assert await engine.mcp_status() == {
+        "docs": McpStatus.CONNECTED,
+        "calendar": McpStatus.UNAVAILABLE,
+    }
+    await engine.close()
+
+
+async def test_cancelled_mcp_startup_releases_registry_and_can_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entered = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def fake_first_connect(_registry: McpRegistry) -> None:
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def fake_close(_registry: McpRegistry) -> None:
+        closed.set()
+
+    monkeypatch.setattr(
+        "aria.core.engine.load_servers", lambda **_: [McpServerConfig("docs", "stdio")]
+    )
+    monkeypatch.setattr(McpRegistry, "connect_all", fake_first_connect)
+    monkeypatch.setattr(McpRegistry, "close", fake_close)
+    engine = ConversationEngine()
+    task = asyncio.create_task(engine._mcp())
+    await asyncio.wait_for(entered.wait(), timeout=3)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert closed.is_set()
+    assert await engine.mcp_status() == {"docs": McpStatus.NOT_CHECKED}
+
+    async def fake_retry(_registry: McpRegistry) -> None:
+        return None
+
+    monkeypatch.setattr(McpRegistry, "connect_all", fake_retry)
+    assert await engine._mcp() is not None
+    assert await engine.mcp_status() == {"docs": McpStatus.UNAVAILABLE}
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_run_turn_streams_and_persists(monkeypatch: pytest.MonkeyPatch) -> None:
+    store, user_id, thread_id = _make_store()
+    tool_call = ToolCall(
+        tool_name="web_search",
+        tool_kwargs={"reason": "search the web", "query": "aria"},
+        tool_id="t1",
+    )
+    tool_result = ToolCallResult(
+        tool_name="web_search",
+        tool_kwargs={"reason": "search the web", "query": "aria"},
+        tool_id="t1",
+        tool_output=ToolOutput(
+            content='{"ok": true}',
+            tool_name="web_search",
+            raw_input={},
+            raw_output='{"ok": true}',
+        ),
+        return_direct=False,
+    )
+    final = AgentOutput(
+        response=ChatMessage(role=MessageRole.ASSISTANT, content="Hello"),
+        current_agent_name="Aria",
+    )
+    handler = FakeHandler(
+        [
+            tool_call,
+            tool_result,
+            AgentStream(
+                delta="Hello",
+                response="Hello",
+                current_agent_name="Aria",
+            ),
+            final,
+        ],
+        final,
+    )
+    workflow = FakeWorkflow(handler)
+
+    monkeypatch.setattr(_state, "agents_workflow", workflow)
+    monkeypatch.setattr(
+        "aria.core.engine.create_memory", lambda _thread_id: FakeMemory()
+    )
+
+    async def _restore(_thread_id: str, _messages: Any) -> FakeMemory:
+        return FakeMemory()
+
+    monkeypatch.setattr("aria.core.engine.restore_chat_history", _restore)
+    monkeypatch.setattr(
+        "aria.core.engine.trace_session", lambda *_args, **_kwargs: nullcontext()
+    )
+
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    assert isinstance(events[0], TurnStarted)
+    assert any(isinstance(event, ToolCallStarted) for event in events)
+    assert any(isinstance(event, ToolCallFinished) for event in events)
+    assert any(
+        isinstance(event, AnswerDelta) and event.text == "Hello" for event in events
+    )
+    finished = next(event for event in events if isinstance(event, TurnFinished))
+    assert finished.answer_text == "Hello"
+    assert finished.tools_called == ("web_search",)
+
+    messages = store.get_messages(thread_id)
+    assert [message.role for message in messages] == ["user", "assistant"]
+    assert messages[1].content == "Hello"
+    runs = store.get_tool_runs(messages[1].id)
+    assert len(runs) == 1
+    assert runs[0].name == "web_search"
+    assert runs[0].output == '{"ok": true}'
+
+    assert workflow.calls[0]["user_msg"] == "hello"
+    await engine.close()
+
+
+def _patch_turn_common(monkeypatch: pytest.MonkeyPatch, workflow: FakeWorkflow) -> None:
+    """Apply the standard fake-memory/tracing patches for a turn test."""
+    monkeypatch.setattr(_state, "agents_workflow", workflow)
+    monkeypatch.setattr(
+        "aria.core.engine.create_memory", lambda _thread_id: FakeMemory()
+    )
+
+    async def _restore(_thread_id: str, _messages: Any) -> FakeMemory:
+        return FakeMemory()
+
+    monkeypatch.setattr("aria.core.engine.restore_chat_history", _restore)
+    monkeypatch.setattr(
+        "aria.core.engine.trace_session", lambda *_args, **_kwargs: nullcontext()
+    )
+    monkeypatch.setattr(
+        "aria.core.engine.maybe_title_thread",
+        lambda *_args, **_kwargs: _notitle(),
+    )
+
+
+async def _notitle() -> str | None:
+    return None
+
+
+@pytest.mark.asyncio
+async def test_workflow_exception_yields_turn_failed_and_persists_partial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mid-stream engine failure emits TurnFailed and keeps the partial."""
+    store, user_id, thread_id = _make_store()
+    handler = ExplodingHandler()
+    _patch_turn_common(monkeypatch, FakeWorkflow(handler))
+
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    assert handler.raised
+    failed = next(event for event in events if isinstance(event, TurnFailed))
+    assert "model connection exploded" in failed.error
+    assert failed.cancelled is False
+
+    messages = store.get_messages(thread_id)
+    assert messages[1].content == "partial"
+    assert messages[1].metadata["error"] == "model connection exploded"
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_turn_yields_cancelled_failure_and_persists_partial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancellation mid-stream emits TurnFailed(cancelled) and keeps the partial."""
+    store, user_id, thread_id = _make_store()
+    handler = CancellingHandler()
+    _patch_turn_common(monkeypatch, FakeWorkflow(handler))
+
+    engine = ConversationEngine(store)
+    events = []
+    with pytest.raises(asyncio.CancelledError):
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        ):
+            events.append(event)
+
+    assert handler.cancelled
+    failed = next(event for event in events if isinstance(event, TurnFailed))
+    assert failed.cancelled is True
+    assert failed.error == "cancelled"
+
+    messages = store.get_messages(thread_id)
+    assert messages[1].content == "partial"
+    assert messages[1].metadata["cancelled"] is True
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_tool_error_recorded_with_is_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing tool call is persisted with ``is_error`` and surfaced as an event."""
+    store, user_id, thread_id = _make_store()
+    final = AgentOutput(
+        response=ChatMessage(role=MessageRole.ASSISTANT, content="Done"),
+        current_agent_name="Aria",
+    )
+    handler = FakeHandler(
+        [
+            ToolCall(
+                tool_name="web_search",
+                tool_kwargs={"reason": "search", "query": "aria"},
+                tool_id="t1",
+            ),
+            ToolCallResult(
+                tool_name="web_search",
+                tool_kwargs={"reason": "search", "query": "aria"},
+                tool_id="t1",
+                tool_output=ToolOutput(
+                    content="boom",
+                    tool_name="web_search",
+                    raw_input={},
+                    raw_output="boom",
+                    is_error=True,
+                ),
+                return_direct=False,
+            ),
+            final,
+        ],
+        final,
+    )
+    _patch_turn_common(monkeypatch, FakeWorkflow(handler))
+
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    finished_event = next(e for e in events if isinstance(e, ToolCallFinished))
+    assert finished_event.is_error is True
+    messages = store.get_messages(thread_id)
+    runs = store.get_tool_runs(messages[1].id)
+    assert runs[0].is_error is True
+    assert any(isinstance(e, TurnFinished) for e in events)
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_turn_timeout_yields_turn_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stream that exceeds the turn budget is failed with ``timeout``."""
+
+    class HangingHandler:
+        async def stream_events(self):
+            yield AgentStream(delta="par", response="par", current_agent_name="Aria")
+            await asyncio.Event().wait()  # hang forever
+
+    store, user_id, thread_id = _make_store()
+    _patch_turn_common(monkeypatch, FakeWorkflow(HangingHandler()))
+    monkeypatch.setattr(
+        "aria.core.engine.ChatConfig",
+        type("C", (), {"turn_timeout": 0.1, "max_iteration": 5}),
+    )
+
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    failed = next(event for event in events if isinstance(event, TurnFailed))
+    assert failed.error == "timeout"
+    messages = store.get_messages(thread_id)
+    assert messages[1].metadata["error"] == "timeout"
+    await engine.close()

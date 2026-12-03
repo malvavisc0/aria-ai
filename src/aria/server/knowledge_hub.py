@@ -58,7 +58,7 @@ class KnowledgeHubIndexer:
         self._lease: DigestLease | None = None
 
     async def reindex(self, force: bool = False) -> dict[str, Any]:
-        from aria.web.state import _state
+        from aria.core.state import _state
 
         async with _INDEX_LOCK, DigestLease() as lease:
             self._lease = lease
@@ -72,7 +72,7 @@ class KnowledgeHubIndexer:
                 _state.digest_task = None
 
     async def _run(self, *, force: bool = False) -> dict[str, Any]:
-        from aria.web.state import _state
+        from aria.core.state import _state
 
         early = self._preflight_errors()
         if early is not None:
@@ -117,7 +117,7 @@ class KnowledgeHubIndexer:
 
     def _preflight_errors(self) -> dict[str, Any] | None:
         """Return a fatal error dict, or None if the env is ready to index."""
-        from aria.web.state import _state
+        from aria.core.state import _state
 
         if _state.vector_db is None or _state.embeddings is None:
             return {"indexed": 0, "skipped": [], "error": "infra not ready"}
@@ -127,7 +127,7 @@ class KnowledgeHubIndexer:
 
     def _open_collection(self, force: bool) -> Any:
         """Return the Chroma collection, rebuilding it when *force* is set."""
-        from aria.web.state import _state
+        from aria.core.state import _state
 
         vdb = _state.vector_db
         assert vdb is not None  # guarded by _preflight_errors
@@ -287,7 +287,7 @@ class KnowledgeHubIndexer:
         recreates the collection, but a query racing it returns empty or
         stale results, never corrupts state).
         """
-        from aria.web.state import _state
+        from aria.core.state import _state
 
         if _state.embeddings is None or _state.vector_db is None:
             return []

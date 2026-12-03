@@ -1,8 +1,7 @@
 {
     "recommendations": [
         "ms-python.python",
-        "ms-python.black-formatter",
-        "ms-python.isort",
-        "ms-python.pylance"
+        "ms-python.vscode-pylance",
+        "charliermarsh.ruff"
     ]
 }
