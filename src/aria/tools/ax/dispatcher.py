@@ -518,7 +518,11 @@ def _with_warnings(
         if accepted is not None:
             note += f" Accepted: {', '.join(accepted) or 'none'}."
         warnings.append(note)
-    payload["warning"] = " ".join(warnings)
+    message = " ".join(warnings)
+    existing = payload.get("warning")
+    if isinstance(existing, str) and existing.strip():
+        message = f"{existing.strip()} {message}"
+    payload["warning"] = message
     return json.dumps(payload)
 
 

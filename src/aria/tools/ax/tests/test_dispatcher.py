@@ -422,6 +422,27 @@ class TestDispatch:
         assert arguments == {}
 
     @pytest.mark.asyncio
+    async def test_warning_appends_to_the_targets_own_warning(self):
+        """A response that already carries a warning keeps it."""
+
+        def fake_search(reason, query, max_results=5):
+            return (
+                '{"tool":"web_search","data":{"results":[]},"warning":"slow upstream"}'
+            )
+
+        with patch("aria.tools.search.webserp.web_search", new=fake_search):
+            result = await ax(
+                reason="test search",
+                family="web",
+                command="search",
+                args={"query": "python", "mode": "markdown"},
+            )
+        payload = json.loads(result)
+        assert payload["warning"] == (
+            "slow upstream Ignored unknown args: mode. Accepted: query, max_results."
+        )
+
+    @pytest.mark.asyncio
     async def test_unknown_kwargs_are_ignored_and_reported(self):
         """Unknown kwargs never reach the target, and the model is told about them."""
 
