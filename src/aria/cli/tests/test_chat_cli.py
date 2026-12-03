@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 from typer.testing import CliRunner
 
 import aria.cli.threads as threads_cli
+from aria.cli.chat import _Renderer
 from aria.cli.main import app
 from aria.core.store.store import ConversationStore
 
@@ -78,6 +79,30 @@ def test_threads_show_missing_thread_exits_1(store: ConversationStore) -> None:
     result = runner.invoke(app, ["threads", "show", "no-such-id"])
 
     assert result.exit_code == 1
+
+
+def test_renderer_sources_line_uses_the_trailing_footer(
+    capsys: pytest.CaptureFixture,
+) -> None:
+    """A model-generated "**Sources:**" mid-answer must not swallow the text.
+
+    The engine appends the canonical footer last, so the renderer takes
+    what follows the *last* occurrence.
+    """
+    from aria.core.events import TurnFinished
+    from aria.core.render import sources_footer
+
+    renderer = _Renderer()
+    answer = (
+        "Compare A and B.\n\n**Sources:** see the appendix table\n\nB wins on cost."
+    )
+    renderer.handle(
+        TurnFinished("t", "m", answer + sources_footer(["Cost table", "B spec"]))
+    )
+
+    err = capsys.readouterr().err
+    assert "Sources: Cost table · B spec" in err
+    assert "appendix" not in err
 
 
 def test_threads_export_writes_markdown(

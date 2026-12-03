@@ -153,7 +153,10 @@ class _Renderer:
             if self.no_stream:
                 console.print(Markdown(event.answer_text))
             elif "**Sources:**" in event.answer_text:
-                sources = event.answer_text.split("**Sources:**", 1)[1].strip()
+                # The engine appends the footer last; rsplit so a
+                # model-generated "**Sources:**" mid-answer is not mistaken
+                # for the real one.
+                sources = event.answer_text.rsplit("**Sources:**", 1)[1].strip()
                 status_console.print(f"[dim]Sources: {sources}[/dim]")
             if self.show_thread:
                 status_console.print(f"[dim]thread {event.thread_id}[/dim]")
