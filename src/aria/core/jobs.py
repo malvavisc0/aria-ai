@@ -1,11 +1,14 @@
 """Read-only view of the background jobs started with ``ax processes``.
 
 Frontends (TUI, REPL) show these so the user can see what Aria left
-running. Nothing here starts, stops, or signals a process.
+running. Nothing here starts, stops, or signals a process; the only side
+effect is reaping the zombie a finished in-process job leaves behind
+(no ``Popen`` owns those, so nobody else can).
 """
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -24,6 +27,24 @@ class Job:
     stdout_log: str
 
 
+def _reap(pid: object) -> bool:
+    """Return whether *pid* is alive, reaping its zombie if we are the parent.
+
+    ``os.kill(pid, 0)`` succeeds on zombies, so liveness goes through
+    ``is_process_running`` first; a dead child of this process is then
+    collected with a non-blocking waitpid (foreign pids raise and pass).
+    """
+    if not isinstance(pid, int):
+        return False
+    if is_process_running(pid):
+        return True
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except OSError:
+        pass  # Not our child, or already collected.
+    return False
+
+
 def _started(value: object) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
@@ -40,7 +61,7 @@ def list_jobs() -> list[Job]:
         Job(
             name=name,
             command=str(entry.get("command", "")),
-            running=bool(pid := entry.get("pid")) and is_process_running(int(pid)),
+            running=_reap(entry.get("pid")),
             started_at=_started(entry.get("started_at")),
             stdout_log=str(entry.get("stdout_log", "")),
         )

@@ -13,8 +13,28 @@ from pathlib import Path
 from typing import Any, Callable
 
 
+def _is_zombie(pid: int) -> bool:
+    """True when /proc shows the process as a zombie (state ``Z``).
+
+    ``comm`` can contain spaces and parentheses, so the state is read after
+    the last ``)``. Without /proc (non-Linux) a live-looking pid is trusted.
+    """
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    fields = stat.rpartition(")")[2].split()
+    return bool(fields) and fields[0] == "Z"
+
+
 def is_process_running(pid: int) -> bool:
     """Check if a process with the given PID is running.
+
+    Zombies count as not running: ``os.kill(pid, 0)`` succeeds on an
+    exited-but-unreaped process, so a finished job would otherwise report
+    "running" forever (nothing reaps jobs started in-process). No waitpid
+    happens here — reaping a child that a live ``Popen`` owns would mask
+    its exit code from the owner (vLLM, whisper).
 
     Args:
         pid: Process ID to check.
@@ -24,9 +44,9 @@ def is_process_running(pid: int) -> bool:
     """
     try:
         os.kill(pid, 0)  # Signal 0 doesn't kill, just checks existence
-        return True
     except (OSError, ProcessLookupError):
         return False
+    return not _is_zombie(pid)
 
 
 def load_state(pid_file: Path) -> dict[str, Any]:
