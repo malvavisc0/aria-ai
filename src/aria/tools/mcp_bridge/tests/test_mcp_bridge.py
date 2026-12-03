@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from mcp.types import (
     CallToolResult,
+    ContentBlock,
     ImageContent,
     ListToolsResult,
     TextContent,
@@ -47,7 +48,7 @@ def _make_client(
 def _make_tool(
     name: str, description: str = "desc", schema: dict | None = None
 ) -> Tool:
-    return Tool(name=name, description=description, inputSchema=schema or {})
+    return Tool(name=name, description=description, input_schema=schema or {})
 
 
 class TestListServers:
@@ -150,12 +151,11 @@ class TestCallTool:
 
     @pytest.mark.asyncio
     async def test_non_text_content_repr(self):
-        result = CallToolResult(
-            content=[
-                TextContent(type="text", text="t"),
-                ImageContent(type="image", data="b64", mimeType="image/png"),
-            ]
-        )
+        content: list[ContentBlock] = [
+            TextContent(type="text", text="t"),
+            ImageContent(type="image", data="b64", mime_type="image/png"),
+        ]
+        result = CallToolResult(content=content)
         client = _make_client(call_result=result)
         content = _decode(await call_tool("srv", client, "img", {}))["data"]["content"]
         assert "t" in content
@@ -164,7 +164,7 @@ class TestCallTool:
     @pytest.mark.asyncio
     async def test_is_error_prefix(self):
         result = CallToolResult(
-            content=[TextContent(type="text", text="fail")], isError=True
+            content=[TextContent(type="text", text="fail")], is_error=True
         )
         client = _make_client(call_result=result)
         data = _decode(await call_tool("srv", client, "bad", {}))["data"]
@@ -211,15 +211,16 @@ class TestContentToText:
         assert _content_to_text(result) == "a\nb"
 
     def test_non_text_repr(self):
-        result = CallToolResult(
-            content=[ImageContent(type="image", data="d", mimeType="image/png")]
-        )
+        content: list[ContentBlock] = [
+            ImageContent(type="image", data="d", mime_type="image/png")
+        ]
+        result = CallToolResult(content=content)
         out = _content_to_text(result)
         assert "ImageContent" in out
 
     def test_is_error_prefix(self):
         result = CallToolResult(
-            content=[TextContent(type="text", text="x")], isError=True
+            content=[TextContent(type="text", text="x")], is_error=True
         )
         assert _content_to_text(result).startswith("[MCP tool returned isError=True]")
 
