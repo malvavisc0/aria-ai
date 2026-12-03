@@ -74,7 +74,6 @@ def _auto_kill(pid: int, name: str) -> None:
             os.kill(pid, signal.SIGKILL)
         except (OSError, ProcessLookupError):
             pass
-    # Remove from state after kill
     entries = _load_processes()
     entries.pop(name, None)
     _save_processes(entries)

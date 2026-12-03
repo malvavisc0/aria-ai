@@ -8,6 +8,7 @@ effect is reaping the zombie a finished in-process job leaves behind
 
 from __future__ import annotations
 
+import contextlib
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -38,10 +39,9 @@ def _reap(pid: object) -> bool:
         return False
     if is_process_running(pid):
         return True
-    try:
+    # Not our child, or already collected.
+    with contextlib.suppress(OSError):
         os.waitpid(pid, os.WNOHANG)
-    except OSError:
-        pass  # Not our child, or already collected.
     return False
 
 

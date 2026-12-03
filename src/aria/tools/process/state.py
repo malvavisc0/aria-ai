@@ -37,11 +37,11 @@ def _load_processes() -> dict[str, dict]:
     """
     entries = dict(load_state(_STATE_FILE).get("processes", {}))
     now = time.time()
-    stamped: dict[str, tuple[object, float]] = {}
+    stamped: dict[str, tuple[int | None, float]] = {}
     expired: set[str] = set()
     for name, entry in entries.items():
         pid = entry.get("pid")
-        if pid and is_process_running(int(pid)):
+        if isinstance(pid, int) and is_process_running(pid):
             continue
         exited_at = entry.get("exited_at")
         if not isinstance(exited_at, (int, float)):
@@ -58,7 +58,9 @@ def _load_processes() -> dict[str, dict]:
     return entries
 
 
-def _persist_reap(stamped: dict[str, tuple[object, float]], expired: set[str]) -> None:
+def _persist_reap(
+    stamped: dict[str, tuple[int | None, float]], expired: set[str]
+) -> None:
     """Apply observed deaths and expiries to a fresh read and save it.
 
     Only entries whose pid still matches are touched, so a concurrent

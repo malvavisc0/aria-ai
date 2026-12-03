@@ -166,8 +166,6 @@ def _step_label(event: ToolCall) -> str:
                 value = value.rsplit("/", 1)[-1]
             detail = f'"{value}"' if key == "query" else value
             break
-    if tool_name == "reasoning":
-        detail = ""
     return _short(f"{verb} — {detail}" if detail else verb)
 
 

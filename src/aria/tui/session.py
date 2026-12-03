@@ -90,8 +90,13 @@ def tool_rows(groups: dict[str, list[Capability]]) -> list[Row]:
     if direct is not None and direct.status is Status.UNAVAILABLE:
         # Without the dispatcher every research row fails for the same reason.
         rows.append(Row("▲", "Tools", "not loaded", "fix", direct.detail))
-        skip = {"Web search", "Browser", "PDF conversion", "Image OCR"}
-        skip.add("Audio transcription")
+        skip = {
+            "Web search",
+            "Browser",
+            "PDF conversion",
+            "Image OCR",
+            "Audio transcription",
+        }
     rows.extend(
         _row(label, by_name[name])
         for label, name in _ROWS

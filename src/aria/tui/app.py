@@ -158,6 +158,8 @@ class AriaTUI(App[None]):
                 classes="quiet-button",
                 tooltip="Capabilities · what's loaded and what needs fixing",
             )
+        # Nested `with` blocks are the widget tree — the sidebar is a sibling
+        # of main, not a child, so these cannot be combined.
         with Horizontal(id="body"):
             with Vertical(id="main"):
                 with Vertical(id="reading"):
