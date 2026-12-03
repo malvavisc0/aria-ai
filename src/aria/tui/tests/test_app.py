@@ -690,12 +690,15 @@ async def test_new_reply_cue_appears_only_when_scrolled_away(
         store.append_message(conversation.id, "assistant", "Answer.\n\n" * 3)
     streaming = asyncio.Event()
     more = asyncio.Event()
+    observed = asyncio.Event()
 
     async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
         yield AnswerDelta("First words")
         streaming.set()
         await more.wait()
         yield AnswerDelta(" and more words")
+        # Hold the turn open: the cue must be observable while it streams.
+        await observed.wait()
         yield TurnFinished(request.thread_id, "m", "First words and more words")
 
     monkeypatch.setattr(engine, "run_turn", fake_turn)
@@ -714,8 +717,14 @@ async def test_new_reply_cue_appears_only_when_scrolled_away(
         more.set()
         task = app._turn_task
         assert task is not None
-        await pilot.pause()
-        assert cue.display or task.done()
+        for _ in range(50):
+            if cue.display:
+                break
+            await pilot.pause()
+        # Scrolled away mid-answer, the cue is offered — while still streaming.
+        assert app.query(TurnAnswer).last().query_one(".writing-cursor").display
+        assert cue.display
+        observed.set()
         await asyncio.wait_for(task, timeout=3)
         await pilot.pause()
         assert not cue.display
