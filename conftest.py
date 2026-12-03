@@ -157,6 +157,7 @@ def _isolate_data_dirs(tmp_path, monkeypatch):
         _test_process = _get_cached_module("aria.tools.process.tests.test_process")
         if _test_process is not None:
             monkeypatch.setattr(_test_process, "_STATE_FILE", process_state)
+            monkeypatch.setattr(_test_process, "_LOG_DIR", process_logs)
 
     _server_manager = _get_cached_module("aria.server.manager")
     if _server_manager is not None:
