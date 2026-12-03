@@ -57,12 +57,23 @@ version = { attr = "aria.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+exclude = ["*.tests", "*.tests.*"]
 
 [tool.setuptools.package-data]
 aria = [
     ".env.example",
+    "py.typed",
     "public/*.png",
     "bootstrap/models.json",
+]
+# The docling worker is installed editable from this directory
+# (aria/scripts/docling.py: install_docling), so its pyproject.toml must
+# ship next to the worker source in the installed distribution.
+worker = ["pyproject.toml"]
+"aria.agents.instructions" = [
+    "*.md",
+    "base/*.md",
+    "reference/*.md",
 ]
 
 [dependency-groups]
