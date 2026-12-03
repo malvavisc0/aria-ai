@@ -188,7 +188,7 @@ async def test_drawer_switches_to_history_and_restores_evidence(tmp_path: Path) 
         assert str(app.query_one("#thread-title", Label).content) == target.title
         answer = app.query_one(TurnAnswer)
         assert answer.answer.source == brief
-        assert answer.activity.collapsed and answer.activity.title == "1 step"
+        assert not answer.activity.collapsed and answer.activity.title == "1 step"
         assert "2 sources · brief.md" in str(answer.query_one(Button).label)
         svg = app.export_screenshot(simplify=True)
         assert "pilot&#160;report&#160;[1]" in svg
@@ -196,10 +196,12 @@ async def test_drawer_switches_to_history_and_restores_evidence(tmp_path: Path) 
         assert url in svg  # Inline code was not turned into a numbered link.
 
         await pilot.press("ctrl+o")
+        assert answer.activity.collapsed
+        await pilot.press("ctrl+o")
         assert not answer.activity.collapsed
         assert "Find pilots" in str(answer.query_one(".activity-step", Static).content)
-        await pilot.press("ctrl+o", "ctrl+j")
-        assert answer.activity.collapsed
+        await pilot.press("ctrl+j")
+        assert not answer.activity.collapsed
         assert isinstance(app.screen, EvidenceScreen)
         options = app.screen.query_one(OptionList)
         assert "example.org" in str(options.get_option("0").prompt)
@@ -397,7 +399,7 @@ async def test_turn_finishes_while_inspecting_an_earlier_answer(
         await asyncio.wait_for(turn_task, timeout=3)
         assert isinstance(app.screen, EvidenceScreen)
         await pilot.press("escape")
-        assert answer.activity.collapsed and answer.activity.title.startswith(
+        assert not answer.activity.collapsed and answer.activity.title.startswith(
             "1 step · "
         )
         assert answer.answer.source == f"Final [report]({url})."

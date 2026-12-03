@@ -39,8 +39,9 @@ Events live in `aria/core/events.py`:
 - `ThreadRenamed`
 - `TurnFinished` / `TurnFailed`
 
-Frontends render these directly. The Textual TUI folds activity after a turn;
-the plain REPL prints dim one-liners; the API streams them as SSE.
+Frontends render these directly. The Textual TUI keeps activity expanded after a
+turn (`Ctrl+O` folds it); the plain REPL prints dim one-liners; the API streams
+them as SSE.
 
 ## Persistence
 

@@ -200,7 +200,6 @@ class TurnAnswer(Vertical):
             elapsed = monotonic() - self._started_at
             parts.append(f"{elapsed:.1f}s" if elapsed < 10 else f"{elapsed:.0f}s")
         self.activity.title = " · ".join(parts)
-        self.activity.collapsed = True
 
     def toggle_activity(self) -> None:
         self.query_ancestor(VerticalScroll).release_anchor()
@@ -213,11 +212,12 @@ class TurnAnswer(Vertical):
         return [item for item in self.artifacts if item.kind == "citation"]
 
     async def finish_answer(self, text: str, *, interrupted: bool = False) -> None:
-        """Render the final answer text and close the activity area.
+        """Render the final answer text and settle the activity area.
 
         Strips the numbered sources footer from ``text`` (citations surface
         as the evidence button instead), shows that button when the turn
-        produced any artifacts, and collapses the activity summary.
+        produced any artifacts, and retitles the activity summary while
+        leaving its expanded state untouched.
 
         Args:
             text: Final answer, sources footer still attached.
