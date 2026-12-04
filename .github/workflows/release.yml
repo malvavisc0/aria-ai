@@ -478,7 +478,7 @@ jobs:
 
             ```bash
             # CUDA / CPU (local vLLM)
-            docker run -p 9876:9876 \
+            docker run --gpus all -p 9876:9876 \
               -v ./data:/app/data \
               --env-file .env \
               ghcr.io/malvavisc0/aria-ai-cuda:latest
@@ -492,5 +492,6 @@ jobs:
 
             ### First Run
 
-            On first launch, Aria creates a `.env` file in the current directory
-            with default configuration. Edit it to set your LLM API URLs and ports.
+            On first launch, Aria writes its configuration to
+            `$ARIA_HOME/.env` (default `~/.aria/.env`). Edit it to set your LLM
+            API URLs and ports.

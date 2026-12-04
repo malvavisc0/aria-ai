@@ -157,13 +157,15 @@ ARIA_VLLM_KV_OFFLOAD_MODE = auto   # off | auto | ram
 
 ## Checking Memory Requirements
 
-Use the CLI command to see current requirements:
+Use preflight to check whether the configured models fit, or preview the
+hardware-derived settings without writing them:
 
 ```bash
-aria models memory
+ax check preflight
+aria config optimize --dry-run
 ```
 
-This shows:
+These show:
 - Model sizes (GPU VRAM requirement)
 - Available hardware resources
 - Whether models fit in available memory

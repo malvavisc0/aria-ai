@@ -3,7 +3,6 @@
 #
 # Build variants:
 #   CUDA/CPU:  docker build --build-arg BASE_IMAGE=vllm/vllm-openai:latest -t aria .
-#   ROCm:      docker build --build-arg BASE_IMAGE=vllm/vllm-openai-rocm:latest -t aria-rocm .
 #
 # Run:
 #   docker run -p 9876:9876 \

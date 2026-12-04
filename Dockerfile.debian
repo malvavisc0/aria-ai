@@ -2,16 +2,17 @@
 # Dockerfile.debian — Lightweight Aria image (no GPU / vLLM)
 #
 # For users who connect to a remote LLM endpoint or run CPU-only.
-# Based on Debian 13 (Trixie) — much smaller than the vLLM images.
+# Based on Debian 13 (Trixie) — much smaller than the vLLM image. The release
+# workflow publishes this as the ARM64 image (Raspberry Pi and similar boards).
 #
 # Build:
-#   docker build -f Dockerfile.debian -t aria-lite .
+#   docker build -f Dockerfile.debian -t aria-arm64 .
 #
 # Run:
 #   docker run -p 9876:9876 \
 #     -v ./data:/app/data \
 #     --env-file .env \
-#     ghcr.io/malvavisc0/aria-ai-lite:latest
+#     ghcr.io/malvavisc0/aria-ai-arm64:latest
 # ─────────────────────────────────────────────────────────────────────────────
 
 FROM debian:trixie-slim

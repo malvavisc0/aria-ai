@@ -21,7 +21,7 @@
 
 | | Feature | Description |
 |:--|:--------|:------------|
-| 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 13 domain families (46 commands) |
+| 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 12 domain families (41 commands) |
 | 🖥️ | **Terminal-first** | Textual TUI, plain REPL, one-shot CLI, and headless API |
 | 🤖 | **Local LLM Support** | Run models locally with vLLM (GPU-accelerated inference with GPTQ/AWQ quantization) |
 | 🌐 | **Browser Automation** | Lightpanda headless browser with CDP/Playwright support |
@@ -31,8 +31,8 @@
 | 📊 | **Knowledge & Reasoning** | Persistent knowledge store, cross-conversation memory, structured reasoning |
 | ⏳ | **Background Jobs** | Long crawls, downloads, and batch runs keep going after Aria replies (`ax processes`) |
 | 📄 | **Document Conversion** | Convert office/HTML/PDF uploads to markdown on demand via `ax documents convert` (MarkItDown + optional local Granite-Docling for scanned PDFs) |
+| 🔌 | **MCP Integration** | Connect stdio, SSE, and streamable-HTTP MCP servers from the CLI, TUI, and API |
 | 🔧 | **CLI Tool Commands** | Domain-specific CLI commands for search, finance, IMDb, and more |
-| 🔬 | **Model Fine-Tuning** | LoRA/QLoRA fine-tuning with CLI-driven workflows |
 
 ---
 
@@ -80,7 +80,7 @@ aria ask "research solid-state batteries" --json
 ### Option D — Docker (CUDA)
 
 ```bash
-docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-cuda:latest
+docker run --gpus all -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-cuda:latest
 curl http://localhost:9876/health
 ```
 
@@ -151,7 +151,7 @@ For the full inventory with parameter reference, see [`docs/tools-inventory.md`]
 - `uv` package manager (recommended)
 - Git
 - **16 GB+ system RAM**
-- **GPU with 8 GB+ VRAM** (8 GB minimum; 12 GB+ recommended) — *only for local LLM inference.* With no GPU, point at a remote endpoint via `ARIA_VLLM_REMOTE=true`, or use the no-GPU `aria-ai-lite` / `aria-ai-arm64` Docker images.
+- **GPU with 8 GB+ VRAM** (8 GB minimum; 12 GB+ recommended) — *only for local LLM inference.* With no GPU, point Aria at a remote OpenAI-compatible endpoint via `ARIA_VLLM_REMOTE=true`. The `aria-ai-arm64` image provides the no-GPU layout for Raspberry Pi and other ARM boards.
 
 > See [`docs/memory-requirements.md`](docs/memory-requirements.md) for detailed VRAM/RAM breakdown per model.
 
@@ -237,14 +237,13 @@ aria lightpanda status    # Check Lightpanda installation
 
 # Model management
 aria models download      # Download a model from Hugging Face
-aria models list          # List downloaded models
-aria models memory        # Show model memory requirements
+aria models list          # Show configured models and download status
 
 # User management
 aria users list           # List users
 aria users add            # Add new user
-aria users reset        # Reset user password
-aria users edit          # Update user details
+aria users reset          # Reset user password
+aria users edit           # Update user details
 aria users delete         # Delete a user
 
 # MCP servers (CLI/TUI/API)
@@ -257,7 +256,7 @@ aria mcp remove fs                             # Remove a server
 aria system info          # Full system overview
 aria system gpu           # GPU information
 aria system vram          # VRAM details
-aria system context       # Calculate max context size
+aria system hardware      # Host hardware summary as JSON
 
 # Configuration
 aria config show          # Show current config
@@ -329,8 +328,10 @@ start services or run health checks.
 | `DELETE /v1/threads/{id}` | Delete a thread |
 | `POST /v1/threads/{id}/messages` | Stream a turn as Server-Sent Events |
 
-Set `ARIA_API_TOKEN` to require `Authorization: Bearer <token>`. The API
-streams the same typed `TurnEvent` values the TUI consumes.
+The API always requires a bearer token: `aria init` generates
+`ARIA_AUTH_SECRET`, or set `ARIA_API_TOKEN` to use a separate API token.
+Send `Authorization: Bearer <token>`; only `/health` is unauthenticated. The
+API streams the same typed `TurnEvent` values the TUI consumes.
 
 ---
 
@@ -340,10 +341,11 @@ streams the same typed `TurnEvent` values the TUI consumes.
 
 ```bash
 # NVIDIA / CUDA
-docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-cuda:latest
+docker run --gpus all -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-cuda:latest
 
-# AMD / ROCm
-docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-rocm:latest
+# ARM64 (Raspberry Pi and similar boards — remote LLM or CPU-only)
+# Requires a configured .env with ARIA_VLLM_REMOTE=true (see Docker Compose).
+docker run -p 9876:9876 -v ./data:/app/data -v ./.env:/app/.env:ro ghcr.io/malvavisc0/aria-ai-arm64:latest
 ```
 
 ### Docker Compose
@@ -358,44 +360,48 @@ cp src/aria/.env.example .env
 # NVIDIA / CUDA
 docker compose up -d
 
-# AMD / ROCm
-docker compose --profile rocm up -d aria-rocm
+# ARM64 (Raspberry Pi and similar boards)
+docker compose up -d aria-arm64
 ```
 
 | Image | Base | GPU |
 |-------|------|-----|
 | `ghcr.io/malvavisc0/aria-ai-cuda:latest` | vLLM (CUDA/CPU) | NVIDIA |
-| `ghcr.io/malvavisc0/aria-ai-rocm:latest` | vLLM (ROCm) | AMD |
+| `ghcr.io/malvavisc0/aria-ai-arm64:latest` | Debian (no vLLM) | None — remote or CPU-only |
 
-> **First run:** the container auto-generates a `ARIA_AUTH_SECRET` and
-> persists it to the data volume. You still need to create a login user:
+> **First run:** the container auto-generates an `ARIA_AUTH_SECRET` and
+> persists it to the data volume. The ARM64 image has no vLLM, so its
+> `.env` must set `ARIA_VLLM_REMOTE=true` plus `CHAT_OPENAI_API` and
+> `CHAT_MODEL`. Create a login user in the running container:
 > ```bash
-> docker exec -it aria aria users add --identifier admin@example.com --name "Admin" --role admin
+> docker exec -it aria aria users add --identifier admin@example.com --name "Admin" --role admin       # CUDA
+> docker exec -it aria-arm64 aria users add --identifier admin@example.com --name "Admin" --role admin # ARM64
 > ```
 
 ---
 
 ## ⚙️ Configuration
 
-Aria uses environment variables stored in `.env`:
+Aria uses environment variables stored in `$ARIA_HOME/.env` (defaults to
+`~/.aria/.env`):
 
 ```bash
 # Runtime data lives under ~/.aria (override with ARIA_HOME)
 #ARIA_HOME=~/.aria
 ARIA_AUTH_SECRET=<auto-generated>
 
-# Chat model (served by vLLM)
-CHAT_MODEL = Granite-4.1-8B
-CHAT_MODEL_PATH = ethanhunt3/Granite-4.1-8B-GPTQ-INT4
-CHAT_CONTEXT_SIZE = 32768
+# Chat model — aria init picks the tier that matches your VRAM
+CHAT_MODEL = Qwen3.8-4B-gptq-int4
+CHAT_MODEL_PATH = malvavisc0/Qwen3.8-4B-gptq-int4
+CHAT_CONTEXT_SIZE = 65536
 
-# Embeddings model (loaded in-process via HuggingFace)
-EMBEDDINGS_MODEL = granite-embedding-311m-multilingual-r2
-EMBED_MODEL_PATH = ibm-granite/granite-embedding-311m-multilingual-r2
+# Embeddings model (loaded in-process via HuggingFace on CPU)
+EMBEDDINGS_MODEL = granite-embedding-english-r2
+EMBED_MODEL_PATH = ibm-granite/granite-embedding-english-r2
 
-# vLLM engine
-ARIA_VLLM_QUANT = gptq_marlin
-ARIA_VLLM_GPU_MEMORY_UTILIZATION = 0.85
+# vLLM engine (blank values are auto-calculated at launch)
+ARIA_VLLM_QUANT = gptq
+ARIA_VLLM_GPU_MEMORY_UTILIZATION =
 
 # vLLM isolated venv (advanced overrides)
 #ARIA_VLLM_VERSION = 0.24.0          # pinned PyPI release tag (v0.24.0 → 0.24.0)
@@ -434,15 +440,17 @@ ARIA_VLLM_GPU_MEMORY_UTILIZATION = 0.85
 
 ```
 ~/.aria/                   # Runtime data root (ARIA_HOME)
+├── .env                   # Configuration
 ├── workspace/             # Agent-facing workspace (uploads, reports, citations)
 ├── bin/                   # Downloaded binaries (lightpanda, etc.)
+├── venvs/                 # Isolated vLLM and Docling virtualenvs
 ├── db/                    # SQLite (aria.db, tools.db) and ChromaDB
 ├── models/                # Downloaded model files
+├── knowledge/             # Knowledge-hub documents
+├── public/                # Brand assets (logos, favicon, CSS)
 ├── logs/                  # Runtime logs
 ├── processes.json         # Background jobs started with ax processes
 └── storage/               # Tool file storage
-
-<project>/.env             # Configuration
 ```
 
 </details>

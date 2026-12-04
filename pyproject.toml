@@ -166,10 +166,10 @@ override-dependencies = ["onnxruntime; sys_platform != 'darwin'"]
 #
 # This config applies to `uv sync`/`uv lock`/`uv run` on the source tree. It
 # does NOT propagate to `uv pip install aria-ai` from PyPI (Docker builds), so
-# the CUDA/ROCm images keep the GPU torch from their vLLM base image. The
+# the CUDA image keeps the GPU torch from its vLLM base image. The
 # vLLM installer (scripts/vllm.py) passes `--no-config` to its `uv pip install`
-# so this CPU index never leaks into vLLM's CUDA venv. The lite/arm64 Docker
-# images use `--torch-backend cpu` on their `uv pip install` line instead.
+# so this CPU index never leaks into vLLM's CUDA venv. The arm64 Docker
+# image uses `--torch-backend cpu` on its `uv pip install` line instead.
 index-strategy = "unsafe-best-match"
 
 [[tool.uv.index]]

@@ -9,7 +9,7 @@ are available through the ``ax`` CLI instead.
 Sub-commands:
     config: Configuration display (show, paths, database, api, optimize)
     users: User management (list, add, reset, edit, delete)
-    models: Model management (download, list, memory)
+    models: Model management (download, list)
     vllm: vLLM inference engine management (install, status, info)
     lightpanda: Lightpanda browser binary management (download, status)
     server: Webserver management (run, start, stop, status)

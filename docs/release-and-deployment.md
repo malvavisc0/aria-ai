@@ -10,7 +10,7 @@ When a version tag (e.g. `v0.1.0`) is pushed to GitHub, a GitHub Actions workflo
 
 1. **Validates** that the tag version matches `__version__` in `src/aria/__init__.py`
 2. **Publishes** the Python package to [PyPI](https://pypi.org/project/aria-ai/) using trusted publishing (OIDC)
-3. **Builds** four Docker image variants and pushes them to GitHub Container Registry (`ghcr.io`)
+3. **Builds** two Docker image variants and pushes them to GitHub Container Registry (`ghcr.io`)
 4. **Builds** a static CUDA `whisper-server` tarball
 5. **Creates** a GitHub Release attaching the whisper artifact
 
@@ -93,7 +93,7 @@ The push of `vX.Y.Z` triggers `.github/workflows/release.yml`. You can monitor p
 │   (static)    │    └───────┬───────┘
 └───────────────┘    ┌───────────────┐
         │            │  build-docker │
-        │            │     (×4)      │
+        │            │     (×2)      │
         │            └───────────────┘
         │                    │
         └─────────┬──────────┘
@@ -110,7 +110,7 @@ The push of `vX.Y.Z` triggers `.github/workflows/release.yml`. You can monitor p
 | `validate-version` | ubuntu-latest | Compares tag version against `__version__` |
 | `build-whisper-cuda` | ubuntu-latest | Static CUDA `whisper-server` build → `whisper-server-cuda-12.6-x86_64.tar.gz` (attached to the release) |
 | `publish-pypi` | ubuntu-latest | `uv build` → `pypa/gh-action-pypi-publish` |
-| `build-docker` | ubuntu-latest | Docker matrix (×4) → GHCR: CUDA/CPU + ROCm + Debian lite + ARM64 |
+| `build-docker` | ubuntu-latest | Docker matrix (×2) → GHCR: CUDA/CPU + ARM64 |
 | `release` | ubuntu-latest | Creates GitHub Release, attaches the whisper tarball |
 
 The standalone desktop GUI has been removed. Aria is terminal-first (Textual TUI + CLI) with an optional headless API.
@@ -151,28 +151,20 @@ pip install aria-ai
 
 ## Docker Images
 
-Four Docker image variants are built and pushed to GitHub Container Registry (`ghcr.io`) on every release:
+Two Docker image variants are built and pushed to GitHub Container Registry (`ghcr.io`) on every release:
 
 | Variant | Base Image | Tag |
 |---------|-----------|-----|
 | CUDA/CPU | `vllm/vllm-openai:latest` | `ghcr.io/malvavisc0/aria-ai-cuda:latest` |
-| ROCm (AMD) | `vllm/vllm-openai-rocm:latest` | `ghcr.io/malvavisc0/aria-ai-rocm:latest` |
-| Debian (lite) | `debian:trixie-slim` | `ghcr.io/malvavisc0/aria-ai-lite:latest` |
 | ARM64 | Debian-based (no GPU) | `ghcr.io/malvavisc0/aria-ai-arm64:latest` |
 
-The **CUDA/CPU** and **ROCm** images include vLLM for local model serving plus Aria's headless API. The **lite** and **ARM64** images are lightweight alternatives with no GPU/vLLM — designed for users connecting to a remote LLM endpoint or running CPU-only (the ARM64 image targets Raspberry Pi and similar boards). Each image is tagged with both `latest` and the version number (e.g. `0.1.0`).
+The **CUDA/CPU** image includes vLLM for local model serving plus Aria's headless API. The **ARM64** image is a lightweight alternative with no GPU/vLLM — designed for users connecting to a remote LLM endpoint or running CPU-only (it targets Raspberry Pi and similar boards). Each image is tagged with both `latest` and the version number (e.g. `0.1.0`).
 
 ### Usage
 
 ```bash
 # CUDA / CPU (local vLLM)
-docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-cuda:latest
-
-# ROCm (AMD GPUs)
-docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-rocm:latest
-
-# Lightweight — no GPU (remote LLM or CPU-only)
-docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-lite:latest
+docker run --gpus all -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-cuda:latest
 
 # ARM64 (Raspberry Pi etc., remote LLM or CPU-only)
 docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-arm64:latest
@@ -180,10 +172,11 @@ docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-arm64:lat
 
 | Flag | Purpose |
 |------|---------|
+| `--gpus all` | Expose the NVIDIA GPU to the CUDA container |
 | `-p 9876:9876` | Expose the Aria API |
 | `-v ./data:/app/data` | Persist databases, models, and config across restarts |
 
-The CUDA/CPU and ROCm images use the same `Dockerfile` with a `BASE_IMAGE` build argument to select the vLLM variant. The lite and ARM64 images use separate lightweight Dockerfiles (no vLLM). Authentication to GHCR uses OIDC (`packages: write` permission) — no secrets required.
+The CUDA/CPU image builds from `Dockerfile`; the ARM64 image uses `Dockerfile.debian` (no vLLM). Authentication to GHCR uses OIDC (`packages: write` permission) — no secrets required.
 
 ### Building Locally
 
@@ -191,11 +184,8 @@ The CUDA/CPU and ROCm images use the same `Dockerfile` with a `BASE_IMAGE` build
 # CUDA / CPU
 docker build --build-arg BASE_IMAGE=vllm/vllm-openai:latest -t aria .
 
-# ROCm (AMD)
-docker build --build-arg BASE_IMAGE=vllm/vllm-openai-rocm:latest -t aria-rocm .
-
-# Lightweight (no GPU)
-docker build -f Dockerfile.debian -t aria-lite .
+# ARM64 (build on an ARM64 host, or set up cross-platform builds)
+docker build -f Dockerfile.debian -t aria-arm64 .
 ```
 
 ---
