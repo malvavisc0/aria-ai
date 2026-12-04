@@ -304,12 +304,17 @@ aria chat --plain      # inline Rich REPL
 aria chat --continue   # resume the most recent thread
 ```
 
-Use `Ctrl+K` for commands and starter prompts, `Ctrl+B` for threads, `Ctrl+O`
-for activity, and `Ctrl+J` to inspect an answer's sources and files. On narrow
-terminals, the Threads drawer opens over the transcript instead of shrinking it.
-Click the model name or choose **Capabilities** from `Ctrl+K` to see which tools
-and integrations are loaded, disabled, or not yet checked. The inspector does
-not start services or run health checks.
+Use `Ctrl+K` for commands and starter prompts, `Ctrl+B` for threads, `Ctrl+N`
+for a new thread, `Ctrl+O` for activity, and `Ctrl+J` to inspect an answer's
+sources and files. While a turn runs, the primary button becomes **Stop**
+(`Ctrl+C` also cancels). The session panel shows context as a charge gauge
+(`◈ 18k/128k  █▏░░░░░░░░ 14%`) and keeps failures visible while folding
+healthy tools behind **N more tools**. Evidence and Activity hints appear only
+when they apply. On narrow terminals, the Threads drawer opens over the
+transcript, the wordmark hides, and the model block compacts to **N fixes**.
+Click it or choose **Capabilities** from `Ctrl+K` to see which tools and
+integrations are loaded, disabled, or not yet checked. The inspector does not
+start services or run health checks.
 
 ## 🌐 Headless API
 

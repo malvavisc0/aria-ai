@@ -1,4 +1,4 @@
-"""The notebook's always-visible session panel: model, tools, background jobs.
+"""The notebook's always-visible session panel: context, tools, background jobs.
 
 Everything here is read from state Aria already holds — the capability
 snapshot, the last turn's token usage, and the ``ax processes`` registry.
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.content import Content
-from textual.widgets import Button, Label
+from textual.widgets import Collapsible, Label
 
 from aria.core.capabilities import Capability, Status
 from aria.core.jobs import Job, elapsed
@@ -37,6 +37,7 @@ _OPTIONAL = {"Browser", "Image OCR", "Audio transcription"}
 _OK = {Status.LOADED, Status.AVAILABLE, Status.ENABLED, Status.CONNECTED}
 _OFF = {Status.DISABLED, Status.NOT_CONFIGURED}
 _PENDING = {Status.NOT_CHECKED, Status.CHECKING}
+_ATTENTION = {"fix"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,9 +74,11 @@ def _row(label: str, item: Capability) -> Row:
     if item.status in _OK:
         return Row("●", label, "", "ok", item.detail)
     if item.status in _PENDING:
-        return Row("◌", label, "first turn", "wait", item.detail)
+        state = "checking" if item.status is Status.CHECKING else "not checked"
+        return Row("◌", label, state, "wait", item.detail)
     if item.status in _OFF:
-        return Row("○", label, "off", "off", item.detail)
+        state = "disabled" if item.status is Status.DISABLED else "not configured"
+        return Row("○", label, state, "off", item.detail)
     if item.name in _OPTIONAL and _not_installed(item):
         return Row("○", label, "not installed", "off", item.detail)
     return Row("▲", label, _short_reason(item), "fix", item.detail)
@@ -119,6 +122,7 @@ def attention_count(groups: dict[str, list[Capability]]) -> int:
 
 
 def job_rows(jobs: Iterable[Job]) -> list[Row]:
+    """Three-line summary of running and recently finished jobs."""
     rows = []
     for job in list(jobs)[:4]:
         if job.running:
@@ -137,61 +141,131 @@ def _k(value: int) -> str:
     return str(value)
 
 
-def context_meter(prompt_tokens: int | None, window: int | None, width: int = 8) -> str:
-    """``6.1k / 33k ▰▰▱▱▱▱▱▱`` — empty when either number is unknown."""
+_PARTIAL = "▏▎▍▌▋▊▉"
+
+
+def context_meter(
+    prompt_tokens: int | None, window: int | None, width: int = 10
+) -> Content:
+    """A charge-style context meter: ``◈ 18k/128k  █▋░░░░░░░░ 14%``.
+
+    The leading glyph and fill shift from primary to warning to error as the
+    window fills. Unknown counts render as a quiet placeholder.
+
+    Args:
+        prompt_tokens: Tokens used by the last turn, if known.
+        window: The model's context window, if known.
+        width: Number of cells in the charge bar.
+
+    Returns:
+        Styled content suitable for a one-row ``Label``.
+    """
     if not prompt_tokens or not window:
-        return ""
-    filled = max(1, round(min(1.0, prompt_tokens / window) * width))
-    bar = "▰" * filled + "▱" * (width - filled)
-    return f"{_k(prompt_tokens)} / {_k(window)}  {bar}"
+        return Content.assemble(("◈ ", "$text-muted"), ("—", "$text-muted"))
+    ratio = min(1.0, prompt_tokens / window)
+    tone = "$error" if ratio >= 0.9 else "$warning" if ratio >= 0.7 else "$primary"
+    units = ratio * width
+    full = min(width, int(units))
+    cells: list[tuple[str, str]] = [("█", tone)] * full
+    if full < width and units - full > 0.05:
+        partial = _PARTIAL[min(len(_PARTIAL) - 1, int((units - full) * len(_PARTIAL)))]
+        cells.append((partial, tone))
+    cells.extend([("░", "$border-blurred")] * (width - len(cells)))
+    return Content.assemble(
+        ("◈ ", tone),
+        (_k(prompt_tokens), "$foreground"),
+        ("/", "$text-muted"),
+        (_k(window), "$text-muted"),
+        "  ",
+        *cells,
+        (f" {round(ratio * 100)}%", tone),
+    )
 
 
 class SessionPanel(Vertical):
-    """Model, context, tool health, and background jobs at a glance."""
+    """Context, tool health, and background jobs at a glance.
+
+    Attention rows are always visible; healthy rows fold into one summary so
+    the panel reports exceptions first and still exposes the full inventory.
+    """
 
     def compose(self) -> ComposeResult:
         yield Label("SESSION", classes="section")
-        yield Button("", id="session-model", classes="quiet-button")
         yield Label("", id="session-context", classes="session-row -off")
         yield Vertical(id="session-tools")
         with Vertical(id="session-jobs-section"):
             yield Label("BACKGROUND", classes="section")
             yield Vertical(id="session-jobs")
 
-    def show_model(self, model: str | None, mode: str) -> None:
-        button = self.query_one("#session-model", Button)
-        button.label = Content.assemble(
-            ("● ", "$success") if model else ("▲ ", "$error"),
-            (model or "No model loaded", "bold" if model else ""),
-        )
-        button.tooltip = f"{mode} model · open Capabilities for details"
-
-    def show_context(self, meter: str) -> None:
+    def show_context(self, meter: Content) -> None:
+        """Replace the context meter; the row stays reserved when unknown."""
         label = self.query_one("#session-context", Label)
-        label.update(Content.assemble(("context ", "$text-muted"), meter))
-        label.display = bool(meter)
+        label.update(meter)
+        label.tooltip = "Context window used / available"
+        label.display = True
 
     async def show_tools(self, rows: list[Row]) -> None:
-        await self._fill(self.query_one("#session-tools", Vertical), rows)
+        """Show attention rows and fold healthy tools behind a summary."""
+        tools = self.query_one("#session-tools", Vertical)
+        open_summary = list(tools.query(Collapsible).filter(".session-more"))
+        expanded = bool(open_summary) and not open_summary[0].collapsed
+        alerts = [row for row in rows if row.tone in _ATTENTION]
+        healthy = [row for row in rows if row.tone not in _ATTENTION]
+        async with tools.batch():
+            await tools.remove_children()
+            if alerts:
+                await tools.mount_all(self._labels(alerts, align=True))
+            if healthy:
+                body = Vertical(
+                    *self._labels(healthy, align=True), classes="session-healthy"
+                )
+                await tools.mount(
+                    Collapsible(
+                        body,
+                        title=f"{len(healthy)} more {'tool' if len(healthy) == 1 else 'tools'}",
+                        collapsed=not expanded,
+                        classes="session-more",
+                    )
+                )
+            if not rows:
+                await tools.mount(
+                    Label("No tools reported", classes="session-row -off")
+                )
 
     async def show_jobs(self, rows: list[Row]) -> None:
+        """Show only the background jobs that the registry reports."""
         self.query_one("#session-jobs-section").display = bool(rows)
         await self._fill(self.query_one("#session-jobs", Vertical), rows)
 
     @staticmethod
-    async def _fill(container: Vertical, rows: list[Row]) -> None:
-        widgets = [
+    def _labels(rows: list[Row], *, align: bool) -> list[Label]:
+        return [
             Label(
-                Content.assemble(
-                    f"{row.glyph} ",
-                    row.name,
-                    (f" · {row.state}" if row.state else "", "$text-muted"),
-                ),
+                SessionPanel._content(row, align=align),
                 classes=f"session-row -{row.tone}",
                 markup=False,
             ).with_tooltip(row.detail or row.name)
             for row in rows
         ]
+
+    @staticmethod
+    def _content(row: Row, *, align: bool) -> Content:
+        if not align:
+            return Content.assemble(
+                f"{row.glyph} ",
+                row.name,
+                (f" · {row.state}" if row.state else "", "$text-muted"),
+            )
+        # A fixed name column keeps state words aligned for quick scanning.
+        name = f"{row.name:<14}"
+        if row.state:
+            return Content.assemble(
+                f"{row.glyph} {name}", (f" {row.state}", "$text-muted")
+            )
+        return Content(f"{row.glyph} {row.name}")
+
+    @staticmethod
+    async def _fill(container: Vertical, rows: list[Row]) -> None:
         async with container.batch():
             await container.remove_children()
-            await container.mount_all(widgets)
+            await container.mount_all(SessionPanel._labels(rows, align=False))

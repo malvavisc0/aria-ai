@@ -41,6 +41,7 @@ class CapabilitiesScreen(ModalScreen[None]):
             )
 
     def on_mount(self) -> None:
+        self.set_class(self.size.width < 74, "-narrow")
         self.query_one(VerticalScroll).focus()
         self.run_worker(self._load())
 
@@ -70,6 +71,11 @@ class CapabilitiesScreen(ModalScreen[None]):
                         classes="capability-row",
                     )
                 )
+        item_count = sum(len(items) for items in groups.values())
+        per_item = 2 if self.size.width < 74 else 1
+        desired = 6 + len(groups) + item_count * per_item
+        max_height = max(8, int(self.app.size.height * 0.90))
+        self.query_one("#capabilities-dialog").styles.height = min(desired, max_height)
         listing = self.query_one(VerticalScroll)
         await listing.remove_children()
         await listing.mount(*rows)

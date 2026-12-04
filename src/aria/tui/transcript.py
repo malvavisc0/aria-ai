@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import sys
 from pathlib import Path
 from time import monotonic
@@ -18,6 +19,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.screen import ModalScreen
+from textual.widget import Widget
 from textual.widgets import Button, Collapsible, Label, Markdown, OptionList, Static
 
 # Private API: textual 8.x exports no MarkdownTable/MarkdownTableContent
@@ -31,6 +33,29 @@ from aria.core.render import sources_footer
 from aria.core.store.store import ArtifactRecord
 
 type Evidence = Artifact | ArtifactRecord
+
+# Keep a value and its unit on the same line; keep numeric table columns aligned.
+_UNITS = re.compile(
+    r"(\d[\d.,–—-]*)\s+"
+    r"(Wh/kg|kWh|MWh|GWh|Wh|kg|kW|MW|GW|mm|cm|km|GB|TB|MB|ms|min|°C|°F|%)"
+    r"(?![A-Za-z])"
+)
+_NUMERIC = re.compile(r"^\s*[<>≈~±+\-–—$€£]?\s*\d")
+
+
+def _numeric_columns(rows: list[list[Content]]) -> list[bool]:
+    """Right-align columns whose every non-empty data cell starts with a number."""
+    width = max((len(row) for row in rows), default=0)
+    aligned: list[bool] = []
+    for index in range(width):
+        values = [
+            row[index].plain.strip()
+            for row in rows
+            if index < len(row) and row[index].plain.strip()
+        ]
+        aligned.append(bool(values) and all(_NUMERIC.match(value) for value in values))
+    return aligned
+
 
 _PREVIEW_SUFFIXES = {
     ".csv",
@@ -49,6 +74,54 @@ _PREVIEW_SUFFIXES = {
 }
 
 
+class NotebookTableContent(MarkdownTableContent):
+    """Table content that right-aligns numeric columns.
+
+    Composition and row updates stay in Textual's implementation; alignment is
+    applied as a post-pass so upgrades to the private table code keep working.
+    """
+
+    def __init__(
+        self,
+        headers: list[Content],
+        rows: list[list[Content]],
+        alignments: list[bool],
+    ) -> None:
+        super().__init__(headers, rows)
+        self.alignments = alignments
+
+    def _align(self, cell: Widget, index: int) -> None:
+        right = index < len(self.alignments) and self.alignments[index]
+        cell.styles.text_align = "right" if right else "left"
+
+    def _apply_alignments(self) -> None:
+        self.alignments = _numeric_columns(self.rows)
+        for index, header in enumerate(self.query(".header")):
+            self._align(header, index)
+        for row_index in range(1, self.last_row + 1):
+            for index, cell in enumerate(self.query(f".cell.row{row_index}")):
+                self._align(cell, index)
+
+    def on_mount(self) -> None:
+        super().on_mount()
+        self._apply_alignments()
+
+    def _update_content(
+        self, headers: list[Content], rows: list[list[Content]]
+    ) -> None:
+        super()._update_content(headers, rows)
+        self.rows = rows.copy()
+        self._apply_alignments()
+
+    async def _update_rows(self, updated_rows: list[list[Content]]) -> None:
+        if not updated_rows:
+            return
+        previous_last = self.last_row
+        await super()._update_rows(updated_rows)
+        self.rows = self.rows[: max(0, previous_last - 1)] + updated_rows
+        self._apply_alignments()
+
+
 class NotebookTable(MarkdownTable):
     """Keep short cells intact and give prose columns room to wrap."""
 
@@ -62,7 +135,9 @@ class NotebookTable(MarkdownTable):
 
     def compose(self) -> ComposeResult:
         self._headers, self._rows = self._get_headers_and_rows()
-        grid = MarkdownTableContent(self._headers, self._rows)
+        grid = NotebookTableContent(
+            self._headers, self._rows, _numeric_columns(self._rows)
+        )
         self._size_columns(grid)
         yield grid
 
@@ -98,7 +173,7 @@ class NotebookMarkdown(Markdown):
 
 
 class TurnAnswer(Vertical):
-    """A streamed answer with activity above it and evidence below."""
+    """A streamed answer with its activity disclosure below it."""
 
     def __init__(self, heading: Horizontal, *, live: bool = False) -> None:
         super().__init__(classes="message answer-message")
@@ -112,7 +187,7 @@ class TurnAnswer(Vertical):
         self.artifacts: list[Evidence] = []
         self.activity = Collapsible(
             self._steps,
-            collapsed=False,
+            collapsed=not live,
             collapsed_symbol="▸",
             expanded_symbol="▾",
             classes="activity",
@@ -127,9 +202,9 @@ class TurnAnswer(Vertical):
 
     def compose(self) -> ComposeResult:
         yield self._heading
-        yield self.activity
         yield self.answer
         yield self._cursor
+        yield self.activity
         yield self._evidence
 
     async def write(self, text: str) -> None:
@@ -180,8 +255,15 @@ class TurnAnswer(Vertical):
 
     def _show_activity(self) -> None:
         if not self.activity.display:
-            self.activity.title = "Activity"
             self.activity.display = True
+        if not self.finished:
+            self.activity.title = self._live_title()
+
+    def _live_title(self) -> str:
+        count = len(self._steps.children) - int(self._thought)
+        if count <= 0:
+            return "Working"
+        return f"Working · {count} {'step' if count == 1 else 'steps'}"
 
     def _end_activity(self, *, interrupted: bool) -> None:
         self.finished = True
@@ -240,12 +322,34 @@ class TurnAnswer(Vertical):
             if files:
                 parts.append(files[0] if len(files) == 1 else f"{len(files)} artifacts")
             label = " · ".join(parts)
-            self._evidence.label = Content(f"◆  {label}  ›")
+            self._evidence.label = Content(f"◆  Evidence · {label}  ›")
             self._evidence.tooltip = "Inspect sources and artifacts · Ctrl+J"
             self._evidence.display = True
 
     def _parser(self) -> MarkdownIt:
         parser = MarkdownIt("gfm-like", {"html": False})
+
+        def keep_post_emphasis_space(state: StateCore) -> None:
+            # Textual trims a leading space at a style boundary; keep it as NBSP.
+            after = {"strong_close", "em_close", "s_close"}
+            for block in state.tokens:
+                if not block.children:
+                    continue
+                previous = ""
+                for token in block.children:
+                    if token.type == "text":
+                        token.content = _UNITS.sub(
+                            lambda match: f"{match.group(1)}\u00a0{match.group(2)}",
+                            token.content,
+                        )
+                        if previous in after and token.content.startswith(" "):
+                            token.content = "\u00a0" + token.content[1:]
+                    previous = token.type
+
+        parser.core.ruler.after(
+            "text_join", "aria_emphasis_spaces", keep_post_emphasis_space
+        )
+
         numbers = {
             parser.normalizeLink(item.url): index
             for index, item in enumerate(self.sources, 1)
@@ -275,7 +379,7 @@ class TurnAnswer(Vertical):
                                 "text",
                                 "",
                                 0,
-                                content=f"{'' if automatic else ' '}[{number}]",
+                                content=f"{'' if automatic else chr(0xA0)}[{number}]",
                             )
                         )
                         number = None
@@ -312,7 +416,8 @@ class EvidenceScreen(ModalScreen[None]):
                 return urlsplit(item.url).hostname or item.kind
             except ValueError:
                 pass
-        return item.mime or item.kind
+        suffix = Path(item.path).suffix.lstrip(".") if item.path else ""
+        return suffix or item.kind
 
     def compose(self) -> ComposeResult:
         options: list[Option] = []
@@ -328,7 +433,7 @@ class EvidenceScreen(ModalScreen[None]):
             for index, item in enumerate(items, start):
                 prefix = f"[{index + 1}]  " if group == "Sources" else " ◆   "
                 prompt = Content.assemble(
-                    prefix, item.name, "\n     ", (self._item_context(item), "dim")
+                    prefix, item.name, "  ", (self._item_context(item), "dim")
                 )
                 options.append(Option(prompt, id=str(index)))
         with Vertical(id="evidence-dialog"):

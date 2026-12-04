@@ -2,7 +2,13 @@
 
 **Status:** Design companion to `docs/plan-retire-chainlit.md` (§6.7)
 **Date:** 2026-12-02
-**Update 2026-12-03:** Worker agents were removed. Long work runs as background jobs (`ax processes start`), and the Tasks panel became the **Session panel**: model and context use, one row per capability (`●` ready, `○` off, `◌` checked on the first turn, `▲` needs fixing), and a **Background** list of jobs. `/tasks` became `/jobs`. M4 and the key map below describe the current layout.
+**Implementation update (2026-12-03):** The composer uses a contextual hint bar
+instead of `Footer`; activity now streams below the answer; the context gauge is
+`◈ 18k/128k  █▏░░░░░░░░ 14%`; the model block compacts to `N fixes`; and the
+session panel folds healthy tools behind `N more tools`. Diagrams below predate
+that cleanup.
+
+**Update 2026-12-03:** Worker agents were removed. Long work runs as background jobs (`ax processes start`), and the Tasks panel became the **Session panel**: a charge-style context gauge, attention-first capability rows (`●` ready, `○` disabled, `◌` not checked, `▲` needs fixing), healthy tools folded behind **N more tools**, and a **Background** list of jobs. `/tasks` became `/jobs`. M4 and the key map below predate the 2026-12-03 readability pass; see the implementation update above for current details.
 **Scope:** The `aria chat` Textual TUI, its plain-REPL fallback, and the audio-as-tools flows. Aria is a general-purpose assistant — research, reports, code review, experiments — not a coding agent. There is **no microphone mode**: audio is an artifact the assistant reads or writes through `ax voice` tools, never a live input stream.
 
 ---
@@ -70,7 +76,7 @@ are not yet in the notebook, such as artifact previews and export actions.
 
 1. **The answer is the hero; the evidence is the proof.** Aria's differentiator is visible work — thinking, actions, sources — but it must never bury the answer. Fold activity into one summary line when a turn ends.
 2. **Assistant, not agent.** The UI is organized around tasks a person has (research, report, review, experiment), not around code repositories, diffs, or patch staging. Code review is a workflow, not the identity.
-3. **One turn, one block.** Prompt, activity, answer. Activity streams below the prompt and above the answer, in execution order, so the eye ends on the answer.
+3. **One turn, one block.** Prompt, answer, activity, evidence. Activity streams below the answer in execution order, so the eye lands on the answer first and the work remains one level down.
 4. **Progressive disclosure.** One line per step (`web search "…" ✓ 1.2s`), expandable to arguments and output. Thinking is a dim summary when done and a scrolling stream while running.
 5. **Panes, not windows.** A sidebar (session panel above threads) and an artifacts/sources panel dock around a scrollable chat column. Everything degrades at 80×24 and works over SSH in 256 colors.
 6. **Streaming everywhere.** Tokens, thinking, and step status arrive as events and render incrementally; background jobs are polled only while one runs.
@@ -134,7 +140,7 @@ Streaming Markdown: Textual v4 added `Markdown.append`; later releases (v5–v8)
 | Artifacts/Sources panel | `TabbedContent` with `OptionList` + `Markdown` preview |
 | Composer | `Input` growing to `TextArea` on `Alt+Enter`; slash/`@` completion via `OptionList` overlay |
 | Palette | `OptionList` overlay (fuzzy-filtered) |
-| Status bar / keys | `Header` + `Footer` with bindings |
+| Status bar / keys | Custom contextual hint bar (Commands, Threads, New; Evidence/Activity only when present) |
 
 ---
 
@@ -227,7 +233,7 @@ When the turn ends, thinking and step rows fold into a single summary line. `Ctr
                                                    │  SESSION
   ▌ Where do solid-state batteries stand?   15:36  │
                                                    │  ● qwen3.8-flash
-    Bottom line: solid-state cells ship in small   │  context 18k / 128k  ▰▱▱▱▱▱▱▱
+    Bottom line: solid-state cells ship in small   │  ◈ 18k/128k  █▏░░░░░░░░ 14%
     volumes in 2026; yield, not chemistry, now     │
     sets the pace.                                 │  ● Web search
                                                    │  ● Browser
@@ -246,7 +252,7 @@ When the turn ends, thinking and step rows fold into a single summary line. `Ctr
  ╰─────────────────────────────────────────────╯   │
 ```
 
-The masthead dot shows idle (`●` green), working (`◌`), or error (`●` red); `▲ n` counts capabilities that need fixing, and the button opens the Capabilities screen. Each capability row's tooltip carries the detail and the fix command. Optional add-ons that aren't installed read `○ … not installed` instead of a warning. Background jobs appear only while some exist; the list refreshes every 3 seconds while a job runs, and a toast announces each job that finishes. Thread rows show the auto-generated title (from `core/title.py` → `ThreadRenamed`). On narrow terminals the whole sidebar is the `Ctrl+B` drawer.
+The masthead dot shows idle (`●` green), working (`◌`), or error (`●` red); `N fixes` counts capabilities that need fixing, and the button opens the Capabilities screen. Each capability row's tooltip carries the detail and the fix command. Optional add-ons that aren't installed read `○ … not installed` instead of a warning. Background jobs appear only while some exist; the list refreshes every 3 seconds while a job runs, and a toast announces each job that finishes. Thread rows show the auto-generated title (from `core/title.py` → `ThreadRenamed`). On narrow terminals the whole sidebar is the `Ctrl+B` drawer.
 
 ### M5 — Command palette + recipes
 
@@ -625,7 +631,7 @@ Contextual list keys: thread sidebar `n` rename, `d` delete (confirm), `e` expor
 - **Metadata:** dim, right-aligned timestamps.
 - **Activity:** one line per step; dim name, status glyph, elapsed time right-aligned.
 - **Borders:** only around docked panels and the composer; never around the answer.
-- **Spacing:** one blank line between turns; two between the activity block and the answer.
+- **Spacing:** one blank line between turns; the answer comes before the activity disclosure.
 - **Icons:** `▸` activity, `✓` done, `✗` error, `◌` running, `●/○` task steps, `◆` artifact, `♪` audio. No emoji.
 - **Motion:** one spinner in the active row; no flashing; streaming cursor `▌`.
 - **Themes:** dark by default and a light theme, both using the same semantic tokens. Honor `NO_COLOR` by dropping color while keeping bold/dim; never rely on color alone for status.

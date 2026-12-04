@@ -17,7 +17,7 @@ NOTEBOOK_DARK = Theme(
     error="#ffa59b",
     variables={
         "text-muted": "#9aa8a6",
-        "border-blurred": "#34433f",
+        "border-blurred": "#566d64",
         "block-cursor-background": "#254239",
         "block-cursor-foreground": "#e9e8df",
         "block-hover-background": "#23302e",
@@ -43,7 +43,7 @@ NOTEBOOK_LIGHT = Theme(
     dark=False,
     variables={
         "text-muted": "#526059",
-        "border-blurred": "#a5b4a8",
+        "border-blurred": "#788a80",
         "block-cursor-background": "#d4e8d9",
         "block-cursor-foreground": "#25312c",
         "block-hover-background": "#e0e8dd",
@@ -70,6 +70,8 @@ Screen {
     padding: 1 3 0 3;
     border-bottom: solid $border-blurred;
 }
+Screen.-narrow #masthead { padding: 1 2 0 2; }
+Screen.-compact #wordmark, Screen.-compact #mast-divider { display: none; }
 #wordmark { width: auto; color: $primary; text-style: bold; }
 #mast-divider { width: 3; margin-left: 1; color: $text-muted; content-align: center middle; }
 #thread-title { width: 1fr; color: $foreground; }
@@ -80,6 +82,7 @@ Screen {
 
 #body { height: 1fr; layers: notebook drawer; }
 #main { width: 1fr; padding: 0 3; }
+Screen.-narrow #main { padding: 0 2; }
 #reading { width: 100%; }
 #chat {
     height: 1fr;
@@ -87,7 +90,7 @@ Screen {
     scrollbar-size: 1 1;
 }
 /* min-height keeps a short thread at the top while the scroll anchor follows replies. */
-#transcript { height: auto; min-height: 100%; }
+#transcript { height: auto; min-height: 100%; padding-bottom: 1; }
 .message { height: auto; }
 .turn-heading { height: 1; }
 .role { width: 1fr; text-style: bold; }
@@ -107,12 +110,12 @@ Screen {
 .answer-message > .turn-heading { display: none; }
 .answer-message.-standalone > .turn-heading { display: block; margin-bottom: 1; }
 
-/* Prose reads best at ~70-100 characters; tables and code keep the full column. */
+/* Prose reads best at 70-80 characters; tables and code keep the full column. */
 #transcript MarkdownParagraph,
 #transcript MarkdownBulletList,
 #transcript MarkdownOrderedList,
 #transcript MarkdownBlockQuote,
-#transcript MarkdownHeader { max-width: 100; }
+#transcript MarkdownHeader { max-width: 80; }
 #transcript MarkdownBulletList, #transcript MarkdownOrderedList { margin-bottom: 1; }
 
 #transcript Markdown { height: auto; padding: 0; color: $foreground; }
@@ -122,7 +125,7 @@ Screen {
     color: $foreground;
     background: transparent;
     text-style: bold;
-    margin: 1 0 0 0;
+    margin: 1 0 1 0;
 }
 #transcript Markdown > MarkdownHeader:first-child { margin-top: 0; }
 #transcript MarkdownHorizontalRule { border-bottom: solid $border-blurred; }
@@ -149,7 +152,7 @@ Screen {
 #transcript MarkdownBlock > .code_inline { background: $surface; color: $primary; }
 
 #sidebar {
-    width: 32;
+    width: 34;
     height: 1fr;
     padding: 1 1 0 2;
     border-left: solid $border-blurred;
@@ -182,12 +185,13 @@ Screen.-compact #close-threads { display: block; }
     color: $text-muted;
 }
 #threads > ListItem.-current { color: $foreground; text-style: bold; }
+#threads .turn-heading { height: auto; }
 #threads > ListItem.-highlight { background: transparent; }
 #threads:focus > ListItem.-highlight {
     background: $block-cursor-background;
     color: $block-cursor-foreground;
 }
-.thread-name { width: 1fr; height: 1; }
+.thread-name { width: 1fr; height: auto; max-height: 2; text-wrap: wrap; text-overflow: clip; overflow: hidden; }
 .thread-marker { width: 2; color: $primary; }
 #thread-note { display: none; color: $warning; height: 2; }
 
@@ -195,17 +199,21 @@ Screen.-compact #close-threads { display: block; }
 #session > .section, #session-jobs-section > .section { margin-bottom: 1; }
 #session-tools, #session-jobs { height: auto; }
 #session-jobs-section { height: auto; margin-top: 1; display: none; }
-.session-row { height: 1; width: 100%; color: $foreground; }
+.session-row { height: 1; width: 100%; color: $foreground; text-wrap: nowrap; text-overflow: ellipsis; }
 .session-row.-off, .session-row.-wait { color: $text-muted; }
 .session-row.-fix { color: $warning; }
 .session-row.-live { color: $primary; }
-#session-model { width: 100%; max-width: 100%; color: $foreground; }
 #session-context { margin-bottom: 1; }
+.session-more { height: auto; margin-top: 1; background: transparent; border: none; padding: 0; }
+.session-more > CollapsibleTitle { color: $text-muted; padding: 0; }
+.session-more > CollapsibleTitle:focus, .session-more > CollapsibleTitle:hover { color: $primary; }
+.session-more > Contents { padding: 0 0 0 2; }
+.session-healthy { height: auto; }
 
-#composer { height: auto; margin: 0 1 0 0; }
+#composer { height: auto; margin: 0 1 0 0; border-top: solid $border-blurred; }
 #new-reply { display: none; margin: 0 0 0 2; color: $primary; text-style: bold; }
 .writing-cursor { height: 1; color: $primary; text-style: blink; }
-#status { height: 1; padding: 0 2; color: $text-muted; display: none; }
+#status { height: 1; padding: 0 2; color: $text-muted; }
 #status.-busy { color: $primary; }
 #status.-error { color: $error; }
 #prompt-frame {
@@ -225,10 +233,7 @@ Screen.-compact #close-threads { display: block; }
     color: $foreground;
 }
 #prompt > .input--placeholder { color: $text-muted; }
-#composer Footer { height: 2; padding: 0 1 1 1; background: $background; }
-FooterKey { height: 1; margin-right: 1; }
-FooterKey > .footer-key--key { color: $primary; background: $background; }
-FooterKey > .footer-key--description { color: $text-muted; background: $background; }
+#hints { height: 1; margin-top: 1; padding: 0 1; color: $text-muted; background: $background; }
 
 .quiet-button {
     width: auto;
@@ -250,18 +255,22 @@ FooterKey > .footer-key--description { color: $text-muted; background: $backgrou
     background: $block-hover-background;
 }
 #model { max-width: 60%; margin-left: 2; color: $foreground; }
+Screen.-narrow #model { max-width: 50%; margin-left: 1; }
 #send { margin: 0 1; color: $primary; text-style: bold; }
 #welcome { height: auto; padding: 1 2 0 2; }
-#welcome-kicker { color: $primary; text-style: bold; }
-#welcome-title { color: $foreground; text-style: bold; margin-top: 1; }
+Screen.-narrow #welcome { padding: 1 1 0 1; }
+Screen.-narrow .starter { margin-bottom: 0; }
+#welcome-title { color: $foreground; text-style: bold; }
 #welcome-description { color: $text-muted; margin-bottom: 1; }
-.starter { width: 100%; padding: 0 1; background: $panel; }
+.starter { width: 100%; padding: 0 1; background: $panel; margin-bottom: 1; border-left: outer transparent; }
+.starter:hover, .starter:focus { border-left: outer $primary; }
 .starter-group { height: auto; }
 .starter-group > .starter { width: 1fr; margin: 0 1 0 0; }
-.starter-group.-second { margin-top: 1; }
+.starter-group.-second { margin-top: 0; }
 Screen.-compact .starter-group { layout: vertical; }
 Screen.-compact .starter-group.-second { margin-top: 0; }
-Screen.-compact .starter-group > .starter { width: 100%; margin: 0; }
+Screen.-compact .starter-group > .starter { width: 100%; margin: 0 0 1 0; }
+Screen.-narrow .starter-group > .starter { margin: 0; }
 .event { height: auto; color: $text-muted; }
 .event.error { color: $error; }
 
@@ -320,7 +329,7 @@ CapabilitiesScreen { align: center middle; background: $background 65%; }
 #capabilities-dialog {
     width: 88;
     max-width: 94%;
-    height: 36;
+    height: 20;
     max-height: 90%;
     background: $panel;
     border: round $primary;
@@ -341,12 +350,12 @@ CapabilitiesScreen { align: center middle; background: $background 65%; }
     scrollbar-size: 1 1;
     scrollbar-background: $panel;
 }
-.capability-section { height: 1; margin-top: 1; color: $primary; text-style: bold; }
+.capability-section { height: 1; margin-top: 1; color: $text-muted; text-style: bold; }
 .capability-row { height: auto; }
-.capability-heading { width: 34; height: 1; }
+.capability-heading { width: 40; height: 1; }
 .capability-name { width: 1fr; text-style: bold; text-wrap: nowrap; text-overflow: ellipsis; }
 .capability-state {
-    width: 16;
+    width: 13;
     padding: 0 1;
     margin-left: 1;
     text-align: center;

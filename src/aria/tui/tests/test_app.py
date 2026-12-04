@@ -11,7 +11,16 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from textual.command import CommandPalette
 from textual.containers import VerticalScroll
-from textual.widgets import Button, Input, Label, ListView, Markdown, OptionList, Static
+from textual.widgets import (
+    Button,
+    Collapsible,
+    Input,
+    Label,
+    ListView,
+    Markdown,
+    OptionList,
+    Static,
+)
 
 from aria.core.capabilities import Capability, Status
 from aria.core.engine import ConversationEngine
@@ -63,8 +72,11 @@ async def test_tui_mounts_core_widgets() -> None:
         prompt = app.query_one("#prompt", Input)
         assert prompt.has_focus
         assert not app.query_one("#session-jobs-section").display
-        assert not app.query_one("#status").display  # Idle: no hint row above the box.
+        assert not str(
+            app.query_one("#status", Static).content
+        )  # Idle: the row is reserved.
         assert "@path" in str(prompt.placeholder)
+        assert "^J Evidence" not in str(app.query_one("#hints", Static).content)
         assert not app.query_one("#sidebar").display
         reading = app.query_one("#reading").region
         assert reading.width == 74
@@ -90,7 +102,7 @@ async def test_tui_mounts_core_widgets() -> None:
             app.query_one("#transcript").region.y
             == app.query_one("#masthead").region.bottom
         )
-        assert app.query_one("#welcome-kicker").region.y == chat.y + 1
+        assert app.query_one("#welcome-title").region.y == chat.y + 1
 
         await pilot.click("#starter-0")
         assert prompt.value == "Research this and cite the key claims: "
@@ -188,7 +200,9 @@ async def test_drawer_switches_to_history_and_restores_evidence(tmp_path: Path) 
         assert str(app.query_one("#thread-title", Label).content) == target.title
         answer = app.query_one(TurnAnswer)
         assert answer.answer.source == brief
-        assert not answer.activity.collapsed and answer.activity.title == "1 step"
+        assert answer.activity.collapsed and answer.activity.title == "1 step"
+        # The answer comes first; the disclosure sits below it.
+        assert answer.activity.region.y >= answer.answer.region.bottom
         assert "2 sources · brief.md" in str(answer.query_one(Button).label)
         svg = app.export_screenshot(simplify=True)
         assert "pilot&#160;report&#160;[1]" in svg
@@ -196,15 +210,17 @@ async def test_drawer_switches_to_history_and_restores_evidence(tmp_path: Path) 
         assert url in svg  # Inline code was not turned into a numbered link.
 
         await pilot.press("ctrl+o")
-        assert answer.activity.collapsed
-        await pilot.press("ctrl+o")
         assert not answer.activity.collapsed
+        await pilot.press("ctrl+o")
+        assert answer.activity.collapsed
         assert "Find pilots" in str(answer.query_one(".activity-step", Static).content)
         await pilot.press("ctrl+j")
-        assert not answer.activity.collapsed
+        assert answer.activity.collapsed
         assert isinstance(app.screen, EvidenceScreen)
         options = app.screen.query_one(OptionList)
         assert "example.org" in str(options.get_option("0").prompt)
+        artifact = str(options.get_option("2").prompt)
+        assert "brief.md" in artifact and "md" in artifact and "text" not in artifact
         await pilot.press("down", "down", "c")
         assert app.clipboard == brief_path
         await pilot.press("enter")
@@ -390,6 +406,8 @@ async def test_turn_finishes_while_inspecting_an_earlier_answer(
         answer = list(app.query(TurnAnswer))[-1]
         assert answer.answer.source == "Partial answer"
         assert not answer.activity.collapsed
+        assert answer.activity.title.startswith("Working")
+        assert answer.activity.region.y >= answer.answer.region.bottom
         assert "Internal thinking" not in app.export_screenshot()
         await pilot.press("ctrl+j")
         assert isinstance(app.screen, EvidenceScreen)
@@ -405,6 +423,10 @@ async def test_turn_finishes_while_inspecting_an_earlier_answer(
         assert answer.answer.source == f"Final [report]({url})."
         assert str(app.query_one("#thread-title", Label).content) == "New title"
         assert prompt.has_focus
+        hints = str(app.query_one("#hints", Static).content)
+        assert "^J Evidence" in hints and "^O Activity" in hints
+        assert "^C Cancel" not in hints
+        assert "Send" in str(app.query_one("#send", Button).label)
 
 
 async def test_cancel_keeps_partial_answer_and_draft(
@@ -587,9 +609,9 @@ async def test_short_thread_reads_from_the_top_with_a_comfortable_measure(
         assert not answer.query_one(".turn-heading").display
         # Prose wraps at a readable width even on a wide terminal.
         paragraph = answer.answer.query_one("MarkdownParagraph")
-        assert paragraph.region.width <= 100
-        # Idle again: no status row, no writing cursor.
-        assert not app.query_one("#status").display
+        assert paragraph.region.width <= 80
+        # Idle again: no status text, no writing cursor.
+        assert not str(app.query_one("#status", Static).content)
         assert not answer.query_one(".writing-cursor").display
 
 
@@ -633,14 +655,19 @@ async def test_session_panel_shows_model_context_tools_and_attention(
         await pilot.pause()
         rows = [str(label.content) for label in app.query(Label).filter(".session-row")]
         text = "\n".join(rows)
-        assert "qwen-test" in str(app.query_one("#session-model", Button).label)
-        assert "context 64k / 128k  ▰▰▰▰▱▱▱▱" in text
-        assert "● Web search" in text and "▲ Browser · not running" in text
+        assert "◈ 64k/128k  █████░░░░░ 50%" in text
+        assert "● Web search" in text and "▲ Browser" in text and "not running" in text
         assert "● Documents" in text and "● Image OCR" in text
-        assert "○ Voice · off" in text
-        assert "◌ github · first turn" in text
+        assert "○ Voice" in text and "disabled" in text
+        assert "◌ github" in text and "not checked" in text
+        summary = app.query_one(".session-more", Collapsible)
+        assert summary.collapsed and "7 more tools" in str(summary.title)
+        summary.collapsed = False
+        await app._refresh_capabilities()
+        await pilot.pause()
+        assert not app.query_one(".session-more", Collapsible).collapsed
         masthead = str(app.query_one("#model", Button).label)
-        assert "qwen-test" in masthead and "▲ 1" in masthead
+        assert "qwen-test" in masthead and "▲ 1 fix" in masthead
         sidebar = app.query_one("#sidebar").region
         threads = app.query_one("#threads").region
         assert app.query_one("#session").region.y < threads.y < sidebar.bottom
@@ -669,7 +696,7 @@ async def test_session_panel_prefers_served_context_window(
         await pilot.pause()
         rows = [str(label.content) for label in app.query(Label).filter(".session-row")]
         text = "\n".join(rows)
-        assert "context 16k / 32k  ▰▰▰▰▱▱▱▱" in text
+        assert "◈ 16k/32k  █████░░░░░ 50%" in text
 
 
 async def test_finished_background_job_is_announced_once(
@@ -707,7 +734,7 @@ async def test_jobs_command_reports_when_nothing_runs() -> None:
         app.query_one(Input).value = "/jobs"
         await pilot.press("enter")
         status = app.query_one("#status", Static)
-        assert status.display and "No background jobs" in str(status.content)
+        assert "No background jobs" in str(status.content)
 
 
 async def test_new_reply_cue_appears_only_when_scrolled_away(
@@ -757,3 +784,253 @@ async def test_new_reply_cue_appears_only_when_scrolled_away(
         await asyncio.wait_for(task, timeout=3)
         await pilot.pause()
         assert not cue.display
+
+
+async def test_narrow_terminal_keeps_title_hints_and_placeholder() -> None:
+    store, user, _, engine = _fixtures()
+    long_title = "A very long thread title that still leaves room for the prompt"
+    conversation = store.create_conversation(user.id, title=long_title)
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(52, 20)) as pilot:
+        await pilot.pause()
+        prompt = app.query_one("#prompt", Input)
+        assert prompt.placeholder == "Ask Aria…"
+        assert not app.query_one("#wordmark").display
+        assert not app.query_one("#mast-divider").display
+        assert app.query_one("#model").display
+        assert app.query_one("#thread-title").region.width >= 10
+        hints = str(app.query_one("#hints", Static).content)
+        assert "^K Commands" in hints and "^B Threads" in hints
+        assert "^N New" not in hints and "^J Evidence" not in hints
+        assert app.query_one("#hints").region.right <= 52
+
+
+async def test_prompt_cursor_is_hidden_while_the_placeholder_is_shown() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        prompt = app.query_one("#prompt", Input)
+        assert prompt.has_focus
+        assert not prompt._cursor_visible
+        prompt.value = "x"
+        await pilot.pause()
+        assert prompt._cursor_visible
+        prompt.value = ""
+        await pilot.pause()
+        assert not prompt._cursor_visible
+
+
+async def test_status_row_is_reserved_and_does_not_move_the_chat() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        chat = app.query_one("#chat")
+        height = chat.region.height
+        app._set_status("◌  Writing · Ctrl+C to cancel")
+        await pilot.pause()
+        assert chat.region.height == height
+        assert "Writing" in str(app.query_one("#status", Static).content)
+        app._set_status("")
+        await pilot.pause()
+        assert chat.region.height == height
+
+
+async def test_send_button_becomes_stop_and_cancels_the_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    streaming = asyncio.Event()
+
+    async def fake_turn(_: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield AnswerDelta("Partial answer")
+        streaming.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test(size=(80, 24)) as pilot:
+        send = app.query_one("#send", Button)
+        assert "Send" in str(send.label)
+        app.query_one(Input).value = "Start"
+        await pilot.press("enter")
+        await asyncio.wait_for(streaming.wait(), timeout=3)
+        assert "Stop" in str(send.label)
+        assert "stop" in str(send.tooltip or "").lower()
+        assert "^C Cancel" in str(app.query_one("#hints", Static).content)
+        task = app._turn_task
+        assert task is not None
+        await pilot.click("#send")
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=3)
+        await pilot.pause()
+        assert "Send" in str(send.label)
+
+
+async def test_hints_offer_evidence_and_activity_only_when_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+    url = "https://example.com/report"
+    mid_turn = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield ToolCallStarted("report", "search", "Find the report", {})
+        yield ToolCallFinished("report", "Done")
+        yield ArtifactCreated(Artifact("citation", "Reports", url=url))
+        mid_turn.set()
+        await release.wait()
+        yield TurnFinished(
+            request.thread_id,
+            "result",
+            f"Final [report]({url})." + sources_footer(["Reports"]),
+        )
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    async with app.run_test(size=(160, 45)) as pilot:
+        hints = str(app.query_one("#hints", Static).content)
+        assert "^J Evidence" not in hints and "^O Activity" not in hints
+        app.query_one(Input).value = "Find the report"
+        await pilot.press("enter")
+        await asyncio.wait_for(mid_turn.wait(), timeout=3)
+        hints = str(app.query_one("#hints", Static).content)
+        assert "^J Evidence" not in hints
+        assert "^O Activity" in hints
+        release.set()
+        if (task := app._turn_task) is not None:
+            await asyncio.wait_for(task, timeout=3)
+        await pilot.pause()
+        hints = str(app.query_one("#hints", Static).content)
+        assert "^J Evidence" in hints and "^O Activity" in hints
+
+
+async def test_capability_dialog_sizes_to_its_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+
+    async def snapshot(_: ConversationEngine) -> dict[str, list[Capability]]:
+        return {
+            "Runtime": [
+                Capability("Chat model", Status.LOADED, "Remote / qwen-test"),
+                Capability("Vision", Status.DISABLED, "Image input is off."),
+            ]
+        }
+
+    monkeypatch.setattr("aria.tui.capabilities.snapshot_capabilities", snapshot)
+    monkeypatch.setattr("aria.tui.app.snapshot_capabilities", snapshot)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    async with app.run_test(size=(140, 40)) as pilot:
+        assert await pilot.click("#model")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        dialog = app.screen.query_one("#capabilities-dialog")
+        assert 8 <= dialog.region.height <= 12
+
+
+async def test_long_thread_titles_wrap_in_the_sidebar() -> None:
+    store, user, conversation, engine = _fixtures()
+    title = "Solid-state battery pilot line yield and cost review"
+    store.create_conversation(user.id, title=title)
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(210, 48)) as pilot:
+        await pilot.pause()
+        label = next(
+            item
+            for item in app.query(Label).filter(".thread-name")
+            if str(item.content) == title
+        )
+        assert label.region.height >= 2
+
+
+def test_markdown_keeps_the_space_after_bold_text() -> None:
+    answer = TurnAnswer(AriaTUI._turn_heading(), live=True)
+    tokens = answer._parser().parse("**Bottom line:** pilot production")
+    texts = [
+        token.content for token in (tokens[1].children or []) if token.type == "text"
+    ]
+    assert any(content.startswith("\u00a0pilot") for content in texts)
+
+
+def test_citation_marker_uses_a_no_break_space() -> None:
+    answer = TurnAnswer(AriaTUI._turn_heading(), live=True)
+    answer.artifacts.append(
+        Artifact("citation", "Report", url="https://example.com/report")
+    )
+    tokens = answer._parser().parse("See [the report](https://example.com/report).")
+    texts = [
+        token.content for token in (tokens[1].children or []) if token.type == "text"
+    ]
+    assert any(content.startswith("\u00a0[1]") for content in texts)
+
+
+def test_markdown_keeps_units_with_their_values() -> None:
+    answer = TurnAnswer(AriaTUI._turn_heading(), live=True)
+    tokens = answer._parser().parse("**400–500 Wh/kg** in lab cells")
+    texts = [
+        token.content for token in (tokens[1].children or []) if token.type == "text"
+    ]
+    assert any("400–500\u00a0Wh/kg" in content for content in texts)
+
+
+async def test_numeric_table_columns_align_right() -> None:
+    store, user, conversation, engine = _fixtures()
+    table = (
+        "| Metric | Lab | Pilot |\n"
+        "| --- | --- | --- |\n"
+        "| Energy | 400–500 Wh/kg | < 800 |\n"
+        "| Life | 1,000+ | 300–350 Wh/kg |\n"
+    )
+    store.append_message(conversation.id, "assistant", table)
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        widget = app.query_one(NotebookTable)
+        cells = list(widget.query(".row1.cell"))
+        assert cells[0].styles.text_align != "right"
+        assert cells[1].styles.text_align == "right"
+        assert cells[2].styles.text_align == "right"
+        headers = list(widget.query(".header"))
+        assert headers[1].styles.text_align == "right"
+        assert headers[2].styles.text_align == "right"
+
+
+async def test_model_label_follows_the_resize_breakpoint() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+
+    async with app.run_test(size=(140, 40)) as pilot:
+        label = app.query_one("#model", Button)
+        assert "qwen-test" in str(label.label)
+        await pilot.resize_terminal(60, 20)
+        await pilot.pause()
+        assert "qwen-test" not in str(label.label)
+        assert "▾" in str(label.label)
+        await pilot.resize_terminal(140, 40)
+        await pilot.pause()
+        assert "qwen-test" in str(label.label)
+
+
+async def test_streamed_numeric_table_aligns_new_rows() -> None:
+    store, user, conversation, engine = _fixtures()
+    store.append_message(conversation.id, "assistant", "A report in progress.")
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        markdown = app.query_one(Markdown)
+        await markdown.update("")
+        await markdown.append("| Metric | Lab |\n| --- | --- |\n| Energy | 400–500 |\n")
+        await pilot.pause()
+        table = markdown.query_one(NotebookTable)
+        first_row = list(table.query(".row1.cell"))
+        assert first_row[1].styles.text_align == "right"
+        await markdown.append("| Life | 1,000+ |\n")
+        await pilot.pause()
+        second_row = list(table.query(".row2.cell"))
+        assert second_row[1].styles.text_align == "right"
