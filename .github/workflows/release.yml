@@ -162,7 +162,9 @@ jobs:
   build-whisper-cuda:
     name: Build whisper-server (CUDA, static)
     needs: [validate-version, lint]
-    runs-on: ubuntu-latest
+    # CUDA 12.6 packages are not published for ubuntu-latest (26.04 yet);
+    # pin the image that has the cuda-nvcc-12-6 / cuda-libraries-dev-12-6 debs.
+    runs-on: ubuntu-24.04
     timeout-minutes: 180  # 8 CUDA archs (incl. PTX) raise build time vs 5
     steps:
       - name: Checkout repository
