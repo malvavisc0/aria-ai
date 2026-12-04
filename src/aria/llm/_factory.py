@@ -183,7 +183,8 @@ def get_embeddings_model(
 
     The ``transformers``/``torch`` import is deferred to this call so that
     processes which never embed (CLI help, tests, the API before the first
-    turn) skip ~230 MB of import RSS.
+    turn) skip ~230 MB of import RSS. ``ARIA_EMBEDDINGS_QUERY_INSTRUCTION``
+    is prepended to query embeddings for retrieval-trained models (BGE/E5).
 
     Args:
         model_name: HuggingFace model ID or local path.
@@ -209,6 +210,9 @@ def get_embeddings_model(
     _tf_logging.disable_progress_bar()
 
     embedding_kwargs: dict[str, Any] = {}
+    query_instruction = get_optional_env("ARIA_EMBEDDINGS_QUERY_INSTRUCTION", "")
+    if not query_instruction.strip():
+        query_instruction = ""
     resolved_dtype = dtype or get_optional_env("ARIA_EMBEDDINGS_DTYPE", "auto")
     resolved_dtype = resolved_dtype.strip().lower()
     if resolved_dtype not in ("", "auto", "default", "none"):
@@ -226,5 +230,6 @@ def get_embeddings_model(
         model_name=model_name,
         device=device,
         trust_remote_code=True,
+        query_instruction=query_instruction or None,
         **embedding_kwargs,
     )

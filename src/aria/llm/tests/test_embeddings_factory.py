@@ -47,6 +47,16 @@ def test_auto_keeps_model_dtype(
     assert "model_kwargs" not in captured
 
 
+def test_query_instruction_is_forwarded(
+    captured: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ARIA_EMBEDDINGS_QUERY_INSTRUCTION", "query: ")
+
+    get_embeddings_model("model")
+
+    assert captured["query_instruction"] == "query: "
+
+
 def test_invalid_dtype_raises(captured: dict) -> None:
     with pytest.raises(ValueError, match="Unknown ARIA_EMBEDDINGS_DTYPE"):
         get_embeddings_model("model", dtype="float8")

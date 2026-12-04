@@ -63,7 +63,7 @@ Aria uses per-model context sizes configured via environment variables:
 **Embeddings model (8192 tokens):**
 - Loaded in-process via HuggingFace (not vLLM)
 - 8K context allows embedding longer documents
-- Runs on system RAM: ~1.2 GB at FP32 (the transformers default) for a 311M model; an int8/ONNX build would halve that (see below)
+- Runs on system RAM: ~250 MB at FP32 for the 33M `bge-small-en-v1.5` model; the default 8K `EMBEDDINGS_CONTEXT_SIZE` is the memory flush budget, not the model's 512-token input window.
 
 ## vLLM Quantization
 
@@ -103,7 +103,7 @@ a dev machine (2026-12-02):
 | Consumer | RAM | Notes |
 |----------|-----|-------|
 | `torch` + `transformers` import | ~230 MB RSS | Paid by every process that imports the embeddings path. **Lazy since 0.5.0** — CLI/help/tests no longer pay it. |
-| Embeddings weights (311M, FP32) | ~1.2 GB | In-process. The dominant system-RAM model. |
+| Embeddings weights (33M, FP32) | ~150 MB | In-process. The previous 149M model used ~600 MB. |
 | whisper.cpp `large-v3-turbo-q5_0` | ~600 MB | Only when voice is installed/enabled. Q5 is already the smallest practical quant (Q4 saves ~100 MB more). |
 | kokoro TTS | ~300 MB | Only when voice is installed/enabled. |
 | Full test suite (pytest) | ~1.2 GB peak | Serial (`pytest-xdist` is deliberately off). |
@@ -113,7 +113,7 @@ a dev machine (2026-12-02):
 
 1. **FP8 KV cache (default now)** — saves ~1.5 GB VRAM at 32K context. Nothing to do unless you overrode `ARIA_VLLM_KV_CACHE_DTYPE` before; delete the override to inherit `fp8`.
 2. **Smaller chat quant** — a 14B NVFP4 model carries ~8 GB of weights; a 9B GPTQ-INT4 carries ~5 GB. Swapping saves 2–3 GB VRAM and the same again in transient host RAM during model load. See `docs/env/.env.12gb.example` for a ready config.
-3. **Embeddings int8/ONNX (planned)** — loading the embeddings model as int8 (~300 MB instead of ~1.2 GB) is the biggest *system-RAM* lever left. Today the model loads FP32 via `transformers`; an ONNX-int8 backend is the follow-up.
+3. **Embeddings model** — now uses `bge-small-en-v1.5` (~150 MB FP32); an ONNX-int8 build remains a possible follow-up.
 4. **Lower `CHAT_CONTEXT_SIZE`** — KV cache scales linearly; 32K → 16K halves it (~1.5 GB at fp8 for an 8B model) at the cost of conversation/memory budget.
 5. **Don't stack processes** — the test suite, basedpyright, and the running stack are each fine alone; overlapping them is what drops a machine to a few GB available.
 

@@ -254,7 +254,7 @@ ARIA_VLLM_REMOTE = true
 | `BYPARR_API_URL = http://byparr:8191` | Uses Docker hostname `byparr` |
 | `ARIA_VLLM_REMOTE = true` | Required for remote LLM endpoints (no local GPU) |
 | `TOKEN_LIMIT_RATIO = 0.90` | Fraction of context window reserved for memory (0.90 = 90%) |
-| `EMBEDDINGS_CONTEXT_SIZE` | Max input tokens per embedding call — set to the model's native limit (e.g. `512` for `all-MiniLM-L6-v2`) |
+| `EMBEDDINGS_CONTEXT_SIZE` | Chat-history token flush budget per overflow cycle — not the model's input window |
 
 ---
 
@@ -389,7 +389,7 @@ No additional search service is needed — webserp is bundled as a dependency an
 - Use a lightweight LLM via the remote endpoint to minimize response latency
 - Keep `MAX_ITERATIONS` at the default (50) or lower to prevent runaway tool loops
 - Consider removing the `byparr` service from `docker-compose.yml` if search engines aren't blocking your requests (saves ~200 MB RAM)
-- **Use a small embedding model.** The default `all-MiniLM-L6-v2` (~90 MB RAM) is chosen for Pi compatibility. Do **not** use `granite-embedding-311m` (~600 MB+ RAM) on boards with less than 4 GB
+- **Use a small embedding model.** The default `BAAI/bge-small-en-v1.5` (~150 MB RAM) works on 4 GB boards; `all-MiniLM-L6-v2` (~100 MB RAM) is the lightest option. Do **not** use the 311M Granite embedding model (~1.2 GB disk / ~600 MB+ RAM) on boards with less than 4 GB.
 
 ### Embedding model alternatives
 
@@ -400,7 +400,8 @@ No additional search service is needed — webserp is bundled as a dependency an
 | `BAAI/bge-small-en-v1.5` | 33 M | ~130 MB | ~150 MB | ❌ English |
 | `ibm-granite/granite-embedding-311m-multilingual-r2` | 311 M | ~1.2 GB | ~600 MB | ✅ Yes |
 
-To switch models, update both `EMBEDDINGS_MODEL` and `EMBED_MODEL_PATH` in
+To switch models, update both `EMBEDDINGS_MODEL` and `EMBED_MODEL_PATH` (and
+`ARIA_EMBEDDINGS_QUERY_INSTRUCTION` for BGE/E5-style retrieval models) in
 Aria's `.env`, then re-run the pre-download step.
 
 ### Raspberry Pi 5 (4–8 GB RAM)

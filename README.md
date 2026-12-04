@@ -395,9 +395,11 @@ CHAT_MODEL = Qwen3.8-4B-gptq-int4
 CHAT_MODEL_PATH = malvavisc0/Qwen3.8-4B-gptq-int4
 CHAT_CONTEXT_SIZE = 65536
 
-# Embeddings model (loaded in-process via HuggingFace on CPU)
-EMBEDDINGS_MODEL = granite-embedding-english-r2
-EMBED_MODEL_PATH = ibm-granite/granite-embedding-english-r2
+# Embeddings model (loaded in-process on CPU)
+EMBEDDINGS_MODEL = bge-small-en-v1.5
+EMBED_MODEL_PATH = BAAI/bge-small-en-v1.5
+ARIA_EMBEDDINGS_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
+ARIA_EMBEDDINGS_DTYPE = float32
 
 # vLLM engine (blank values are auto-calculated at launch)
 ARIA_VLLM_QUANT = gptq
