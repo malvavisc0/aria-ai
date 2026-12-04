@@ -609,6 +609,8 @@ async def test_short_thread_reads_from_the_top_with_a_comfortable_measure(
         # Answers have no "◆ Aria" row above them when a prompt precedes them.
         answer = app.query_one(TurnAnswer)
         assert not answer.query_one(".turn-heading").display
+        prompt_text = prompt.query_one(".prompt-text")
+        assert answer.answer.region.x > prompt_text.region.x
         # Prose wraps at a readable width even on a wide terminal.
         paragraph = answer.answer.query_one("MarkdownParagraph")
         assert paragraph.region.width <= 80

@@ -105,7 +105,7 @@ Screen.-narrow #main { padding: 0 2; }
     border-left: outer $primary 55%;
     padding: 0 1;
 }
-.answer-message { padding: 1 1 0 2; margin-bottom: 1; }
+.answer-message { padding: 1 1 0 4; margin-bottom: 1; }
 /* The prompt band already says who spoke; only standalone notes keep a heading. */
 .answer-message > .turn-heading { display: none; }
 .answer-message.-standalone > .turn-heading { display: block; margin-bottom: 1; }
