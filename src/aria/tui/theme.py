@@ -233,7 +233,7 @@ Screen.-compact #close-threads { display: block; }
     color: $foreground;
 }
 #prompt > .input--placeholder { color: $text-muted; }
-#hints { height: 1; margin-top: 1; padding: 0 1; color: $text-muted; background: $background; }
+#hints { height: 1; margin-top: 1; margin-bottom: 1; padding: 0 1; color: $text-muted; background: $background; }
 
 .quiet-button {
     width: auto;

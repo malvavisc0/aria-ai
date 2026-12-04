@@ -80,6 +80,8 @@ async def test_tui_mounts_core_widgets() -> None:
         assert not app.query_one("#sidebar").display
         reading = app.query_one("#reading").region
         assert reading.width == 74
+        hints = app.query_one("#hints", Static)
+        assert app.size.height - hints.region.bottom == 1  # one blank row below
 
         await pilot.press("ctrl+b")
         assert app.query_one("#sidebar").display
