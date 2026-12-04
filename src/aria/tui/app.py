@@ -394,7 +394,7 @@ class AriaTUI(App[None]):
         chat = self._notebook.query_one("#chat", VerticalScroll)
         chat.anchor(False)
         if await self._add_history():
-            chat.scroll_end(animate=False)
+            chat.anchor()
         else:
             chat.scroll_home(animate=False)
             await self._add_welcome()

@@ -637,6 +637,28 @@ async def test_short_thread_reads_from_the_top_with_a_comfortable_measure(
         assert not answer.query_one(".writing-cursor").display
 
 
+async def test_opening_a_thread_starts_at_the_latest_message() -> None:
+    store, user, first, engine = _fixtures()
+    second = store.create_conversation(user.id, title="Second thread")
+    for conversation in (first, second):
+        for index in range(12):
+            store.append_message(conversation.id, "user", f"Question {index}")
+            store.append_message(conversation.id, "assistant", "Answer.\n\n" * 8)
+    app = AriaTUI(engine, store, user, first)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        chat = app.query_one("#chat", VerticalScroll)
+        await pilot.pause()
+        assert chat.max_scroll_y > 0
+        assert chat.is_vertical_scroll_end
+
+        await pilot.press("ctrl+b", "up", "enter")
+        await pilot.pause()
+        assert app.conversation.id == second.id
+        assert chat.max_scroll_y > 0
+        assert chat.is_vertical_scroll_end
+
+
 async def test_session_panel_shows_model_context_tools_and_attention(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
