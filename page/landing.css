@@ -196,14 +196,6 @@ a, button, summary { -webkit-tap-highlight-color: var(--glow); }
     letter-spacing: -0.06em;
 }
 
-.brand-mark {
-    width: 2rem;
-    padding: 0.1875rem;
-    border: 1px solid #3c5245;
-    border-radius: 0.4375rem;
-    background: #142019;
-}
-
 .nav-links, .header-actions, .footer-links {
     display: flex;
     align-items: center;
