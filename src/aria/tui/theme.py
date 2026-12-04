@@ -6,52 +6,46 @@ from textual.theme import Theme
 
 NOTEBOOK_DARK = Theme(
     name="aria-notebook",
-    primary="#74dcb0",
-    accent="#74dcb0",
-    foreground="#e9e8df",
-    background="#101518",
-    surface="#192125",
-    panel="#141b1e",
-    success="#9bcca8",
-    warning="#e3bb81",
-    error="#ffa59b",
+    primary="#b2e59d",
+    foreground="#e8e8e0",
+    background="#151716",
+    surface="#242922",
+    panel="#1d211d",
+    success="#95bea0",
+    warning="#edc27f",
+    error="#ffa8a0",
     variables={
-        "text-muted": "#9aa8a6",
-        "border-blurred": "#566d64",
-        "block-cursor-background": "#254239",
-        "block-cursor-foreground": "#e9e8df",
-        "block-hover-background": "#23302e",
-        "input-cursor-background": "#74dcb0",
-        "input-cursor-foreground": "#101518",
-        "scrollbar-background": "#141b1e",
-        "scrollbar-background-hover": "#141b1e",
-        "scrollbar-background-active": "#141b1e",
+        "text-muted": "#a9b2a6",
+        "border-blurred": "#6a7468",
+        "scrollbar": "#6a7468",
+        "block-cursor-background": "#334536",
+        "block-hover-background": "#2c372d",
+        "scrollbar-background": "#1d211d",
+        "scrollbar-background-hover": "#1d211d",
+        "scrollbar-background-active": "#1d211d",
     },
 )
 
 NOTEBOOK_LIGHT = Theme(
     name="aria-paper",
-    primary="#14634d",
-    accent="#14634d",
-    foreground="#25312c",
+    primary="#285830",
+    foreground="#212721",
     background="#f6f4eb",
-    surface="#eaece3",
-    panel="#efeee5",
-    success="#2e6346",
+    surface="#e6eadf",
+    panel="#eeeee5",
+    success="#37664b",
     warning="#805414",
-    error="#9f3932",
+    error="#923832",
     dark=False,
     variables={
-        "text-muted": "#526059",
-        "border-blurred": "#788a80",
-        "block-cursor-background": "#d4e8d9",
-        "block-cursor-foreground": "#25312c",
-        "block-hover-background": "#e0e8dd",
-        "input-cursor-background": "#14634d",
-        "input-cursor-foreground": "#f6f4eb",
-        "scrollbar-background": "#efeee5",
-        "scrollbar-background-hover": "#efeee5",
-        "scrollbar-background-active": "#efeee5",
+        "text-muted": "#505b50",
+        "border-blurred": "#7d8879",
+        "scrollbar": "#7d8879",
+        "block-cursor-background": "#d5e5d1",
+        "block-hover-background": "#e2eadf",
+        "scrollbar-background": "#eeeee5",
+        "scrollbar-background-hover": "#eeeee5",
+        "scrollbar-background-active": "#eeeee5",
     },
 )
 
@@ -59,10 +53,6 @@ NOTEBOOK_CSS = """
 Screen {
     background: $background;
     color: $foreground;
-    scrollbar-background: $background;
-    scrollbar-color: $border-blurred;
-    scrollbar-color-hover: $primary;
-    scrollbar-color-active: $primary;
 }
 
 #masthead {
@@ -70,11 +60,14 @@ Screen {
     padding: 1 3 0 3;
     border-bottom: solid $border-blurred;
 }
-Screen.-narrow #masthead { padding: 1 2 0 2; }
-Screen.-compact #wordmark, Screen.-compact #mast-divider { display: none; }
-#wordmark { width: auto; color: $primary; text-style: bold; }
+Screen.-narrow #masthead { height: 2; padding: 0 2; }
+Screen.-compact #brand-mark, Screen.-compact #wordmark, Screen.-compact #app-version,
+Screen.-compact #mast-divider { display: none; }
+#brand-mark { width: auto; margin-right: 1; }
+#wordmark { width: auto; color: $foreground; text-style: bold; }
+#app-version { width: auto; margin-left: 1; color: $text-muted; }
 #mast-divider { width: 3; margin-left: 1; color: $text-muted; content-align: center middle; }
-#thread-title { width: 1fr; color: $foreground; }
+#thread-title { width: 1fr; color: $foreground; text-style: bold; }
 #thread-title, .thread-name, .activity-step, #status, .session-row {
     text-wrap: nowrap;
     text-overflow: ellipsis;
@@ -88,13 +81,18 @@ Screen.-narrow #main { padding: 0 2; }
     height: 1fr;
     scrollbar-gutter: stable;
     scrollbar-size: 1 1;
+    scrollbar-background: $background;
+    scrollbar-background-hover: $background;
+    scrollbar-background-active: $background;
+    scrollbar-color: $border-blurred;
+    scrollbar-color-hover: $primary;
+    scrollbar-color-active: $primary;
 }
 /* min-height keeps a short thread at the top while the scroll anchor follows replies. */
 #transcript { height: auto; min-height: 100%; padding-bottom: 1; }
 .message { height: auto; }
 .turn-heading { height: 1; }
-.role { width: 1fr; text-style: bold; }
-.role-aria { color: $primary; }
+.role { width: 1fr; color: $foreground; text-style: bold; }
 .timestamp { width: auto; color: $text-muted; margin-left: 2; }
 .prompt-text { width: 1fr; height: auto; color: $foreground; }
 .user-message {
@@ -102,7 +100,7 @@ Screen.-narrow #main { padding: 0 2; }
     max-width: 104;
     margin-top: 1;
     background: $panel;
-    border-left: outer $primary 55%;
+    border-left: outer $border-blurred;
     padding: 0 1;
 }
 .answer-message { padding: 1 1 0 4; margin-bottom: 1; }
@@ -117,6 +115,7 @@ Screen.-narrow #main { padding: 0 2; }
 #transcript MarkdownBlockQuote,
 #transcript MarkdownHeader { max-width: 80; }
 #transcript MarkdownBulletList, #transcript MarkdownOrderedList { margin-bottom: 1; }
+#transcript MarkdownBullet { color: $text-muted; }
 
 #transcript Markdown { height: auto; padding: 0; color: $foreground; }
 #transcript Markdown > MarkdownBlock:last-child { margin-bottom: 0; }
@@ -149,7 +148,7 @@ Screen.-narrow #main { padding: 0 2; }
     keyline: thin $border-blurred;
 }
 #transcript MarkdownTableContent > .header { color: $foreground; text-style: bold; }
-#transcript MarkdownBlock > .code_inline { background: $surface; color: $primary; }
+#transcript MarkdownBlock > .code_inline { background: $surface; color: $foreground; }
 
 #sidebar {
     width: 34;
@@ -189,7 +188,7 @@ Screen.-compact #close-threads { display: block; }
 #threads > ListItem.-highlight { background: transparent; }
 #threads:focus > ListItem.-highlight {
     background: $block-cursor-background;
-    color: $block-cursor-foreground;
+    color: $foreground;
 }
 .thread-name { width: 1fr; height: auto; max-height: 2; text-wrap: wrap; text-overflow: clip; overflow: hidden; }
 .thread-marker { width: 2; color: $primary; }
@@ -211,18 +210,20 @@ Screen.-compact #close-threads { display: block; }
 .session-healthy { height: auto; }
 
 #composer { height: auto; margin: 0 1 0 0; border-top: solid $border-blurred; }
+Screen.-narrow #composer { border-top: none; }
 #new-reply { display: none; margin: 0 0 0 2; color: $primary; text-style: bold; }
 .writing-cursor { height: 1; color: $primary; text-style: blink; }
-#status { height: 1; padding: 0 2; color: $text-muted; }
-#status.-busy { color: $primary; }
+#turn-status { height: 1; padding: 0 2; }
+#activity-pulse { width: 1; height: 1; margin-right: 1; color: $primary; }
+#status { width: 1fr; height: 1; color: $text-muted; }
 #status.-error { color: $error; }
 #prompt-frame {
     height: 3;
-    background: $surface;
+    background: $panel;
     border: round $border-blurred;
 }
 #prompt-frame:focus-within { border: round $primary; }
-#prompt-mark { width: 3; content-align: center middle; color: $primary; text-style: bold; }
+#prompt-mark { width: 3; content-align: center middle; color: $text-muted; text-style: bold; }
 #prompt, #prompt:focus {
     width: 1fr;
     height: 1;
@@ -233,7 +234,9 @@ Screen.-compact #close-threads { display: block; }
     color: $foreground;
 }
 #prompt > .input--placeholder { color: $text-muted; }
+#prompt > .input--cursor { color: $background; background: $primary; }
 #hints { height: 1; margin-top: 1; margin-bottom: 1; padding: 0 1; color: $text-muted; background: $background; }
+Screen.-narrow #hints { margin: 0; }
 
 .quiet-button {
     width: auto;
@@ -307,7 +310,7 @@ EvidenceScreen { align: center middle; }
     border: round $primary;
     padding: 1 2;
 }
-#evidence-title { margin-bottom: 1; color: $primary; text-style: bold; }
+#evidence-title { margin-bottom: 1; color: $foreground; text-style: bold; }
 #evidence-list {
     height: auto;
     max-height: 60%;
@@ -336,7 +339,7 @@ CapabilitiesScreen { align: center middle; background: $background 65%; }
     padding: 1 2 0 2;
 }
 #capabilities-heading { height: 1; }
-#capabilities-title { width: 1fr; color: $primary; text-style: bold; }
+#capabilities-title { width: 1fr; color: $foreground; text-style: bold; }
 #capabilities-caption {
     color: $text-muted;
     border-bottom: solid $border-blurred;

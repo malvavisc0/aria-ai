@@ -12,6 +12,7 @@ from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Button, Label, Static
 
+from aria import __version__
 from aria.core.capabilities import snapshot_capabilities
 
 if TYPE_CHECKING:
@@ -34,7 +35,11 @@ class CapabilitiesScreen(ModalScreen[None]):
                 yield Button(
                     "Esc  Back", id="close-capabilities", classes="quiet-button"
                 )
-            yield Label("Session snapshot  ·  ↑↓ Scroll", id="capabilities-caption")
+            yield Label(
+                f"Aria v{__version__}  ·  ↑↓ Scroll",
+                id="capabilities-caption",
+                markup=False,
+            )
             yield VerticalScroll(
                 Label("Reading session state...", classes="capability-detail"),
                 id="capabilities-list",

@@ -149,7 +149,7 @@ def context_meter(
 ) -> Content:
     """A charge-style context meter: ``◈ 18k/128k  █▋░░░░░░░░ 14%``.
 
-    The leading glyph and fill shift from primary to warning to error as the
+    The leading glyph and fill shift from muted to warning to error as the
     window fills. Unknown counts render as a quiet placeholder.
 
     Args:
@@ -163,7 +163,7 @@ def context_meter(
     if not prompt_tokens or not window:
         return Content.assemble(("◈ ", "$text-muted"), ("—", "$text-muted"))
     ratio = min(1.0, prompt_tokens / window)
-    tone = "$error" if ratio >= 0.9 else "$warning" if ratio >= 0.7 else "$primary"
+    tone = "$error" if ratio >= 0.9 else "$warning" if ratio >= 0.7 else "$text-muted"
     units = ratio * width
     full = min(width, int(units))
     cells: list[tuple[str, str]] = [("█", tone)] * full

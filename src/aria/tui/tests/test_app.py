@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
+from textual.color import Color
 from textual.command import CommandPalette
 from textual.containers import VerticalScroll
+from textual.theme import Theme
 from textual.widgets import (
     Button,
     Collapsible,
@@ -22,6 +25,7 @@ from textual.widgets import (
     Static,
 )
 
+from aria import __version__
 from aria.core.capabilities import Capability, Status
 from aria.core.engine import ConversationEngine
 from aria.core.events import (
@@ -44,8 +48,9 @@ from aria.core.store.store import (
     ConversationStore,
     UserRecord,
 )
-from aria.tui.app import AriaTUI
+from aria.tui.app import ActivityPulse, AriaTUI
 from aria.tui.capabilities import CapabilitiesScreen
+from aria.tui.theme import NOTEBOOK_DARK, NOTEBOOK_LIGHT
 from aria.tui.transcript import EvidenceScreen, NotebookTable, TurnAnswer
 
 
@@ -78,6 +83,9 @@ async def test_tui_mounts_core_widgets() -> None:
         assert "@path" in str(prompt.placeholder)
         assert "^J Evidence" not in str(app.query_one("#hints", Static).content)
         assert not app.query_one("#sidebar").display
+        mark = app.query_one("#brand-mark", Label)
+        version = app.query_one("#app-version", Label)
+        assert not mark.display and not version.display
         reading = app.query_one("#reading").region
         assert reading.width == 74
         hints = app.query_one("#hints", Static)
@@ -94,6 +102,12 @@ async def test_tui_mounts_core_widgets() -> None:
         await pilot.resize_terminal(212, 49)
         sidebar = app.query_one("#sidebar")
         assert sidebar.display
+        wordmark = app.query_one("#wordmark", Label)
+        assert mark.display and mark.region.size == (3, 1)
+        assert mark.region.right + 1 == wordmark.region.x
+        assert mark.region.y == wordmark.region.y == version.region.y
+        assert version.display and str(version.content) == f"v{__version__}"
+        assert version.region.right < app.query_one("#thread-title").region.x
         reading = app.query_one("#reading").region
         assert reading.x == 3
         assert sidebar.region.x - reading.right == 3
@@ -154,6 +168,8 @@ async def test_capabilities_opens_and_scrolls_without_losing_draft(
         await pilot.pause()
 
         assert isinstance(app.screen, CapabilitiesScreen)
+        caption = app.screen.query_one("#capabilities-caption", Label)
+        assert str(caption.content).startswith(f"Aria v{__version__}")
         listing = app.screen.query_one(VerticalScroll)
         assert listing.has_focus and listing.max_scroll_y > 0
         assert "Integration [0]" in [
@@ -497,6 +513,8 @@ async def test_turn_failed_event_renders_error_notice_and_keeps_partial_answer(
         status = app.query_one("#status", Static)
         assert "Turn failed" in str(status.content)
         assert status.has_class("-error")
+        pulse = app.query_one(ActivityPulse)
+        assert not pulse.content and pulse.auto_refresh is None
         assert not app._turn_active
 
 
@@ -790,11 +808,13 @@ async def test_new_reply_cue_appears_only_when_scrolled_away(
         assert not cue.display
 
 
-async def test_narrow_terminal_keeps_title_hints_and_placeholder() -> None:
+@pytest.mark.parametrize("theme", [NOTEBOOK_DARK, NOTEBOOK_LIGHT], ids=lambda t: t.name)
+async def test_narrow_terminal_keeps_title_hints_and_placeholder(theme: Theme) -> None:
     store, user, _, engine = _fixtures()
     long_title = "A very long thread title that still leaves room for the prompt"
     conversation = store.create_conversation(user.id, title=long_title)
     app = AriaTUI(engine, store, user, conversation)
+    app.theme = theme.name
 
     async with app.run_test(size=(52, 20)) as pilot:
         await pilot.pause()
@@ -808,6 +828,39 @@ async def test_narrow_terminal_keeps_title_hints_and_placeholder() -> None:
         assert "^K Commands" in hints and "^B Threads" in hints
         assert "^N New" not in hints and "^J Evidence" not in hints
         assert app.query_one("#hints").region.right <= 52
+        assert app.query_one("#hints").region.bottom == 20
+        chat = app.query_one("#chat").region
+        assert chat.height == 13
+        assert app.query_one("#status").region.height == 1
+        assert app.query_one("#send").region.height == 1 and prompt.has_focus
+
+
+@pytest.mark.parametrize("theme", [NOTEBOOK_DARK, NOTEBOOK_LIGHT], ids=lambda t: t.name)
+def test_notebook_palette_contrast(theme: Theme) -> None:
+    colors = theme.to_color_system().generate()
+
+    def luminance(token: str) -> float:
+        rgb = (channel / 255 for channel in Color.parse(colors[token]).rgb)
+        linear = (
+            x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in rgb
+        )
+        return sum(
+            weight * value
+            for weight, value in zip((0.2126, 0.7152, 0.0722), linear, strict=True)
+        )
+
+    for surface in ("background", "panel", "surface"):
+        for foreground, minimum in (
+            ("foreground", 4.5),
+            ("text-muted", 4.5),
+            ("primary", 4.5),
+            ("success", 4.5),
+            ("warning", 4.5),
+            ("error", 4.5),
+            ("border-blurred", 3.0),
+        ):
+            low, high = sorted((luminance(surface), luminance(foreground)))
+            assert (high + 0.05) / (low + 0.05) >= minimum, (foreground, surface)
 
 
 async def test_prompt_cursor_is_hidden_while_the_placeholder_is_shown() -> None:
@@ -826,20 +879,73 @@ async def test_prompt_cursor_is_hidden_while_the_placeholder_is_shown() -> None:
         assert not prompt._cursor_visible
 
 
-async def test_status_row_is_reserved_and_does_not_move_the_chat() -> None:
+@pytest.mark.parametrize("animation_level", ["full", "none"])
+async def test_activity_pulse_follows_the_live_turn_without_moving_the_chat(
+    animation_level: Literal["full", "none"], monkeypatch: pytest.MonkeyPatch
+) -> None:
     store, user, conversation, engine = _fixtures()
-    app = AriaTUI(engine, store, user, conversation)
+    phases = [(asyncio.Event(), asyncio.Event()) for _ in range(4)]
 
-    async with app.run_test(size=(80, 24)) as pilot:
-        chat = app.query_one("#chat")
-        height = chat.region.height
-        app._set_status("◌  Writing · Ctrl+C to cancel")
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        events = (
+            None,
+            ThinkingDelta("Private reasoning"),
+            ToolCallStarted("reference", "search", "Checking the references", {}),
+            AnswerDelta("Found a reference."),
+        )
+        for event, (ready, advance) in zip(events, phases, strict=True):
+            if event is not None:
+                yield event
+            ready.set()
+            await advance.wait()
+        yield TurnFinished(request.thread_id, "result", "Found a reference.")
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+    app.animation_level = animation_level
+
+    async with app.run_test(size=(52, 20)) as pilot:
+        pulse = app.query_one(ActivityPulse)
+        status = app.query_one("#status", Static)
+        fixed = [
+            app.query_one(f"#{name}")
+            for name in ("chat", "composer", "turn-status", "send")
+        ]
+        regions = [widget.region for widget in fixed]
+        assert not pulse.content and pulse.auto_refresh is None
+        app.query_one(Input).value = "Find a reference"
+        await pilot.press("enter")
+        task = app._turn_task
+        assert task is not None
+
+        for phase, (ready, advance) in zip(
+            ("Starting turn", "Thinking", "Checking the references", "Writing"),
+            phases,
+            strict=True,
+        ):
+            await asyncio.wait_for(ready.wait(), timeout=3)
+            await pilot.pause()
+            assert str(status.content).startswith(phase)
+            assert len(str(pulse.content)) == 1
+            assert pulse.region.right < status.region.x
+            assert (pulse.auto_refresh is not None) == (animation_level == "full")
+            assert [widget.region for widget in fixed] == regions
+            if phase == "Thinking":
+                initial = pulse.content
+                if animation_level == "full":
+                    async with asyncio.timeout(2):
+                        while pulse.content == initial:
+                            await pilot.pause(0.05)
+                else:
+                    await pilot.pause(0.2)
+                    assert pulse.content == initial
+            advance.set()
+
+        await asyncio.wait_for(task, timeout=3)
         await pilot.pause()
-        assert chat.region.height == height
-        assert "Writing" in str(app.query_one("#status", Static).content)
-        app._set_status("")
-        await pilot.pause()
-        assert chat.region.height == height
+        assert not pulse.content and pulse.auto_refresh is None
+        assert not status.content
+        assert [widget.region for widget in fixed] == regions
 
 
 async def test_send_button_becomes_stop_and_cancels_the_turn(
@@ -871,6 +977,8 @@ async def test_send_button_becomes_stop_and_cancels_the_turn(
             await asyncio.wait_for(task, timeout=3)
         await pilot.pause()
         assert "Send" in str(send.label)
+        pulse = app.query_one(ActivityPulse)
+        assert not pulse.content and pulse.auto_refresh is None
 
 
 async def test_hints_offer_evidence_and_activity_only_when_present(

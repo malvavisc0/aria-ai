@@ -29,6 +29,7 @@ from textual.widgets import (
     Static,
 )
 
+from aria import __version__
 from aria.config.services import Vllm
 from aria.core.attachments import process_attachments
 from aria.core.capabilities import Capability, snapshot_capabilities
@@ -95,6 +96,38 @@ class PromptInput(Input):
             super()._toggle_cursor()
         else:
             self._cursor_visible = False
+
+
+class ActivityPulse(Static):
+    """Animate a single cell without relaying out the status row."""
+
+    _frames = "◓◑◒◐"
+    _frame = 0
+
+    def set_running(self, running: bool) -> None:
+        """Start or stop the spinner without moving the status row.
+
+        Args:
+            running: Whether a turn is live and the spinner should animate.
+        """
+        if running == bool(self.content):
+            return
+        if running:
+            if self.app.console_options.ascii_only:
+                self._frames = "|/-\\"
+            self._frame = 0
+            self.update(self._frames[0], layout=False)
+            if self.app.animation_level != "none":
+                self.auto_refresh = 0.16
+        else:
+            self.auto_refresh = None
+            self.update("", layout=False)
+
+    def automatic_refresh(self) -> None:
+        """Advance the spinner by one cell on the automatic refresh timer."""
+        if self.auto_refresh is not None and self.is_on_screen:
+            self._frame = (self._frame + 1) % len(self._frames)
+            self.update(self._frames[self._frame], layout=False)
 
 
 def _attachments_from_text(text: str) -> list[str]:
@@ -175,7 +208,13 @@ class AriaTUI(App[None]):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="masthead"):
-            yield Label("A R I A", id="wordmark")
+            lead, gear = ("o-", "*") if self.console_options.ascii_only else ("○─", "⚙︎")
+            yield Label(
+                Content.assemble((lead, "$text-muted"), (gear, "$primary")),
+                id="brand-mark",
+            )
+            yield Label("ARIA", id="wordmark")
+            yield Label(f"v{__version__}", id="app-version", markup=False)
             yield Label("/", id="mast-divider")
             yield Label(
                 self.conversation.title, id="thread-title", markup=False
@@ -199,7 +238,9 @@ class AriaTUI(App[None]):
                             classes="quiet-button",
                             tooltip="Jump to the latest answer",
                         )
-                        yield Static("", id="status", markup=False)
+                        with Horizontal(id="turn-status"):
+                            yield ActivityPulse(id="activity-pulse", markup=False)
+                            yield Static("", id="status", markup=False)
                         with Horizontal(id="prompt-frame"):
                             yield Label("›", id="prompt-mark")
                             yield PromptInput(
@@ -363,7 +404,6 @@ class AriaTUI(App[None]):
         starters = [
             Button(
                 Content.assemble(
-                    ("› ", "$primary"),
                     (f"{name:<10} ", "bold"),
                     description,
                 ),
@@ -395,7 +435,7 @@ class AriaTUI(App[None]):
         created_at: str | None = None, *, show_timestamp: bool = True
     ) -> Horizontal:
         """Aria's heading row; shown only for answers without a prompt above."""
-        labels = [Label("◆  Aria", classes="role role-aria")]
+        labels = [Label("◆  Aria", classes="role")]
         if show_timestamp:
             labels.append(Label(AriaTUI._clock(created_at), classes="timestamp"))
         return Horizontal(*labels, classes="turn-heading")
@@ -427,13 +467,13 @@ class AriaTUI(App[None]):
 
     def _set_status(self, text: str = "", *, error: bool = False) -> None:
         status = self._notebook.query_one("#status", Static)
-        status.update(text)
-        busy = text.startswith("◌") and not error
-        status.set_class(busy, "-busy")
+        if status.content != text:
+            status.update(text, layout=False)
         status.set_class(error, "-error")
+        busy = self._can_cancel() and not error
+        self._notebook.query_one(ActivityPulse).set_running(busy)
         state = "error" if error else "busy" if busy else "idle"
         if state != self._ui_state:
-            self._ui_state = state
             self._set_state(state)
 
     def _model_state(self) -> str:
@@ -444,7 +484,7 @@ class AriaTUI(App[None]):
             return "idle"
         if status.has_class("-error"):
             return "error"
-        return "busy" if self._turn_active else "idle"
+        return "busy" if self._can_cancel() else "idle"
 
     def _update_send_button(self) -> None:
         """Keep the primary action honest: send when idle, stop while running."""
@@ -463,14 +503,14 @@ class AriaTUI(App[None]):
             any(answer.activity.display for answer in answers),
         )
 
-    def _hint(self, action: str) -> tuple[str, str] | None:
+    def _hint(self, action: str) -> str | None:
         """Key display and label from the live binding table."""
         binding = self._BINDING_INDEX.get(action)
         if binding is None:
             return None
-        return (binding.key_display or binding.key, binding.description or action)
+        return f"{binding.key_display or binding.key} {binding.description or action}"
 
-    def _hints_content(self) -> Content:
+    def _hints_content(self) -> str:
         narrow = self._notebook.has_class("-narrow")
         actions: list[str] = []
         if self._can_cancel():
@@ -483,17 +523,7 @@ class AriaTUI(App[None]):
             actions.append("inspect_evidence")
         if not narrow and has_activity:
             actions.append("toggle_activity")
-        parts: list[tuple[str, str] | str] = []
-        for action in actions:
-            hint = self._hint(action)
-            if hint is None:
-                continue
-            key, label = hint
-            if parts:
-                parts.append("   ")
-            parts.append((f"{key} ", "$primary"))
-            parts.append((label, "$text-muted"))
-        return Content.assemble(*parts)
+        return "   ".join(hint for action in actions if (hint := self._hint(action)))
 
     def _update_hints(self) -> None:
         try:
@@ -727,7 +757,7 @@ class AriaTUI(App[None]):
         await self._notebook.query_one("#transcript", Vertical).mount(answer)
         self._active_answer = answer
         self._turn_task = asyncio.create_task(self._run_turn(text, answer))
-        self._set_status("◌  Starting turn · Ctrl+C to cancel")
+        self._set_status("Starting turn · Ctrl+C to cancel")
         self._update_send_button()
         self._update_hints()
         self.refresh_bindings()
@@ -816,16 +846,20 @@ class AriaTUI(App[None]):
                     await self._handle_event(event, answer)
         except asyncio.CancelledError:
             if not answer.finished:
-                await self._show_turn_error(answer, "cancelled", cancelled=True)
+                self._active_answer = None
                 self._set_status("Turn cancelled")
+                await self._show_turn_error(answer, "cancelled", cancelled=True)
             raise
         except Exception as exc:
             logger.bind(thread_id=thread_id).opt(exception=True).error("turn failed")
+            self._active_answer = None
             self._set_status("Turn failed", error=True)
             await self._show_turn_error(answer, str(exc))
         finally:
             self._active_answer = None
             self._turn_task = None
+            if self._ui_state == "busy":
+                self._set_status()
             self.refresh_bindings()
             self._update_send_button()
             self._update_hints()
@@ -838,21 +872,21 @@ class AriaTUI(App[None]):
     async def _handle_event(self, event: TurnEvent, answer: TurnAnswer) -> None:
         activity_was_visible = answer.activity.display
         if isinstance(event, ThinkingDelta):
+            self._set_status("Thinking · Ctrl+C to cancel")
             await answer.think()
-            self._set_status("◌  Thinking · Ctrl+C to cancel")
         elif isinstance(event, AnswerDelta):
-            self._set_status("◌  Writing · Ctrl+C to cancel")
+            self._set_status("Writing · Ctrl+C to cancel")
             await answer.write(event.text)
             self._show_new_reply_cue()
         elif isinstance(event, ToolCallStarted):
             label = event.label or event.name
-            self._set_status(f"◌  {label}")
+            self._set_status(label)
             await answer.start_step(event.tool_id, label)
         elif isinstance(event, ToolCallFinished):
             await answer.finish_step(
                 event.tool_id, event.tool_id or "Tool", error=event.is_error
             )
-            self._set_status("◌  Working · Ctrl+C to cancel")
+            self._set_status("Working · Ctrl+C to cancel")
         elif isinstance(event, ArtifactCreated):
             answer.artifacts.append(event.artifact)
         elif isinstance(event, ThreadRenamed):

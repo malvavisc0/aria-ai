@@ -433,7 +433,7 @@ class EvidenceScreen(ModalScreen[None]):
             for index, item in enumerate(items, start):
                 prefix = f"[{index + 1}]  " if group == "Sources" else " ◆   "
                 prompt = Content.assemble(
-                    prefix, item.name, "  ", (self._item_context(item), "dim")
+                    prefix, item.name, "  ", (self._item_context(item), "$text-muted")
                 )
                 options.append(Option(prompt, id=str(index)))
         with Vertical(id="evidence-dialog"):

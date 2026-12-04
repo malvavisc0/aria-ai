@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 780" fill="none">
+    <defs>
+        <linearGradient id="signal" x1="245" y1="570" x2="1110" y2="100" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#1b4639" stop-opacity="0"/>
+            <stop offset=".32" stop-color="#326044" stop-opacity=".35"/>
+            <stop offset=".68" stop-color="#94e686"/>
+            <stop offset=".9" stop-color="#4a985c" stop-opacity=".7"/>
+            <stop offset="1" stop-color="#1b4639" stop-opacity="0"/>
+        </linearGradient>
+        <path id="trace" d="M-55 618C111 679 255 659 371 548C472 451 488 219 621 123C713 56 775 74 854 111C973 167 1038 146 1100 76C1155 14 1198-6 1266-27"/>
+    </defs>
+    <g stroke="url(#signal)" stroke-opacity=".5">
+        <use href="#trace" transform="translate(0 -88)"/>
+        <use href="#trace" transform="translate(0 -77)"/>
+        <use href="#trace" transform="translate(0 -66)"/>
+        <use href="#trace" transform="translate(0 -55)"/>
+        <use href="#trace" transform="translate(0 -44)"/>
+        <use href="#trace" transform="translate(0 -33)"/>
+        <use href="#trace" transform="translate(0 -22)"/>
+        <use href="#trace" transform="translate(0 -11)"/>
+        <use href="#trace"/>
+        <use href="#trace" transform="translate(0 11)"/>
+        <use href="#trace" transform="translate(0 22)"/>
+        <use href="#trace" transform="translate(0 33)"/>
+        <use href="#trace" transform="translate(0 44)"/>
+        <use href="#trace" transform="translate(0 55)"/>
+        <use href="#trace" transform="translate(0 66)"/>
+        <use href="#trace" transform="translate(0 77)"/>
+        <use href="#trace" transform="translate(0 88)"/>
+        <use href="#trace" transform="translate(0 99)"/>
+        <use href="#trace" transform="translate(0 110)"/>
+        <use href="#trace" transform="translate(0 121)"/>
+        <use href="#trace" transform="translate(0 132)"/>
+        <use href="#trace" transform="translate(0 143)"/>
+        <use href="#trace" transform="translate(0 154)"/>
+    </g>
+    <g stroke="url(#signal)" stroke-opacity=".85" stroke-width="1.7">
+        <use href="#trace" transform="translate(0 -55)"/>
+        <use href="#trace" transform="translate(0 33)"/>
+        <use href="#trace" transform="translate(0 110)"/>
+    </g>
+    <g stroke="#a3ec9a" opacity=".55">
+        <path d="M765 36v14m-7-7h14M1173 248v14m-7-7h14M428 635v14m-7-7h14M250 564v10m-5-5h10M1050 372v10m-5-5h10"/>
+        <circle cx="765" cy="43" r="15" stroke-opacity=".45"/>
+        <circle cx="428" cy="642" r="15" stroke-opacity=".45"/>
+    </g>
+</svg>
