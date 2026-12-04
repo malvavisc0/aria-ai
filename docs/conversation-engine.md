@@ -57,7 +57,7 @@ streams them as SSE.
 
 There is no migration from the Chainlit schema. Startup refuses to run when the
 legacy `steps`/`elements`/`feedbacks` tables are present and tells the user to
-delete the old database. See `docs/plan-retire-chainlit.md` §5.4.
+delete the old database.
 
 ## Runtime
 
@@ -73,5 +73,4 @@ and disposes the store. Both the API lifespan and the CLI call these functions.
 - `aria ask` — one-shot, `--json` NDJSON
 - `aria.api.server` — FastAPI + SSE (`aria server`)
 
-Design: [`docs/tui-mockups.md`](tui-mockups.md). Standards:
-[`docs/coding-standards.md`](coding-standards.md).
+Standards: [`docs/coding-standards.md`](coding-standards.md).
