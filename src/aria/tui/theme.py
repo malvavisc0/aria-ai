@@ -101,7 +101,7 @@ Screen.-narrow #main { padding: 0 2; }
     margin-top: 1;
     background: $panel;
     border-left: outer $border-blurred;
-    padding: 0 1;
+    padding: 1 2;
 }
 .answer-message { padding: 1 1 0 4; margin-bottom: 1; }
 /* The prompt band already says who spoke; only standalone notes keep a heading. */
@@ -203,11 +203,6 @@ Screen.-compact #close-threads { display: block; }
 .session-row.-fix { color: $warning; }
 .session-row.-live { color: $primary; }
 #session-context { margin-bottom: 1; }
-.session-more { height: auto; margin-top: 1; background: transparent; border: none; padding: 0; }
-.session-more > CollapsibleTitle { color: $text-muted; padding: 0; }
-.session-more > CollapsibleTitle:focus, .session-more > CollapsibleTitle:hover { color: $primary; }
-.session-more > Contents { padding: 0 0 0 2; }
-.session-healthy { height: auto; }
 
 #composer { height: auto; margin: 0 1 0 0; border-top: solid $border-blurred; }
 Screen.-narrow #composer { border-top: none; }

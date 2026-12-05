@@ -16,7 +16,6 @@ from textual.containers import VerticalScroll
 from textual.theme import Theme
 from textual.widgets import (
     Button,
-    Collapsible,
     Input,
     Label,
     ListView,
@@ -621,8 +620,8 @@ async def test_short_thread_reads_from_the_top_with_a_comfortable_measure(
         prompt = app.query_one(".user-message")
         # Short threads start under the masthead instead of sinking to the bottom.
         assert prompt.region.y <= chat.region.y + 1
-        # The prompt band carries its time on the same row; no "You" heading.
-        assert prompt.query_one(".timestamp").region.y == prompt.region.y
+        # The prompt band carries its time on the same padded row; no "You" heading.
+        assert prompt.query_one(".timestamp").region.y == prompt.region.y + 1
         assert "You" not in [str(label.content) for label in prompt.query(Label)]
         # Answers have no "◆ Aria" row above them when a prompt precedes them.
         answer = app.query_one(TurnAnswer)
@@ -700,16 +699,9 @@ async def test_session_panel_shows_model_context_tools_and_attention(
         rows = [str(label.content) for label in app.query(Label).filter(".session-row")]
         text = "\n".join(rows)
         assert "◈ 64k/128k  █████░░░░░ 50%" in text
-        assert "● Web search" in text and "▲ Browser" in text and "not running" in text
-        assert "● Documents" in text and "● Image OCR" in text
-        assert "○ Voice" in text and "disabled" in text
-        assert "◌ github" in text and "not checked" in text
-        summary = app.query_one(".session-more", Collapsible)
-        assert summary.collapsed and "7 more tools" in str(summary.title)
-        summary.collapsed = False
-        await app._refresh_capabilities()
-        await pilot.pause()
-        assert not app.query_one(".session-more", Collapsible).collapsed
+        assert "▲ Browser" in text and "not running" in text
+        assert "Web search" not in text and "Voice" not in text
+        assert not list(app.query(".session-more"))
         masthead = str(app.query_one("#model", Button).label)
         assert "qwen-test" in masthead and "▲ 1 fix" in masthead
         sidebar = app.query_one("#sidebar").region

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.content import Content
-from textual.widgets import Collapsible, Label
+from textual.widgets import Label
 
 from aria.core.capabilities import Capability, Status
 from aria.core.jobs import Job, elapsed
@@ -185,8 +185,8 @@ def context_meter(
 class SessionPanel(Vertical):
     """Context, tool health, and background jobs at a glance.
 
-    Attention rows are always visible; healthy rows fold into one summary so
-    the panel reports exceptions first and still exposes the full inventory.
+    Only tools that need attention are listed; the capabilities screen holds
+    the full inventory.
     """
 
     def compose(self) -> ComposeResult:
@@ -205,32 +205,13 @@ class SessionPanel(Vertical):
         label.display = True
 
     async def show_tools(self, rows: list[Row]) -> None:
-        """Show attention rows and fold healthy tools behind a summary."""
+        """Show only tools that need the user to fix something."""
         tools = self.query_one("#session-tools", Vertical)
-        open_summary = list(tools.query(Collapsible).filter(".session-more"))
-        expanded = bool(open_summary) and not open_summary[0].collapsed
         alerts = [row for row in rows if row.tone in _ATTENTION]
-        healthy = [row for row in rows if row.tone not in _ATTENTION]
         async with tools.batch():
             await tools.remove_children()
             if alerts:
                 await tools.mount_all(self._labels(alerts, align=True))
-            if healthy:
-                body = Vertical(
-                    *self._labels(healthy, align=True), classes="session-healthy"
-                )
-                await tools.mount(
-                    Collapsible(
-                        body,
-                        title=f"{len(healthy)} more {'tool' if len(healthy) == 1 else 'tools'}",
-                        collapsed=not expanded,
-                        classes="session-more",
-                    )
-                )
-            if not rows:
-                await tools.mount(
-                    Label("No tools reported", classes="session-row -off")
-                )
 
     async def show_jobs(self, rows: list[Row]) -> None:
         """Show only the background jobs that the registry reports."""
