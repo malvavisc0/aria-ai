@@ -25,20 +25,33 @@ def init_database() -> ConversationStore:
 
 
 def load_embeddings_sync() -> None:
-    """Load the embeddings model in-process (CPU-only, no vLLM dependency)."""
-    model_ref = EmbeddingsConfig.model_path or EmbeddingsConfig.model
-    model_path = Path(model_ref) if model_ref else None
-
-    if model_path and model_path.is_dir():
-        resolved = str(model_path)
+    """Load the configured embedding backend in-process (CPU-only)."""
+    backend = (EmbeddingsConfig.backend or "torch").strip().lower()
+    if backend == "onnx":
+        source = EmbeddingsConfig.source
+        if not source:
+            raise RuntimeError(
+                "EMBED_MODEL_PATH/EMBEDDINGS_MODEL is empty; configure a "
+                "HuggingFace repo ID for ARIA_EMBEDDINGS_BACKEND=onnx."
+            )
+        embedder = get_embeddings_model(model_name=source, backend="onnx")
     else:
-        raise RuntimeError(
-            f"Embeddings model not found locally at '{model_ref}'. "
-            "Pre-download it before starting the server: "
-            "aria models download --model embeddings"
-        )
+        model_ref = EmbeddingsConfig.model_path or EmbeddingsConfig.model
+        model_path = Path(model_ref) if model_ref else None
+        if not model_path or not model_path.is_dir():
+            raise RuntimeError(
+                f"Embeddings model not found locally at '{model_ref}'. "
+                "Pre-download it before starting the server: "
+                "aria models download --model embeddings"
+            )
+        embedder = get_embeddings_model(model_name=str(model_path))
 
-    _state.embeddings = get_embeddings_model(model_name=resolved)
+    _state.embeddings = embedder
+    # Warm the tokenizer/ONNX kernels before the first user turn.
+    try:
+        embedder.get_text_embedding("Aria embedding warmup")
+    except Exception as exc:
+        logger.warning(f"Embedding warmup failed: {exc}")
 
 
 def init_vector_db() -> None:
@@ -118,6 +131,6 @@ def warn_low_history_ratio() -> None:
     if ratio < 0.30:
         logger.warning(
             f"CHAT_HISTORY_TOKEN_RATIO={ratio:.2f} is below 0.30 — "
-            "this drives per-turn embedding flushes (~18s/batch) on the "
-            "critical path. Set CHAT_HISTORY_TOKEN_RATIO=0.50 in ~/.aria/.env."
+            "this drives per-turn CPU embedding flushes on the critical "
+            "path. Set CHAT_HISTORY_TOKEN_RATIO=0.50 in ~/.aria/.env."
         )

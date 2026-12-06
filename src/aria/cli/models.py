@@ -24,6 +24,7 @@ Example:
     ```
 """
 
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -97,9 +98,11 @@ def _resolve_model_config(alias: str) -> tuple[str, str]:
 
     # The env var may hold either an HF repo ID or an absolute local path
     # (both documented); only a repo ID is meaningful for a download.
-    repo_id = model_path
-    if Path(repo_id).is_absolute():
-        repo_id = ""
+    # Read the RAW env value for this check — ``config_cls.model_path`` is
+    # always the resolved absolute path under ``~/.aria/models/``, even
+    # when the env value is a plain HuggingFace repo ID.
+    raw = os.environ.get(env_var, "").strip()
+    repo_id = "" if (not raw or Path(raw).is_absolute()) else raw
 
     return repo_id, model_path
 
@@ -157,6 +160,32 @@ def download_command(
         )
         raise typer.Exit(1)
 
+    if model == "embeddings" and (Embeddings.backend or "torch") == "onnx":
+        source = Embeddings.source
+        if not source or Path(source).is_absolute():
+            error_console.print(
+                "[red]Error:[/red] ARIA_EMBEDDINGS_BACKEND=onnx needs "
+                "EMBED_MODEL_PATH (or EMBEDDINGS_MODEL) to be a HuggingFace repo ID."
+            )
+            raise typer.Exit(1)
+        from aria.llm._embeddings_onnx import prefetch_fastembed_model
+
+        console.print("[bold]ONNX Embedding Download[/bold]")
+        console.print(f"  Repo: {source}")
+        console.print(f"  Cache: {Embeddings.fastembed_cache}")
+        try:
+            prefetch_fastembed_model(
+                source,
+                cache_dir=Embeddings.fastembed_cache,
+                threads=Embeddings.threads,
+                onnx_file=Embeddings.onnx_file,
+            )
+            console.print("[green]✓[/green] ONNX embedding model cached")
+        except Exception as e:
+            error_console.print(f"[red]✗[/red] Download failed: {e}")
+            raise typer.Exit(1)
+        return
+
     resolved_token = token or HuggingFace.token
 
     console.print("[bold]Model Download[/bold]")
@@ -208,7 +237,14 @@ def list_command():
 
     model_configs = [
         ("chat", Chat.model_path),
-        ("embeddings", Embeddings.model_path),
+        (
+            "embeddings",
+            (
+                Embeddings.fastembed_cache
+                if Embeddings.backend == "onnx"
+                else Embeddings.model_path
+            ),
+        ),
     ]
 
     for alias, model_path in model_configs:
@@ -220,9 +256,15 @@ def list_command():
             )
             continue
 
-        downloaded = _is_model_downloaded(model_path)
+        if alias == "embeddings" and Embeddings.backend == "onnx":
+            cache = Path(model_path)
+            downloaded = cache.is_dir() and any(cache.rglob("*.onnx"))
+            label = f"{model_path} [dim](FastEmbed cache)[/dim]"
+        else:
+            downloaded = _is_model_downloaded(model_path)
+            label = model_path
         status = "[green]✓ Yes[/green]" if downloaded else "[red]✗ No[/red]"
-        table.add_row(alias, model_path, status)
+        table.add_row(alias, label, status)
 
     console.print("[bold]Configured Models[/bold]\n")
     console.print(table)

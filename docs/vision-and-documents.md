@@ -156,11 +156,15 @@ prompt lists its path. Conversion happens only when the agent calls the
 
 ### Granite-Docling worker
 
-Granite-Docling (`ibm-granite/granite-docling-258M`) runs **locally**
-(no external OCR API) and is **PDF-only**. Because it pulls in the same
-heavy stack as vLLM (`torch`, `transformers`, `docling`), it is installed
-into an **isolated venv** at `~/.aria/venvs/docling/` and invoked as a
-subprocess — Aria's own dependency tree never imports it.
+Granite-Docling runs **locally** (no external OCR API) and is **PDF-only**.
+The default is `ibm-granite/granite-docling-258M`; set
+`ARIA_DOCLING_MODEL` to `ibm-granite/granite-docling-v2-500m` (recommended
+on this hardware) or `ibm-granite/granite-docling-v2-2b`. Because it pulls
+in the same heavy stack as vLLM (`torch`, `transformers`, `docling`), it is
+installed into an **isolated venv** at `~/.aria/venvs/docling/` and invoked
+as a subprocess — Aria's own dependency tree never imports it. The worker
+maps the configured model ID to the matching Docling preset; Docling
+2.156+ and Transformers 5.23+ are required for the V2 models.
 
 Install:
 
@@ -207,18 +211,16 @@ reads the error and adapts (e.g. falls back, or reports the failure).
 | Env var | Default | Purpose |
 |---|---|---|
 | `ARIA_PDF_BACKEND` | `auto` | `auto` / `granite-docling` / `markitdown` |
-| `ARIA_DOCLING_MODEL` | `ibm-granite/granite-docling-258M` | Model ID |
+| `ARIA_DOCLING_MODEL` | `ibm-granite/granite-docling-258M` | Granite model ID (258M, V2 500M, or V2 2B) |
 | `ARIA_DOCLING_DEVICE` | `auto` | `auto` → `cuda` if NVIDIA else `cpu`; override with `cpu`/`cuda`/`mps` |
 | `ARIA_DOCLING_MAX_PAGES` | `200` | Max pages per PDF |
 | `ARIA_DOCLING_TIMEOUT_SECONDS` | `600` | Subprocess timeout |
 | `ARIA_PDF_MAX_FILE_MB` | `100` | Max input file size |
 | `ARIA_DOCLING_VENV` | — | Override the isolated venv path |
-| `ARIA_DOCLING_MODEL_PATH` | — | Local model snapshot dir |
 
-Model snapshot: `~/.aria/models/<model-name>/` when
-`ARIA_DOCLING_MODEL_PATH` is set or pre-downloaded via
-`aria models download`; otherwise docling downloads to the HF cache
-(`~/.cache/huggingface/`) on first PDF conversion.
+Model artifacts are cached by Hugging Face. Run
+`aria docling download` to pre-fetch the selected model; the worker
+resolves the Docling preset through that cache on first conversion.
 
 ## Source files
 

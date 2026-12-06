@@ -6,6 +6,7 @@ Environment loading is lazy: the .env file is read on the first call to
 overriding monkeypatched env vars in tests.
 """
 
+import os
 from os import getenv
 
 
@@ -20,7 +21,6 @@ def _ensure_env() -> None:
     """Load the .env file from ARIA_HOME on first use."""
     if _loader.loaded:
         return
-    import os
     from pathlib import Path
 
     from dotenv import load_dotenv
@@ -47,7 +47,6 @@ def reload_env() -> None:
     attributes are evaluated once at import) and clears memoized
     ``_Lazy`` values in ``config.models``/``config.pdf``.
     """
-    import os
     from pathlib import Path
 
     from dotenv import load_dotenv
@@ -68,6 +67,7 @@ def reload_env() -> None:
 
     exec_globals = {
         "get_optional_env": get_optional_env,
+        "os": os,
         "Path": Path,
         "Bin": Bin,
         "Knowledge": Knowledge,

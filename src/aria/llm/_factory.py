@@ -1,6 +1,6 @@
 """Factory functions for constructing LLM clients, workflows, and memory."""
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import httpx
 from chromadb.api import ClientAPI as ChromaClientAPI
@@ -20,9 +20,6 @@ from ._sanitize import SanitizedOpenAILike
 from ._state import StatefulAgentWorkflow
 from ._utils import get_instructions_extras
 from .memory import IdempotentVectorMemoryBlock
-
-if TYPE_CHECKING:
-    from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 
 
 def get_chat_llm(
@@ -173,7 +170,8 @@ def get_embeddings_model(
     model_name: str,
     device: str = "cpu",
     dtype: str | None = None,
-) -> "HuggingFaceEmbedding":
+    backend: str = "torch",
+) -> BaseEmbedding:
     """Create the embeddings model used by the application.
 
     Loads the model in-process via HuggingFace transformers — no separate
@@ -199,21 +197,44 @@ def get_embeddings_model(
             ``auto`` keeps the dtype declared by the model.
 
     Returns:
-        A :class:`HuggingFaceEmbedding` instance.
+        A LlamaIndex embedding instance.
     """
+    from aria.config import get_optional_env
+
+    query_instruction = get_optional_env("ARIA_EMBEDDINGS_QUERY_INSTRUCTION", "")
+    if not query_instruction.strip():
+        query_instruction = ""
+    # Granite's English embedding model is symmetric and must not inherit
+    # BGE's asymmetric query prefix.
+    if "granite-embedding" in model_name.lower():
+        query_instruction = ""
+    resolved_backend = (backend or "torch").strip().lower()
+    if resolved_backend == "onnx":
+        from aria.config.models import Embeddings as EmbeddingsConfig
+
+        from ._embeddings_onnx import FastEmbedEmbedding
+
+        return FastEmbedEmbedding(
+            model_name=model_name,
+            cache_dir=EmbeddingsConfig.fastembed_cache,
+            threads=EmbeddingsConfig.threads,
+            batch_size=EmbeddingsConfig.batch_size,
+            query_instruction=query_instruction,
+            onnx_file=EmbeddingsConfig.onnx_file,
+        )
+    if resolved_backend not in {"torch", "hf", "huggingface"}:
+        raise ValueError(
+            f"Unknown ARIA_EMBEDDINGS_BACKEND '{backend}'. Use onnx or torch."
+        )
+
     from llama_index.embeddings.huggingface import HuggingFaceEmbedding
     from transformers.utils import logging as _tf_logging
-
-    from aria.config import get_optional_env
 
     _tf_logging.set_verbosity_error()
     _tf_logging.disable_progress_bar()
 
     embedding_kwargs: dict[str, Any] = {}
-    query_instruction = get_optional_env("ARIA_EMBEDDINGS_QUERY_INSTRUCTION", "")
-    if not query_instruction.strip():
-        query_instruction = ""
-    resolved_dtype = dtype or get_optional_env("ARIA_EMBEDDINGS_DTYPE", "auto")
+    resolved_dtype = dtype or get_optional_env("ARIA_EMBEDDINGS_DTYPE", "float32")
     resolved_dtype = resolved_dtype.strip().lower()
     if resolved_dtype not in ("", "auto", "default", "none"):
         import torch

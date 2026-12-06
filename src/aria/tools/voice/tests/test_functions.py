@@ -28,7 +28,7 @@ class _FakeWhisper:
 def make_manager(monkeypatch: pytest.MonkeyPatch):
     def _make(text: str = "Hello world.") -> _FakeWhisper:
         manager = _FakeWhisper(text)
-        monkeypatch.setattr(voice_functions, "get_whisper_manager", lambda: manager)
+        monkeypatch.setattr(voice_functions, "get_stt_manager", lambda: manager)
         return manager
 
     return _make
@@ -50,7 +50,7 @@ class TestUnavailable:
     async def test_manager_none_returns_stt_unavailable(
         self, monkeypatch: pytest.MonkeyPatch, wav_file: Path
     ):
-        monkeypatch.setattr(voice_functions, "get_whisper_manager", lambda: None)
+        monkeypatch.setattr(voice_functions, "get_stt_manager", lambda: None)
         result = await transcribe("test", file=str(wav_file))
         data = _parse(result)
         assert data["error"]["code"] == "stt_unavailable"

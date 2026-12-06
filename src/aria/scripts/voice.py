@@ -1,10 +1,9 @@
-"""Download and manage voice assistant binaries (whisper.cpp + kokoro-tts).
+"""Download and manage voice assistant binaries and models.
 
-Mirrors ``scripts/lightpanda.py``: a prebuilt binary (plus libraries)
-fetched from GitHub releases, and a GGUF model file. kokoro-tts is
-installed via ``uv tool install`` into an isolated uv tool env (like
-vLLM's separated venv), with its model files fetched separately to
-``~/.aria/models/kokoro``.
+Mirrors ``scripts/lightpanda.py``: a prebuilt whisper.cpp bundle (which
+also contains parakeet-cli), plus the selected STT model. Kokoro and Piper
+are installed via isolated ``uv tool`` environments, with their voice
+artifacts fetched separately under ``~/.aria/models``.
 """
 
 import platform
@@ -26,6 +25,8 @@ _WHISPER_REPO = "ggml-org/whisper.cpp"
 _WHISPER_VERSION = "v1.9.2"
 _WHISPER_RELEASES = f"https://github.com/{_WHISPER_REPO}/releases/download"
 _WHISPER_MODEL_BASE = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
+_PARAKEET_MODEL_BASE = "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main"
+_PIPER_VOICES_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0"
 _KOKORO_RELEASES = "https://github.com/nazdridoy/kokoro-tts/releases/download/v1.0.0"
 
 # Aria's own GitHub releases (where we host the CUDA build).
@@ -101,6 +102,11 @@ def download_whisper_cpp(model: str | None = None) -> Path:
     archive.unlink()
     if platform.system() != "Windows":
         binary.chmod(binary.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        parakeet = dest_dir / "parakeet-cli"
+        if parakeet.is_file():
+            parakeet.chmod(
+                parakeet.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+            )
 
     # Tag the build type for status reporting.
     (dest_dir / ".build_type").write_text(target)
@@ -113,6 +119,65 @@ def download_whisper_cpp(model: str | None = None) -> Path:
 
     console.print(f"[green]✓[/green] whisper.cpp ({target}) installed at {binary}")
     return binary
+
+
+def download_parakeet(model: str | None = None) -> Path:
+    """Download the configured Parakeet GGML model.
+
+    ``parakeet-cli`` itself arrives with the whisper.cpp prebuilt, so this
+    only fetches the model weights. The file is CC-BY-4.0; see the model card
+    and Aria's voice documentation for attribution.
+    """
+    from aria.config.api import Voice
+
+    name = model or Voice.stt_model
+    if not name.endswith(".bin"):
+        name = f"{name}.bin"
+    Models.path.mkdir(parents=True, exist_ok=True)
+    model_path = Models.path / name
+    console.print(f"[cyan]Downloading[/cyan] Parakeet model {name}...")
+    _download_file(f"{_PARAKEET_MODEL_BASE}/{name}", model_path)
+    console.print(f"[green]✓[/green] Parakeet model installed at {model_path}")
+    return model_path
+
+
+def download_piper(voice: str | None = None) -> Path:
+    """Install the isolated piper-tts tool and fetch one voice.
+
+    The piper-tts engine is GPL-3.0-or-later; installing it into its own
+    uv tool environment keeps it out of Aria's package tree and interactive
+    dependency graph.
+    """
+    from aria.config.api import Voice
+
+    voice_name = voice or Voice.piper_voice
+    try:
+        language, name, quality = voice_name.split("-", 2)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"Piper voice must look like en_US-lessac-medium, got {voice_name!r}"
+        ) from exc
+
+    console.print("[cyan]Installing[/cyan] piper-tts (isolated uv tool env)")
+    subprocess.run(
+        ["uv", "tool", "install", "--python", "3.12", "piper-tts"],
+        check=True,
+        timeout=600,
+    )
+    piper_dir = Models.path / "piper"
+    piper_dir.mkdir(parents=True, exist_ok=True)
+    base = (
+        f"{_PIPER_VOICES_BASE}/{language[:2]}/{language}/{name}/{quality}/{voice_name}"
+    )
+    for suffix in (".onnx", ".onnx.json"):
+        console.print(f"[cyan]Downloading[/cyan] {voice_name}{suffix}...")
+        _download_file(f"{base}{suffix}", piper_dir / f"{voice_name}{suffix}")
+
+    python_exe = Voice.get_piper_python()
+    if python_exe is not None:
+        console.print(f"[green]✓[/green] piper interpreter: {python_exe}")
+    console.print(f"[green]✓[/green] Piper voice installed at {piper_dir}")
+    return piper_dir
 
 
 def download_kokoro() -> Path:
@@ -131,6 +196,7 @@ def download_kokoro() -> Path:
     subprocess.run(
         ["uv", "tool", "install", "--python", "3.12", "kokoro-tts"],
         check=True,
+        timeout=600,
     )
 
     for fname in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
@@ -204,6 +270,32 @@ def _whisper_download_url(target: str) -> str:
     return f"{_WHISPER_RELEASES}/{_WHISPER_VERSION}/{asset}"
 
 
+def _ensure_soname_links(dest_dir: Path) -> None:
+    """Recreate missing SONAME symlinks for bundled ``lib*.so.N.M`` files.
+
+    The binaries load their companions by SONAME (``libparakeet.so.1``,
+    ``libwhisper.so.1``, ``libggml.so.0``). Older installers could drop the
+    tarball's symlink chains during flattening, leaving the runtime with only
+    the versioned real files — the binaries then fail with "error while
+    loading shared libraries". Repair idempotently: for every real library
+    ``libX.so.N.M`` create ``libX.so.N`` → ``libX.so.N.M`` and ``libX.so`` →
+    ``libX.so.N`` when absent.
+    """
+    for real in sorted(dest_dir.glob("lib*.so.*.*")):
+        if real.is_symlink() or not real.is_file():
+            continue
+        # e.g. libparakeet.so.1.9.2 -> soname libparakeet.so.1 -> dev link libparakeet.so
+        name = real.name
+        base = name[: name.rfind(".", 0, name.rfind("."))]  # libparakeet.so.1
+        dev = base[: base.rfind(".")]  # libparakeet.so
+        soname = dest_dir / base
+        if not soname.exists():
+            soname.symlink_to(real.name)
+        devlink = dest_dir / dev
+        if not devlink.exists():
+            devlink.symlink_to(base)
+
+
 def _extract_whisper_binary(archive: Path, dest_dir: Path) -> Path:
     """Extract the whisper bundle flat into ``dest_dir`` and return the binary.
 
@@ -232,13 +324,17 @@ def _extract_whisper_binary(archive: Path, dest_dir: Path) -> Path:
 
     binary = dest_dir / "whisper-server"
     if binary.is_file():
+        _ensure_soname_links(dest_dir)
         return binary
 
     for nested in sorted(dest_dir.rglob("whisper-server")):
         if not nested.is_file():
             continue
         for sibling in nested.parent.iterdir():
-            if sibling.is_file():
+            # Symlinks must move too: if a real library is renamed first its
+            # symlink dangles, is_file() reports False, and the link would be
+            # silently skipped — breaking libparakeet.so.1/libwhisper.so.1.
+            if sibling.is_file() or sibling.is_symlink():
                 sibling.rename(dest_dir / sibling.name)
         nested_dir = nested.parent
         try:
@@ -246,6 +342,7 @@ def _extract_whisper_binary(archive: Path, dest_dir: Path) -> Path:
         except OSError:
             shutil.rmtree(nested_dir, ignore_errors=True)
         if binary.is_file():
+            _ensure_soname_links(dest_dir)
             return binary
         break
 

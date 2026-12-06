@@ -42,6 +42,19 @@ class Pdf:
         lambda: _resolve_model_path(get_optional_env("ARIA_DOCLING_MODEL_PATH", ""))
     )
 
+    @classmethod
+    def is_model_cached(cls) -> bool:
+        """True when the selected model is available locally or in HF cache."""
+        if cls.model_path and Path(cls.model_path).is_dir():
+            return True
+        try:
+            from huggingface_hub import try_to_load_from_cache
+
+            cached = try_to_load_from_cache(cls.vlm_model_id, "config.json")
+        except Exception:
+            return False
+        return cached not in (None, "not-found")
+
 
 class DoclingVenv:
     """Isolated docling worker venv resolution (mirrors :class:`Vllm`)."""

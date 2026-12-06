@@ -28,7 +28,7 @@ def runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(Voice, "enabled", False)
     monkeypatch.setattr(Pdf, "backend", "auto")
     monkeypatch.setattr(capabilities, "get_browser_manager", lambda: None)
-    monkeypatch.setattr(capabilities, "get_whisper_manager", lambda: None)
+    monkeypatch.setattr(capabilities, "get_stt_manager", lambda: None)
     monkeypatch.setattr(capabilities.shutil, "which", lambda _command: None)
     monkeypatch.setattr(Lightpanda, "is_available", lambda: False)
     monkeypatch.setattr(_state, "llm", None)

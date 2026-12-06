@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 from aria.config.folders import Workspace
-from aria.server.voice import get_whisper_manager, strip_non_speech_tags
+from aria.server.voice import get_stt_manager, strip_non_speech_tags
 from aria.tools import Reason, err, ok
 from aria.tools.decorators import log_tool_call
 
@@ -73,9 +73,9 @@ def _transcript_dir() -> Path:
 
 @log_tool_call
 async def transcribe(reason: Reason, file: str) -> str:
-    """Transcribe a local audio file to text via the in-process whisper server.
+    """Transcribe a local audio file via the in-process STT backend.
 
-    The whisper server starts with the Aria session when voice is enabled
+    Whisper or Parakeet starts with the Aria session when voice is enabled
     and installed. ``.wav`` files are read directly; other formats are
     converted in-memory via ffmpeg. Short transcripts return ``text``
     inline; long ones (>2000 chars) are persisted to
@@ -90,14 +90,14 @@ async def transcribe(reason: Reason, file: str) -> str:
         "note"} when no speech is detected, or {"file_path", "chars", "note"}
         when persisted — read the file with read_file (offset/length).
     """
-    whisper = get_whisper_manager()
-    if whisper is None:
+    stt = get_stt_manager()
+    if stt is None:
         return err(
             tool=_TOOL,
             reason=reason,
             code="stt_unavailable",
             message=(
-                "The whisper server is not running in this session "
+                "The speech-to-text backend is not running in this session "
                 "(voice is disabled, not installed, or failed to start)."
             ),
             how_to_fix=(
@@ -131,7 +131,7 @@ async def transcribe(reason: Reason, file: str) -> str:
                 tool=_TOOL, reason=reason, code="conversion_failed", message=str(exc)
             )
 
-    text = strip_non_speech_tags(await whisper.transcribe(wav, timeout=_STT_TIMEOUT_S))
+    text = strip_non_speech_tags(await stt.transcribe(wav, timeout=_STT_TIMEOUT_S))
     if not text:
         return ok(
             tool=_TOOL, reason=reason, data={"text": "", "note": "no speech detected"}

@@ -14,7 +14,6 @@ Example:
     ```
 """
 
-from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -23,7 +22,6 @@ from rich.console import Console
 from rich.table import Table
 
 from aria.config.huggingface import HuggingFace
-from aria.config.models import _resolve_model_path
 from aria.config.pdf import Pdf
 
 app = typer.Typer(name="docling", help="Granite-Docling worker management.")
@@ -76,12 +74,10 @@ def download_command(
         ```
     """
     repo_id = Pdf.vlm_model_id
-    local_dir = _resolve_model_path(repo_id)
     resolved_token = token or HuggingFace.token
 
     console.print("[bold]Granite-Docling Model Download[/bold]")
     console.print(f"  Repo: {repo_id}")
-    console.print(f"  Destination: {local_dir}")
     token_status = (
         "[green]set[/green]"
         if resolved_token
@@ -94,20 +90,14 @@ def download_command(
 
     download_kwargs: dict = {
         "repo_id": repo_id,
-        "local_dir": local_dir,
         "token": resolved_token,
-        "ignore_patterns": ["onnx/*", "openvino/*", "openvino_model.*"],
     }
     if force:
         download_kwargs["force_download"] = True
 
     try:
         dest = snapshot_download(**download_kwargs)
-        console.print(f"[green]✓[/green] Model ready at: [dim]{dest}[/dim]")
-        console.print(
-            "[dim]The worker resolves this automatically from "
-            f"{repo_id} — no env var needed.[/dim]"
-        )
+        console.print(f"[green]✓[/green] Model ready in HF cache: [dim]{dest}[/dim]")
     except Exception as e:
         error_console.print(f"[red]✗[/red] Download failed: {e}")
         raise typer.Exit(1)
@@ -134,8 +124,7 @@ def status_command() -> None:
         device = Pdf.vlm_device
         if device == "auto":
             device = detect_device()
-        model_path = Pdf.model_path or _resolve_model_path(Pdf.vlm_model_id)
-        model_cached = bool(model_path) and Path(model_path).is_dir()
+        model_cached = Pdf.is_model_cached()
 
         table.add_row("Worker", "[green]✓ Installed[/green]")
         table.add_row("Model", Pdf.vlm_model_id)

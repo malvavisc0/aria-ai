@@ -1,6 +1,6 @@
 # Embedding Optimization Review
 
-**Status:** Proposal (verified)
+**Status:** R1, R3, R4, R5 implemented; R2 intentionally skipped (clean DBs); R6–R8 proposal
 **Audited:** 2026-12-06
 **Verified:** 2026-12-06 — all code references, config defaults, dependency sizes,
 package versions, FastEmbed API surface, ONNX artifact names, granite/arctic/
@@ -10,6 +10,28 @@ the vLLM v0.28.0 source. Corrections from the first draft are folded in below;
 Appendix E is the verification log.
 **Scope:** Embedding model, CPU runtime, vector retrieval quality, and model-migration safety.
 **Current default:** `BAAI/bge-small-en-v1.5` (33M parameters, 384 dimensions, 512-token input, CPU FP32 via `sentence-transformers`/torch).
+
+---
+
+## Implementation status (2026-12-06)
+
+- **R1 implemented.** FastEmbed ONNX int8 is the default embedding backend
+  (`ARIA_EMBEDDINGS_BACKEND=onnx`) with torch as rollback; bge-small and the
+  Granite profile have both been smoke-tested on the dev box.
+- **R2 intentionally skipped.** Per product direction, no fingerprint or
+  migration code was added; indexes are rebuilt from fresh databases.
+- **R3 implemented.** Knowledge queries use `aget_query_embedding`, memory
+  batches dedupe and skip already-stored nodes, embeddings warm up at
+  startup, query vectors are cached, PDF merge uses a 2,000-character
+  budget, and the code defaults now match the documented 8K/float32 values.
+- **R4 implemented.** Granite's 384d/8K profile is documented and
+  auto-registered in FastEmbed; its symmetric query mode ignores BGE's
+  prefix.
+- **R5 implemented.** SQLite FTS5 is indexed alongside Chroma and fused
+  with dense results via RRF (`ARIA_KNOWLEDGE_HYBRID=true`).
+- **R6–R8 remain proposals.** R9 is partially implemented: ONNX artifacts
+  are cached/downloaded through `aria models download`, but Hub revision
+  pinning remains.
 
 ---
 

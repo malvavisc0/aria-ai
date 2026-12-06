@@ -159,9 +159,7 @@ def _check_docling(checks: list[CheckResult]) -> None:
     when PDFs are present and the worker is missing, so silent fallback
     cannot happen.
     """
-    from pathlib import Path
 
-    from aria.config.models import _resolve_model_path
     from aria.config.pdf import Pdf
     from aria.scripts.docling import detect_device, is_installed
 
@@ -183,8 +181,7 @@ def _check_docling(checks: list[CheckResult]) -> None:
     if device == "auto":
         device = detect_device()
 
-    model_path = Pdf.model_path or _resolve_model_path(Pdf.vlm_model_id)
-    model_cached = bool(model_path) and Path(model_path).is_dir()
+    model_cached = Pdf.is_model_cached()
     state = f"installed (device={device}, model_cached={model_cached})"
     if not model_cached:
         state += " — model downloads on first PDF conversion"
@@ -199,11 +196,11 @@ def _check_docling(checks: list[CheckResult]) -> None:
 
 
 def _check_voice(checks: list[CheckResult]) -> None:
-    """Check that voice components (whisper.cpp STT + kokoro TTS) are installed.
+    """Check the configured STT backend and TTS profile.
 
-    Both are required: the voice pipeline degrades to STT-only if TTS is
-    missing, but STT alone still depends on the whisper binary. A missing
-    whisper binary or kokoro tool/model is a hard preflight failure.
+    The voice pipeline degrades to STT-only if TTS is missing, but STT
+    depends on either Parakeet or whisper.cpp being installed. Missing
+    selected backends are hard preflight failures.
 
     Reports an informational row (no install, no block) when voice is
     disabled via ``ARIA_VOICE_ENABLED=false`` (the default).
@@ -239,108 +236,216 @@ def _check_voice(checks: list[CheckResult]) -> None:
     except RuntimeError:
         pass  # non-Linux; skip
 
-    whisper = Voice.get_whisper_binary_path()
-    if whisper is not None:
-        checks.append(
-            CheckResult(
-                name="whisper.cpp (STT)",
-                passed=True,
-                category="binaries",
-                details=f"Found at {whisper}",
+    requested_backend = Voice.stt_backend
+    backend = (
+        requested_backend
+        if requested_backend in {"parakeet", "whisper-server"}
+        else Voice.resolve_stt_backend()
+    )
+    if backend == "parakeet":
+        parakeet = Voice.get_parakeet_binary_path()
+        if parakeet is not None:
+            checks.append(
+                CheckResult(
+                    name="parakeet-cli (STT)",
+                    passed=True,
+                    category="binaries",
+                    details=f"Found at {parakeet}",
+                )
             )
-        )
+        else:
+            checks.append(
+                CheckResult(
+                    name="parakeet-cli (STT)",
+                    passed=False,
+                    category="binaries",
+                    error="parakeet-cli binary not installed",
+                    hint="Run: aria init  (or aria voice download)",
+                )
+            )
+        parakeet_model = Voice.get_parakeet_model_path()
+        if parakeet_model.is_file():
+            checks.append(
+                CheckResult(
+                    name="parakeet model",
+                    passed=True,
+                    category="binaries",
+                    details=f"Found at {parakeet_model}",
+                )
+            )
+        else:
+            checks.append(
+                CheckResult(
+                    name="parakeet model",
+                    passed=False,
+                    category="binaries",
+                    error=f"Parakeet GGML model not found at {parakeet_model}",
+                    hint="Run: aria init  (or aria voice download)",
+                )
+            )
+    elif backend == "whisper-server":
+        whisper = Voice.get_whisper_binary_path()
+        if whisper is not None:
+            checks.append(
+                CheckResult(
+                    name="whisper.cpp (STT)",
+                    passed=True,
+                    category="binaries",
+                    details=f"Found at {whisper}",
+                )
+            )
+        else:
+            checks.append(
+                CheckResult(
+                    name="whisper.cpp (STT)",
+                    passed=False,
+                    category="binaries",
+                    error="whisper.cpp binary not installed",
+                    hint="Run: aria init  (or aria voice download)",
+                )
+            )
+
+        whisper_model = Voice.get_whisper_model_path()
+        if whisper_model.is_file():
+            checks.append(
+                CheckResult(
+                    name="whisper.cpp model",
+                    passed=True,
+                    category="binaries",
+                    details=f"Found at {whisper_model}",
+                )
+            )
+        else:
+            checks.append(
+                CheckResult(
+                    name="whisper.cpp model",
+                    passed=False,
+                    category="binaries",
+                    error=f"Whisper GGUF model not found at {whisper_model}",
+                    hint="Run: aria init  (or aria voice download)",
+                )
+            )
     else:
         checks.append(
             CheckResult(
-                name="whisper.cpp (STT)",
+                name="STT backend",
                 passed=False,
                 category="binaries",
-                error="whisper.cpp binary not installed",
+                error="No configured speech-to-text backend is installed",
                 hint="Run: aria init  (or aria voice download)",
             )
         )
 
-    whisper_model = Voice.get_whisper_model_path()
-    if whisper_model.is_file():
-        checks.append(
-            CheckResult(
-                name="whisper.cpp model",
-                passed=True,
-                category="binaries",
-                details=f"Found at {whisper_model}",
+    requested_engine = Voice.tts_engine
+    engine = (
+        requested_engine
+        if requested_engine in {"kokoro", "piper"}
+        else Voice.resolve_tts_engine()
+    )
+    if engine == "piper":
+        for name, path in (
+            ("piper voice", Voice.get_piper_model_path()),
+            ("piper config", Voice.get_piper_config_path()),
+        ):
+            if path.is_file():
+                checks.append(
+                    CheckResult(
+                        name=name,
+                        passed=True,
+                        category="binaries",
+                        details=f"Found at {path}",
+                    )
+                )
+            else:
+                checks.append(
+                    CheckResult(
+                        name=name,
+                        passed=False,
+                        category="binaries",
+                        error=f"Piper voice file not found at {path}",
+                        hint="Run: aria voice download (with ARIA_TTS_VOICE_ENGINE=piper)",
+                    )
+                )
+        if Voice.get_piper_python() is None:
+            checks.append(
+                CheckResult(
+                    name="piper-tts tool",
+                    passed=False,
+                    category="binaries",
+                    error="piper-tts Python tool not installed",
+                    hint="Run: aria voice download (with ARIA_TTS_VOICE_ENGINE=piper)",
+                )
             )
-        )
+        else:
+            checks.append(
+                CheckResult(
+                    name="piper-tts tool",
+                    passed=True,
+                    category="binaries",
+                    details="isolated uv tool env ready",
+                )
+            )
     else:
-        checks.append(
-            CheckResult(
-                name="whisper.cpp model",
-                passed=False,
-                category="binaries",
-                error=f"Whisper GGUF model not found at {whisper_model}",
-                hint="Run: aria init  (or aria voice download)",
+        if Voice.is_kokoro_available():
+            checks.append(
+                CheckResult(
+                    name="kokoro TTS",
+                    passed=True,
+                    category="binaries",
+                    details=f"Model at {Voice.get_kokoro_model_path()}",
+                )
             )
-        )
+        else:
+            checks.append(
+                CheckResult(
+                    name="kokoro TTS",
+                    passed=False,
+                    category="binaries",
+                    error="kokoro TTS model not installed",
+                    hint="Run: aria init  (or aria voice download)",
+                )
+            )
 
-    if Voice.is_kokoro_available():
-        checks.append(
-            CheckResult(
-                name="kokoro TTS",
-                passed=True,
-                category="binaries",
-                details=f"Model at {Voice.get_kokoro_model_path()}",
+        kokoro_voices = Voice.get_kokoro_voices_path()
+        if kokoro_voices.is_file():
+            checks.append(
+                CheckResult(
+                    name="kokoro voices",
+                    passed=True,
+                    category="binaries",
+                    details=f"Found at {kokoro_voices}",
+                )
             )
-        )
-    else:
-        checks.append(
-            CheckResult(
-                name="kokoro TTS",
-                passed=False,
-                category="binaries",
-                error="kokoro TTS model not installed",
-                hint="Run: aria init  (or aria voice download)",
+        else:
+            checks.append(
+                CheckResult(
+                    name="kokoro voices",
+                    passed=False,
+                    category="binaries",
+                    error=f"kokoro voices file not found at {kokoro_voices}",
+                    hint="Run: aria init  (or aria voice download)",
+                )
             )
-        )
 
-    kokoro_voices = Voice.get_kokoro_voices_path()
-    if kokoro_voices.is_file():
-        checks.append(
-            CheckResult(
-                name="kokoro voices",
-                passed=True,
-                category="binaries",
-                details=f"Found at {kokoro_voices}",
+        if Voice.get_kokoro_python() is None:
+            checks.append(
+                CheckResult(
+                    name="kokoro-tts tool",
+                    passed=False,
+                    category="binaries",
+                    error="kokoro-tts Python tool not installed",
+                    hint="Run: aria init  (or aria voice download)",
+                )
             )
-        )
-    else:
-        checks.append(
-            CheckResult(
-                name="kokoro voices",
-                passed=False,
-                category="binaries",
-                error=f"kokoro voices file not found at {kokoro_voices}",
-                hint="Run: aria init  (or aria voice download)",
+        else:
+            checks.append(
+                CheckResult(
+                    name="kokoro-tts tool",
+                    passed=True,
+                    category="binaries",
+                    details="uv tool env ready",
+                )
             )
-        )
-
-    if Voice.get_kokoro_python() is None:
-        checks.append(
-            CheckResult(
-                name="kokoro-tts tool",
-                passed=False,
-                category="binaries",
-                error="kokoro-tts Python tool not installed",
-                hint="Run: aria init  (or aria voice download)",
-            )
-        )
-    else:
-        checks.append(
-            CheckResult(
-                name="kokoro-tts tool",
-                passed=True,
-                category="binaries",
-                details="uv tool env ready",
-            )
-        )
 
 
 def _check_vision(checks: list[CheckResult]) -> None:

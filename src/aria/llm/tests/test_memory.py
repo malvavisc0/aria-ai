@@ -27,6 +27,7 @@ from llama_index.core.vector_stores.types import (
 from aria.llm.memory import (
     BackgroundFlushMemory,
     IdempotentVectorMemoryBlock,
+    _hash_node_id,
 )
 
 
@@ -75,6 +76,17 @@ class _RecordingVectorStore(BasePydanticVectorStore):
         self._nodes.extend(cast(Sequence[TextNode], nodes))
         return [n.node_id for n in nodes]
 
+    def get_nodes(
+        self,
+        node_ids: list[str] | None = None,
+        filters: Any = None,
+    ) -> list[BaseNode]:
+        del filters
+        if node_ids is None:
+            return list(self._nodes)
+        wanted = set(node_ids)
+        return [node for node in self._nodes if node.node_id in wanted]
+
     def query(self, *args: Any, **kwargs: Any) -> Any:
         return None
 
@@ -101,8 +113,23 @@ class TestIdempotentVectorBlock:
         await block._aput(msgs)
         await block._aput(msgs)
 
-        assert len(store.nodes) == 2
-        assert store.nodes[0].node_id == store.nodes[1].node_id
+        assert len(store.nodes) == 1
+        assert store.nodes[0].node_id == _hash_node_id(
+            "<message role='user'>hi</message>"
+        )
+
+    @pytest.mark.asyncio
+    async def test_dedupes_identical_messages_in_one_batch(self) -> None:
+        store = _RecordingVectorStore()
+        block = IdempotentVectorMemoryBlock(
+            name="vector_memory",
+            vector_store=store,
+            embed_model=_FakeEmbedding(),
+        )
+
+        await block._aput([_msg(MessageRole.USER, "hi"), _msg(MessageRole.USER, "hi")])
+
+        assert len(store.nodes) == 1
 
     @pytest.mark.asyncio
     async def test_skips_empty_messages(self) -> None:
@@ -233,9 +260,8 @@ class TestIdempotentVectorBlock:
         await block._aput([assistant])
 
         ids = [n.node_id for n in store.nodes]
+        assert len(ids) == 2
         assert len(set(ids)) == 2
-        assert ids[0] == ids[2]
-        assert ids[1] == ids[3]
 
 
 class TestVectorRetrievalQuery:

@@ -245,7 +245,7 @@ async def _init_browser() -> None:
 
 
 async def _init_voice() -> None:
-    """Start whisper.cpp (STT) and the kokoro TTS server if available."""
+    """Start the configured STT backend and TTS profile if available."""
     # Lazy: config classes re-evaluate env on import; defer to call time.
     from aria.config.api import Voice
 
@@ -255,27 +255,80 @@ async def _init_voice() -> None:
 
     from aria.server.voice import (
         KokoroManager,
+        ParakeetManager,
+        PiperManager,
         WhisperCppManager,
-        set_kokoro_manager,
-        set_whisper_manager,
+        set_stt_manager,
+        set_tts_manager,
     )
 
-    binary = Voice.get_whisper_binary_path()
-    if binary is None:
-        return
-    whisper = WhisperCppManager(
-        binary, Voice.get_whisper_model_path(), Voice.whisper_port
-    )
-    if await whisper.start():
-        _state.voice_manager = whisper
-        set_whisper_manager(whisper)
-        logger.info("whisper.cpp STT started")
+    backend = Voice.resolve_stt_backend()
+    stt = None
+    if backend == "parakeet":
+        binary = Voice.get_parakeet_binary_path()
+        if binary is not None:
+            stt = ParakeetManager(
+                binary,
+                Voice.get_parakeet_model_path(),
+                Voice.whisper_threads,
+            )
+    elif backend == "whisper-server":
+        binary = Voice.get_whisper_binary_path()
+        if binary is not None:
+            stt = WhisperCppManager(
+                binary,
+                Voice.get_whisper_model_path(),
+                Voice.whisper_port,
+                Voice.whisper_threads,
+            )
+    if stt is not None and await stt.start():
+        _state.voice_manager = stt
+        set_stt_manager(stt)
+        logger.info(f"{backend} STT started")
+    elif backend == "parakeet" and Voice.get_whisper_binary_path() is not None:
+        # Keep voice usable if the Parakeet model/CLI is broken unexpectedly.
+        logger.warning("Parakeet failed to start — falling back to whisper.cpp")
+        fallback_binary = Voice.get_whisper_binary_path()
+        if fallback_binary is None:
+            logger.warning("whisper.cpp binary is missing — voice disabled")
+            return
+        fallback = WhisperCppManager(
+            fallback_binary,
+            Voice.get_whisper_model_path(),
+            Voice.whisper_port,
+            Voice.whisper_threads,
+        )
+        if await fallback.start():
+            _state.voice_manager = fallback
+            set_stt_manager(fallback)
+            logger.info("whisper-server STT started (fallback)")
+        else:
+            logger.warning("whisper.cpp failed to start — voice disabled")
+            return
     else:
-        logger.warning("whisper.cpp failed to start — voice disabled")
+        logger.warning(f"{backend or 'STT'} failed to start — voice disabled")
+        return
+
+    engine = Voice.resolve_tts_engine()
+    if engine == "piper":
+        python_exe = Voice.get_piper_python()
+        if python_exe is None:
+            logger.info("piper-tts interpreter missing — TTS disabled")
+            return
+        piper = PiperManager(
+            python_exe,
+            Voice.get_piper_model_path(),
+            Voice.get_piper_config_path(),
+        )
+        if await piper.start():
+            set_tts_manager(piper)
+            logger.info("piper TTS ready")
+        else:
+            logger.warning("Piper TTS failed to start — TTS disabled")
         return
 
     python_exe = Voice.get_kokoro_python()
-    if python_exe is None or not Voice.is_kokoro_available():
+    if engine != "kokoro" or python_exe is None or not Voice.is_kokoro_available():
         logger.info("kokoro-tts not installed — TTS disabled (STT-only mode)")
         return
 
@@ -292,34 +345,32 @@ async def _init_voice() -> None:
         lang=Voice.kokoro_lang,
     )
     if await kokoro.start():
-        set_kokoro_manager(kokoro)
+        set_tts_manager(kokoro)
         logger.info("kokoro TTS ready")
     else:
         logger.warning("kokoro TTS failed to start — TTS disabled (STT-only mode)")
 
 
 async def _stop_voice() -> None:
-    from aria.server.voice import get_kokoro_manager, set_kokoro_manager
+    from aria.server.voice import get_tts_manager, set_stt_manager, set_tts_manager
 
-    kokoro = get_kokoro_manager()
-    if kokoro is not None:
+    tts = get_tts_manager()
+    if tts is not None:
         try:
-            await kokoro.stop()
+            await tts.stop()
         except Exception as exc:
-            logger.error(f"Error stopping kokoro server: {exc}")
+            logger.error(f"Error stopping TTS backend: {exc}")
         finally:
-            set_kokoro_manager(None)
+            set_tts_manager(None)
 
     if _state.voice_manager:
         try:
             await _state.voice_manager.stop()
-            logger.info("whisper.cpp stopped")
+            logger.info("STT backend stopped")
         except Exception as exc:
-            logger.error(f"Error stopping whisper.cpp: {exc}")
+            logger.error(f"Error stopping STT backend: {exc}")
         finally:
-            from aria.server.voice import set_whisper_manager
-
-            set_whisper_manager(None)
+            set_stt_manager(None)
             _state.voice_manager = None
 
 
@@ -336,14 +387,16 @@ async def _stop_safely(manager: _Stoppable) -> None:
 
 
 async def _stop_voice_safely() -> None:
-    from aria.server.voice import get_kokoro_manager, set_kokoro_manager
+    from aria.server.voice import get_tts_manager, set_stt_manager, set_tts_manager
 
-    kokoro = get_kokoro_manager()
-    if kokoro is not None:
-        await _stop_safely(kokoro)
-        set_kokoro_manager(None)
+    tts = get_tts_manager()
+    if tts is not None:
+        await _stop_safely(tts)
+        set_tts_manager(None)
     if _state.voice_manager:
         await _stop_safely(_state.voice_manager)
+        set_stt_manager(None)
+        _state.voice_manager = None
 
 
 async def _cleanup_on_failure() -> None:

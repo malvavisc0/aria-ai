@@ -11,32 +11,69 @@ import time
 from pathlib import Path
 from typing import Any
 
+_MODEL_PRESETS = {
+    "ibm-granite/granite-docling-258m": "granite_docling",
+    "ibm-granite/granite-docling-v2-500m": "granite_docling_v2_500m",
+    "ibm-granite/granite-docling-v2-2b": "granite_docling_v2_2b",
+}
 
-def _build_converter(device: str) -> Any:
-    """Build a docling ``DocumentConverter`` with the Granite-Docling VLM.
+
+def _preset_for_model(model_id: str) -> str:
+    """Map the configured HF model ID to a Docling VLM preset.
+
+    ``ARIA_DOCLING_MODEL`` may be a Granite model ID or a Docling preset ID.
+    Unknown repositories fail loudly rather than silently running 258M.
+    """
+    value = model_id.strip()
+    preset = _MODEL_PRESETS.get(value.lower())
+    if preset is not None:
+        return preset
+    from docling.datamodel.pipeline_options import VlmConvertOptions
+
+    if value in VlmConvertOptions.list_preset_ids():
+        return value
+    raise ValueError(
+        f"Unsupported Docling model {model_id!r}. Set ARIA_DOCLING_MODEL to "
+        "ibm-granite/granite-docling-258M, ibm-granite/granite-docling-v2-500m, "
+        "ibm-granite/granite-docling-v2-2b, or a Docling VLM preset ID."
+    )
+
+
+def _build_converter(device: str, model_id: str) -> Any:
+    """Build a docling ``DocumentConverter`` for the configured VLM.
 
     Imports docling lazily — this module is never imported by Aria's main
     env; only the isolated worker venv has docling installed.
     """
     from docling.backend.image_backend import ImageDocumentBackend
     from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
-    from docling.datamodel.base_models import InputFormat
-    from docling.datamodel.pipeline_options import (
+    from docling.datamodel.accelerator_options import (
         AcceleratorDevice,
         AcceleratorOptions,
+    )
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import (
+        VlmConvertOptions,
         VlmPipelineOptions,
     )
-    from docling.datamodel.vlm_model_specs import GRANITEDOCLING_TRANSFORMERS
+    from docling.datamodel.vlm_engine_options import TransformersVlmEngineOptions
     from docling.document_converter import DocumentConverter, FormatOption
     from docling.pipeline.vlm_pipeline import VlmPipeline
 
+    preset = _preset_for_model(model_id)
+    torch_dtype = "bfloat16" if device == "cuda" else "float32"
+    engine = TransformersVlmEngineOptions(
+        load_in_8bit=False,
+        torch_dtype=torch_dtype,
+    )
+    vlm_options = VlmConvertOptions.from_preset(preset, engine_options=engine)
     opts = VlmPipelineOptions(
         do_picture_classification=False,
         do_picture_description=False,
         do_table_structure=False,
         generate_page_images=False,
         accelerator_options=AcceleratorOptions(device=AcceleratorDevice(device)),
-        vlm_options=GRANITEDOCLING_TRANSFORMERS,
+        vlm_options=vlm_options,
     )
     pdf_fmt = FormatOption(
         pipeline_options=opts,
@@ -152,7 +189,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         if isinstance(counted, dict):
             return _emit(counted)
         counts = counted
-        conv = _build_converter(args.device)
+        conv = _build_converter(args.device, args.model)
         # One converter (one model load) for all inputs — the reason
         # batching exists.
         documents = [conv.convert(src).document for src in srcs]

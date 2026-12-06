@@ -1,18 +1,16 @@
-"""Voice assistant server managers: whisper.cpp (STT) and kokoro-tts (TTS).
+"""Voice assistant managers for local STT and TTS backends.
 
-``WhisperCppManager`` follows the ``LightpandaManager`` pattern (persistent
-serve-mode subprocess, health poll, graceful stop). STT is performed by a
-direct multipart POST to the server's ``/inference`` endpoint (whisper.cpp's
-prebuilt server does not expose the OpenAI-compatible route). ``KokoroManager``
-launches a persistent Kokoro HTTP server (``scripts/kokoro_server.py``) under
-the kokoro tool's Python so the 330 MB ONNX model loads once per session,
-reducing per-synthesis latency from ~16 s (per-subprocess reload) to ~300 ms.
+STT can use ``ParakeetManager`` (one-shot parakeet-cli, the default when
+installed) or ``WhisperCppManager`` (persistent whisper-server, the rollback
+path). Both implement the same WAV-bytes-to-text contract. TTS can use the
+persistent ``KokoroManager`` server or the one-shot ``PiperManager`` profile.
 
-Both managers run a port preflight before spawning: if a stale process from
-a crashed aria instance is still holding the port, it is killed automatically
-so the new server can bind cleanly.  stdout/stderr are redirected to log
-files (``logs/whisper.log``, ``logs/kokoro.log``) so startup failures are
-diagnosable without pipe-buffer deadlocks.
+The persistent managers run a port preflight before spawning: if a stale
+process from a crashed aria instance is still holding the port, it is killed
+automatically so the new server can bind cleanly. stdout/stderr are redirected
+to log files (``logs/whisper.log``, ``logs/kokoro.log``) so startup failures
+are diagnosable without pipe-buffer deadlocks. Transcription/TTS subprocesses
+only log failures and return empty audio/text, matching the existing contract.
 """
 
 from __future__ import annotations
@@ -24,10 +22,11 @@ import re
 import signal
 import socket
 import subprocess
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Protocol
 
 import httpx
 from loguru import logger
@@ -136,50 +135,105 @@ def _preflight_port(port: int, name: str) -> None:
     logger.info(f"Port {port} is now free after cleaning up stale {name}.")
 
 
+class STTManager(Protocol):
+    """Speech-to-text backend contract used by the voice tool and lifecycle."""
+
+    backend: str
+
+    async def start(self) -> bool: ...
+
+    async def transcribe(
+        self, wav_bytes: bytes, timeout: float | None = None
+    ) -> str: ...
+
+    async def stop(self) -> None: ...
+
+
+class TTSManager(Protocol):
+    """Text-to-speech backend contract used by the lifecycle."""
+
+    engine: str
+
+    async def start(self) -> bool: ...
+
+    async def synthesize(self, text: str) -> bytes: ...
+
+    async def stop(self) -> None: ...
+
+
 class _VoiceManagerHolder:
-    whisper: Optional["WhisperCppManager"] = None
-    kokoro: Optional["KokoroManager"] = None
+    stt: STTManager | None = None
+    tts: TTSManager | None = None
 
 
 _holder = _VoiceManagerHolder()
 
 
-def get_whisper_manager() -> Optional["WhisperCppManager"]:
-    return _holder.whisper
+def get_stt_manager() -> STTManager | None:
+    return _holder.stt
 
 
-def set_whisper_manager(m: Optional["WhisperCppManager"]) -> None:
-    _holder.whisper = m
+def set_stt_manager(m: STTManager | None) -> None:
+    _holder.stt = m
 
 
-def get_kokoro_manager() -> Optional["KokoroManager"]:
-    return _holder.kokoro
+def get_tts_manager() -> TTSManager | None:
+    return _holder.tts
 
 
-def set_kokoro_manager(m: Optional["KokoroManager"]) -> None:
-    _holder.kokoro = m
+def set_tts_manager(m: TTSManager | None) -> None:
+    _holder.tts = m
+
+
+# Backwards-compatible names retained for callers that predate the backends.
+def get_whisper_manager() -> STTManager | None:
+    return get_stt_manager()
+
+
+def set_whisper_manager(m: STTManager | None) -> None:
+    set_stt_manager(m)
+
+
+def get_kokoro_manager() -> TTSManager | None:
+    return get_tts_manager()
+
+
+def set_kokoro_manager(m: TTSManager | None) -> None:
+    set_tts_manager(m)
 
 
 class WhisperCppManager:
     """Manages a persistent whisper.cpp server (STT).
 
+    ``backend`` identifies this implementation in capability/status output.
+
     Started during ``on_app_startup`` if ``Voice.is_available()``, stopped
     during ``on_app_shutdown``. The server is launched with
-    ``whisper-server --host --port --model -fa`` (no subcommand) and exposes
-    a multipart ``/inference`` endpoint plus a ``/health`` probe. ``-fa``
-    enables flash attention (~13% faster, lower VRAM); GPU offload is
-    automatic when the binary was built with a GPU backend (CUDA/Metal) —
-    there is no runtime layer-offload flag (do not pass ``-ng``, which
-    *disables* the GPU).
+    ``whisper-server --host --port --model -fa -t N`` (no subcommand) and
+    exposes a multipart ``/inference`` endpoint plus a ``/health`` probe.
+    ``-fa`` enables flash attention (~13% faster, lower VRAM); ``-t`` sets
+    the CPU thread count explicitly because whisper.cpp otherwise defaults
+    to 4 threads even on much larger machines. GPU offload is automatic when
+    the binary was built with a GPU backend (CUDA/Metal) — there is no
+    runtime layer-offload flag (do not pass ``-ng``, which *disables* the
+    GPU).
     """
 
+    backend = "whisper-server"
     HEALTH_TIMEOUT = 30.0
     INFERENCE_PATH = "/inference"
 
-    def __init__(self, binary_path: Path, model_path: Path, port: int):
+    def __init__(
+        self,
+        binary_path: Path,
+        model_path: Path,
+        port: int,
+        threads: int,
+    ):
         self._binary = binary_path
         self._model = model_path
         self._port = port
+        self._threads = max(1, threads)
         self._process: subprocess.Popen | None = None
         self._base_url = f"http://127.0.0.1:{port}"
         self._client: httpx.AsyncClient | None = None
@@ -198,6 +252,8 @@ class WhisperCppManager:
                 "--model",
                 str(self._model),
                 "-fa",
+                "-t",
+                str(self._threads),
             ]
             self._log_file = DebugConfig.logs_path.parent / "whisper.log"
             logger.debug(f"Starting whisper.cpp: {' '.join(cmd)}")
@@ -283,6 +339,179 @@ class WhisperCppManager:
         return False
 
 
+class ParakeetManager:
+    """Run parakeet-cli once per transcription request (STT).
+
+    The whisper.cpp prebuilt (v1.9.2+) ships ``parakeet-cli`` alongside
+    ``whisper-server``; unlike whisper-server, Parakeet models are not served
+    over HTTP. Each request writes the WAV to a temporary file and invokes the
+    CLI with the configured CPU thread count. The model stays in the OS page
+    cache between requests, and the measured process-only path is still faster
+    than the old server round-trip.
+    """
+
+    backend = "parakeet"
+
+    def __init__(
+        self,
+        binary_path: Path,
+        model_path: Path,
+        threads: int,
+    ):
+        self._binary = binary_path
+        self._model = model_path
+        self._threads = max(1, threads)
+        self._ready = False
+
+    async def start(self) -> bool:
+        """Validate the binary/model pair; no persistent process is needed."""
+        if not self._binary.is_file() or not self._model.is_file():
+            logger.warning(
+                "parakeet-cli or its model is missing — STT backend unavailable"
+            )
+            return False
+        self._ready = True
+        logger.info(f"parakeet-cli ready (threads={self._threads})")
+        return True
+
+    async def transcribe(self, wav_bytes: bytes, timeout: float | None = None) -> str:
+        """Transcribe WAV bytes with one ``parakeet-cli`` invocation."""
+        if not self._ready or not wav_bytes:
+            return ""
+        audio_path: Path | None = None
+        proc: asyncio.subprocess.Process | None = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
+                handle.write(wav_bytes)
+                audio_path = Path(handle.name)
+            cmd = [
+                str(self._binary),
+                "-m",
+                str(self._model),
+                "-f",
+                str(audio_path),
+                "-t",
+                str(self._threads),
+                "-np",
+            ]
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(
+                proc.communicate(), timeout=timeout or 60.0
+            )
+        except TimeoutError:
+            if proc is not None:
+                proc.kill()
+                await proc.wait()
+            logger.error("parakeet-cli transcription timed out")
+            return ""
+        except OSError as exc:
+            logger.error(f"parakeet-cli failed to start: {exc}")
+            return ""
+        finally:
+            if audio_path is not None:
+                audio_path.unlink(missing_ok=True)
+        if proc is None or proc.returncode != 0:
+            details = stderr.decode("utf-8", errors="replace")[-500:]
+            logger.error(f"parakeet-cli transcription failed: {details}")
+            return ""
+        output = stdout.decode("utf-8", errors="replace")
+        return " ".join(line.strip() for line in output.splitlines() if line.strip())
+
+    async def stop(self) -> None:
+        self._ready = False
+
+
+class PiperManager:
+    """One-shot Piper TTS profile for low-power/latency-sensitive installs.
+
+    Runs the isolated ``piper-tts`` tool through its interpreter. The model
+    loads per synthesis (~0.3 s measured for lessac-medium), avoiding a
+    persistent server and any GPL code in Aria's dependency tree.
+    """
+
+    engine = "piper"
+
+    def __init__(
+        self,
+        python_exe: Path,
+        model_path: Path,
+        config_path: Path,
+        timeout: float = 30.0,
+    ):
+        self._python = python_exe
+        self._model = model_path
+        self._config = config_path
+        self._timeout = timeout
+        self._ready = False
+
+    async def start(self) -> bool:
+        """Validate the tool interpreter and voice files."""
+        if not self._python.is_file():
+            logger.warning(
+                f"piper-tts interpreter not found at {self._python} — TTS disabled"
+            )
+            return False
+        if not self._model.is_file() or not self._config.is_file():
+            logger.warning("Piper voice model/config is missing — TTS disabled")
+            return False
+        self._ready = True
+        logger.info(f"Piper TTS ready ({self._model.stem})")
+        return True
+
+    async def synthesize(self, text: str) -> bytes:
+        """Synthesize text to WAV bytes with one Piper invocation."""
+        if not self._ready or not text.strip():
+            return b""
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
+            output_path = Path(handle.name)
+        proc: asyncio.subprocess.Process | None = None
+        stderr = b""
+        try:
+            cmd = [
+                str(self._python),
+                "-m",
+                "piper_tts",
+                "-m",
+                str(self._model),
+                "-c",
+                str(self._config),
+                "-f",
+                str(output_path),
+            ]
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, stderr = await asyncio.wait_for(
+                proc.communicate(input=text.encode("utf-8")), timeout=self._timeout
+            )
+            if proc.returncode != 0:
+                details = stderr.decode("utf-8", errors="replace")[-500:]
+                logger.error(f"piper synthesis failed: {details}")
+                return b""
+            return output_path.read_bytes()
+        except TimeoutError:
+            if proc is not None:
+                proc.kill()
+                await proc.wait()
+            logger.error("piper synthesis timed out")
+            return b""
+        except OSError as exc:
+            logger.error(f"piper failed to start: {exc}")
+            return b""
+        finally:
+            output_path.unlink(missing_ok=True)
+
+    async def stop(self) -> None:
+        self._ready = False
+
+
 class KokoroManager:
     """Manages a persistent Kokoro TTS HTTP server (one model load per session).
 
@@ -293,6 +522,7 @@ class KokoroManager:
     subprocess + health poll + httpx client + graceful stop.
     """
 
+    engine = "kokoro"
     HEALTH_TIMEOUT = 30.0
     SYNTHESIS_TIMEOUT = 30.0
     SYNTHESIZE_PATH = "/synthesize"

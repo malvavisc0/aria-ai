@@ -76,6 +76,70 @@ class TestVoice:
             model.touch()
             assert Voice.is_kokoro_available() is True
 
+    def test_auto_stt_prefers_parakeet_when_installed(self, tmp_path: Path) -> None:
+        import aria.config.folders as folders_mod
+
+        with _patch_paths(folders_mod, tmp_path):
+            (tmp_path / "bin" / "parakeet-cli").touch()
+            Voice.get_parakeet_model_path().parent.mkdir(parents=True, exist_ok=True)
+            Voice.get_parakeet_model_path().touch()
+            original_backend = Voice.stt_backend
+            original_enabled = Voice.enabled
+            try:
+                Voice.stt_backend = "auto"
+                Voice.enabled = True
+                assert Voice.resolve_stt_backend() == "parakeet"
+                assert Voice.is_available() is True
+            finally:
+                Voice.stt_backend = original_backend
+                Voice.enabled = original_enabled
+
+    def test_explicit_whisper_backend_ignores_parakeet(self, tmp_path: Path) -> None:
+        import aria.config.folders as folders_mod
+
+        with _patch_paths(folders_mod, tmp_path):
+            (tmp_path / "bin" / "parakeet-cli").touch()
+            (tmp_path / "bin" / "whisper-server").touch()
+            original = Voice.stt_backend
+            try:
+                Voice.stt_backend = "whisper-server"
+                assert Voice.resolve_stt_backend() == "whisper-server"
+            finally:
+                Voice.stt_backend = original
+
+    def test_piper_voice_paths(self, tmp_path: Path) -> None:
+        import aria.config.folders as folders_mod
+
+        with _patch_paths(folders_mod, tmp_path):
+            model = Voice.get_piper_model_path()
+            config = Voice.get_piper_config_path()
+            assert model.parent.name == "piper"
+            assert config == model.with_suffix(".onnx.json")
+
+    def test_piper_engine_resolution(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import aria.config.folders as folders_mod
+
+        with _patch_paths(folders_mod, tmp_path):
+            model = Voice.get_piper_model_path()
+            model.parent.mkdir(parents=True, exist_ok=True)
+            model.touch()
+            Voice.get_piper_config_path().touch()
+            python = tmp_path / "piper-python"
+            python.touch()
+            monkeypatch.setattr(
+                Voice,
+                "get_piper_python",
+                classmethod(lambda cls: python),
+            )
+            original = Voice.tts_engine
+            try:
+                Voice.tts_engine = "piper"
+                assert Voice.resolve_tts_engine() == "piper"
+            finally:
+                Voice.tts_engine = original
+
     def test_whisper_model_path_uses_config_model(self, tmp_path: Path) -> None:
         import aria.config.folders as folders_mod
 

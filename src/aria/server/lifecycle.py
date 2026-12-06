@@ -224,6 +224,10 @@ def ensure_models_downloaded(progress: ProgressFn | None = None) -> None:
         models_to_check = [m for m in models_to_check if m[0] != "chat"]
 
     for alias, env_var, config_cls in models_to_check:
+        if alias == "embeddings" and config_cls.backend == "onnx":
+            # FastEmbed caches its ONNX artifact; load_embeddings_sync
+            # downloads it on first use (and `aria models download` prefetches).
+            continue
         model_path = config_cls.model_path
         if not model_path:
             continue

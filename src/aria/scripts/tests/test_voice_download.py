@@ -7,10 +7,14 @@ from unittest.mock import patch
 import pytest
 
 from aria.scripts.voice import (
+    _PARAKEET_MODEL_BASE,
+    _PIPER_VOICES_BASE,
     _WHISPER_CUDA_ASSET,
     _detect_whisper_target,
     _extract_whisper_binary,
     _whisper_download_url,
+    download_parakeet,
+    download_piper,
 )
 
 
@@ -164,6 +168,40 @@ class TestDownloadWhisperCppCudaFallback:
         mock_dl.side_effect = RuntimeError("Failed to download from x: HTTP 500")
         with __import__("pytest").raises(RuntimeError, match="500"):
             v.download_whisper_cpp()
+
+
+class TestDownloadParakeet:
+    @patch("aria.scripts.voice._download_file")
+    @patch("aria.scripts.voice.Models.path")
+    def test_downloads_configured_model(self, models, download, tmp_path) -> None:
+        models.__truediv__ = lambda self, other: tmp_path / other
+
+        path = download_parakeet("ggml-parakeet-test-q8_0.bin")
+
+        assert path == tmp_path / "ggml-parakeet-test-q8_0.bin"
+        url, _ = download.call_args.args
+        assert url == (f"{_PARAKEET_MODEL_BASE}/ggml-parakeet-test-q8_0.bin")
+
+
+class TestDownloadPiper:
+    @patch("aria.scripts.voice.subprocess.run")
+    @patch("aria.scripts.voice._download_file")
+    @patch("aria.scripts.voice.Models.path")
+    def test_installs_tool_and_voice_files(
+        self, models, download, run, tmp_path
+    ) -> None:
+        models.__truediv__ = lambda self, other: tmp_path / other
+
+        download_piper("en_US-lessac-medium")
+
+        run.assert_called_once()
+        urls = [call.args[0] for call in download.call_args_list]
+        assert all(url.startswith(_PIPER_VOICES_BASE) for url in urls)
+        assert any("en/en_US/lessac/medium/en_US-lessac-medium.onnx" in u for u in urls)
+        assert any(
+            "en/en_US/lessac/medium/en_US-lessac-medium.onnx.json" in u for u in urls
+        )
+        assert (tmp_path / "piper").is_dir()
 
 
 class TestDownloadWhisperModelDefault:

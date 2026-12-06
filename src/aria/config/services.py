@@ -5,6 +5,7 @@ so :func:`aria.config.reload_env` can re-execute it and pick up
 values written to .env after import time.
 """
 
+import os
 from pathlib import Path
 
 from aria.config import get_optional_env
@@ -35,7 +36,7 @@ class Vllm:
     # e.g. ``v0.24.0`` → ``0.24.0``).  The prebuilt PyPI wheel is
     # installed into a separate venv at ``~/.aria/venvs/vllm`` so
     # Aria's own dependency tree stays clean.
-    version: str = get_optional_env("ARIA_VLLM_VERSION", "0.28.0")
+    version: str = get_optional_env("ARIA_VLLM_VERSION", "0.34.0")
 
     @classmethod
     def get_venv_path(cls) -> Path:
@@ -212,6 +213,10 @@ class KnowledgeHub:
     dir: str = get_optional_env("ARIA_KNOWLEDGE_DIR", str(Knowledge.path))
     chunk_size: int = int(get_optional_env("ARIA_KNOWLEDGE_CHUNK_SIZE", "512"))
     chunk_overlap: int = int(get_optional_env("ARIA_KNOWLEDGE_CHUNK_OVERLAP", "64"))
+    pdf_merge_chars: int = int(
+        get_optional_env("ARIA_KNOWLEDGE_PDF_MERGE_CHARS", "2000")
+    )
+    hybrid: bool = get_optional_env("ARIA_KNOWLEDGE_HYBRID", "true").lower() == "true"
     top_k: int = int(get_optional_env("ARIA_KNOWLEDGE_TOP_K", "4"))
     max_file_mb: int = int(get_optional_env("ARIA_KNOWLEDGE_MAX_FILE_MB", "50"))
 
@@ -257,26 +262,52 @@ class Lightpanda:
 
 
 class Voice:
-    """Configuration for the local voice assistant (whisper.cpp + kokoro-tts).
+    """Configuration for the local voice assistant (STT + TTS backends).
 
     Both components are optional and run on the host CPU. Voice features
-    are disabled if the whisper.cpp binary is not installed — TTS-only is
+    are disabled when no configured STT backend is installed — TTS-only is
     not useful. Run 'aria voice download' to install both.
 
-    whisper.cpp is a persistent HTTP server exposing a multipart
-    ``/inference`` endpoint; kokoro-tts is a one-shot CLI invoked per
-    synthesis. All fields are env-driven with sensible defaults.
+    whisper-server and Parakeet run on the host CPU (persistent HTTP
+    server and one-shot CLI respectively); kokoro-tts is a persistent
+    HTTP server and piper a one-shot CLI. All fields are env-driven with
+    sensible defaults.
 
     Voice is opt-in: set ``ARIA_VOICE_ENABLED=true`` to enable it
     (default is off). When disabled, no STT/TTS servers are started,
     the microphone stream is refused, and preflight skips voice checks.
+
+    STT uses ``ARIA_STT_BACKEND=auto|parakeet|whisper-server``; ``auto``
+    prefers Parakeet when its CLI and GGML model are installed and falls
+    back to whisper.cpp. TTS uses ``ARIA_TTS_VOICE_ENGINE=kokoro|piper``.
+    Parakeet weights are CC-BY-4.0; Piper is installed only in an isolated
+    uv tool environment (GPL-3.0-or-later).
     """
 
     enabled: bool = get_optional_env("ARIA_VOICE_ENABLED", "false").lower() == "true"
+    stt_backend: str = get_optional_env("ARIA_STT_BACKEND", "auto").strip().lower()
+    stt_model: str = get_optional_env(
+        "ARIA_STT_MODEL", "ggml-parakeet-tdt-0.6b-v3-q8_0.bin"
+    ).strip()
     whisper_model: str = get_optional_env(
         "ARIA_VOICE_WHISPER_MODEL", "large-v3-turbo-q5_0"
     )
     whisper_port: int = int(get_optional_env("ARIA_VOICE_WHISPER_PORT", "9091"))
+    whisper_threads: int = max(
+        1,
+        int(
+            get_optional_env(
+                "ARIA_VOICE_WHISPER_THREADS",
+                str(min(32, os.cpu_count() or 4)),
+            )
+        ),
+    )
+    tts_engine: str = (
+        get_optional_env("ARIA_TTS_VOICE_ENGINE", "kokoro").strip().lower()
+    )
+    piper_voice: str = get_optional_env(
+        "ARIA_VOICE_PIPER_VOICE", "en_US-lessac-medium"
+    ).strip()
     kokoro_voice: str = get_optional_env("ARIA_VOICE_KOKORO_VOICE", "af_heart")
     kokoro_lang: str = get_optional_env("ARIA_VOICE_KOKORO_LANG", "en-us")
     kokoro_port: int = int(get_optional_env("ARIA_VOICE_KOKORO_PORT", "9092"))
@@ -310,6 +341,42 @@ class Voice:
     def get_whisper_model_path(cls) -> Path:
         """Get the GGUF model path for the configured whisper model."""
         return Models.path / f"ggml-{cls.whisper_model}.bin"
+
+    @classmethod
+    def get_parakeet_binary_path(cls) -> Path | None:
+        """Get the parakeet-cli binary path, or None if not installed."""
+        binary = Bin.path / "parakeet-cli"
+        return binary if binary.is_file() else None
+
+    @classmethod
+    def get_parakeet_model_path(cls) -> Path:
+        """Get the configured Parakeet GGML model path."""
+        name = cls.stt_model
+        if not name.endswith(".bin"):
+            name = f"{name}.bin"
+        return Models.path / name
+
+    @classmethod
+    def is_parakeet_available(cls) -> bool:
+        """True when the Parakeet CLI and model are both installed."""
+        return (
+            cls.get_parakeet_binary_path() is not None
+            and cls.get_parakeet_model_path().is_file()
+        )
+
+    @classmethod
+    def resolve_stt_backend(cls) -> str | None:
+        """Resolve the configured STT backend with a safe auto fallback."""
+        requested = (cls.stt_backend or "auto").lower()
+        parakeet = cls.is_parakeet_available()
+        whisper = cls.get_whisper_binary_path() is not None
+        if requested == "parakeet":
+            return "parakeet" if parakeet else None
+        if requested == "whisper-server":
+            return "whisper-server" if whisper else None
+        if parakeet:
+            return "parakeet"
+        return "whisper-server" if whisper else None
 
     @classmethod
     def get_kokoro_dir(cls) -> Path:
@@ -352,6 +419,58 @@ class Voice:
         return cls.get_kokoro_model_path().exists()
 
     @classmethod
+    def get_piper_dir(cls) -> Path:
+        """Get the Piper voice directory (~/.aria/models/piper)."""
+        return Models.path / "piper"
+
+    @classmethod
+    def get_piper_model_path(cls) -> Path:
+        """Get the configured Piper voice ONNX model."""
+        return cls.get_piper_dir() / f"{cls.piper_voice}.onnx"
+
+    @classmethod
+    def get_piper_config_path(cls) -> Path:
+        """Get the Piper voice config beside its ONNX model."""
+        return cls.get_piper_model_path().with_suffix(".onnx.json")
+
+    @classmethod
+    def get_piper_python(cls) -> Path | None:
+        """Get the isolated piper-tts interpreter, or None if not installed."""
+        python = (
+            Path.home()
+            / ".local"
+            / "share"
+            / "uv"
+            / "tools"
+            / "piper-tts"
+            / "bin"
+            / "python"
+        )
+        return python if python.exists() else None
+
+    @classmethod
+    def is_piper_available(cls) -> bool:
+        """True when the Piper voice model and config are installed."""
+        return (
+            cls.get_piper_model_path().is_file()
+            and cls.get_piper_config_path().is_file()
+        )
+
+    @classmethod
+    def resolve_tts_engine(cls) -> str | None:
+        """Resolve the configured TTS profile, falling back if needed."""
+        requested = (cls.tts_engine or "kokoro").lower()
+        kokoro = cls.is_kokoro_available() and cls.get_kokoro_python() is not None
+        piper = cls.is_piper_available() and cls.get_piper_python() is not None
+        if requested == "piper":
+            return "piper" if piper else ("kokoro" if kokoro else None)
+        if requested == "kokoro":
+            return "kokoro" if kokoro else ("piper" if piper else None)
+        if kokoro:
+            return "kokoro"
+        return "piper" if piper else None
+
+    @classmethod
     def is_available(cls) -> bool:
         """Check if voice STT is installed and enabled (TTS is best-effort).
 
@@ -359,7 +478,7 @@ class Voice:
             True if voice is enabled and the whisper.cpp binary exists,
             False otherwise.
         """
-        return cls.enabled and cls.get_whisper_binary_path() is not None
+        return cls.enabled and cls.resolve_stt_backend() is not None
 
 
 def _extract_class_bodies() -> dict[str, str]:

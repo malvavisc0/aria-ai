@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -14,7 +15,8 @@ from chromadb.api.types import QueryResult
 from llama_index.core.node_parser import SentenceSplitter
 from loguru import logger
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
 
 from aria.config.api import KnowledgeHub
 from aria.llm.memory import _hash_node_id  # cross-boundary private import
@@ -35,6 +37,26 @@ _INDEX_LOCK = asyncio.Lock()  # sync primitive, not mutable data (AGENTS.md)
 
 _STATE_INDEXED = "indexed"
 _STATE_SKIPPED = "skipped"
+# FTS5 statements are fixed constants: the table name is a literal and all
+# values are bound parameters (coding-standards §9 — no f-string SQL).
+_FTS_CREATE = (
+    "CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts "
+    "USING fts5(chunk_id UNINDEXED, source UNINDEXED, text, "
+    "tokenize='unicode61 remove_diacritics 2')"
+)
+_FTS_DELETE_SOURCE = "DELETE FROM knowledge_chunks_fts WHERE source = :source"
+_FTS_DELETE_ALL = "DELETE FROM knowledge_chunks_fts"
+_FTS_INSERT = (
+    "INSERT INTO knowledge_chunks_fts (chunk_id, source, text) "
+    "VALUES (:chunk_id, :source, :text)"
+)
+_FTS_MATCH = (
+    "SELECT chunk_id, source, text FROM knowledge_chunks_fts "
+    "WHERE text MATCH :query ORDER BY rank LIMIT :limit"
+)
+_RRF_K = 60
+_DENSE_CANDIDATES = 20
+_FTS_CANDIDATES = 20
 
 
 class _SkipFile(Exception):
@@ -49,6 +71,48 @@ def _chunk_id(source: str, text: str) -> str:
     files cannot collide (and a per-source delete never no-ops on a row
     owned by another file)."""
     return _hash_node_id(f"{source}\x00{text}")
+
+
+def _ensure_fts(session: Session) -> None:
+    session.execute(text(_FTS_CREATE))
+
+
+def _fts_delete_source(session: Session, source: str) -> None:
+    _ensure_fts(session)
+    session.execute(text(_FTS_DELETE_SOURCE), {"source": source})
+
+
+def _fts_replace(
+    session: Session, source: str, ids: list[str], chunks: list[str]
+) -> None:
+    _fts_delete_source(session, source)
+    if ids:
+        _ensure_fts(session)
+        session.execute(
+            text(_FTS_INSERT),
+            [
+                {"chunk_id": chunk_id, "source": source, "text": chunk}
+                for chunk_id, chunk in zip(ids, chunks)
+            ],
+        )
+
+
+def _fts_query_terms(query: str) -> str:
+    words = re.findall(r"[^\W_]+(?:[.+#/-][^\W_]+)*", query, flags=re.UNICODE)
+    return " OR ".join(f'"{word}"' for word in words[:24])
+
+
+def _fts_search(query: str, limit: int) -> list[dict[str, str]]:
+    terms = _fts_query_terms(query)
+    if not terms:
+        return []
+    with _session() as session:
+        _ensure_fts(session)
+        rows = session.execute(
+            text(_FTS_MATCH),
+            {"query": terms, "limit": limit},
+        ).all()
+    return [{"id": row[0], "source": row[1], "text": row[2]} for row in rows]
 
 
 class KnowledgeHubIndexer:
@@ -136,6 +200,7 @@ class KnowledgeHubIndexer:
             return vdb.get_or_create_collection(_COLLECTION)
         vdb.delete_collection(_COLLECTION)
         _clear_index_state()
+        _clear_fts()
         return vdb.get_or_create_collection(_COLLECTION)
 
     async def _index_one(
@@ -182,9 +247,16 @@ class KnowledgeHubIndexer:
                 {"path": str(fp), "reason": "conversion_error", "size": size},
                 False,
             )
-        chunks = _merge_small(chunks, self._settings.chunk_size)
+        merge_chars = (
+            self._settings.pdf_merge_chars
+            if fp.suffix.lower() in _PDF_EXTENSIONS
+            else self._settings.chunk_size
+        )
+        chunks = _merge_small(chunks, merge_chars)
+        chunks = list(dict.fromkeys(chunks))
         if not chunks:
             await asyncio.to_thread(collection.delete, where={"source": rel})
+            await asyncio.to_thread(_delete_fts_source, rel)
             _set_cached(state_cache, rel, st, _STATE_INDEXED)
             return 0, None, True
         try:
@@ -207,8 +279,19 @@ class KnowledgeHubIndexer:
                 metadatas=metadatas,
                 documents=chunks,
             )
+            with _session() as session:
+                _fts_replace(session, rel, ids, chunks)
+                session.commit()
 
-        await asyncio.to_thread(_store)
+        try:
+            await asyncio.to_thread(_store)
+        except Exception as exc:
+            logger.warning(f"knowledge hub: lexical index failed {fp}: {exc}")
+            return (
+                0,
+                {"path": str(fp), "reason": "lexical_error", "size": size},
+                False,
+            )
         _set_cached(state_cache, rel, st, _STATE_INDEXED)
         return len(chunks), None, True
 
@@ -300,22 +383,47 @@ class KnowledgeHubIndexer:
 
         if _state.embeddings is None or _state.vector_db is None:
             return []
-        emb = await _state.embeddings.aget_text_embedding(q)
+        emb = await _state.embeddings.aget_query_embedding(q)
         vector_db = _state.vector_db
 
         def _query_chroma() -> QueryResult:
             return vector_db.get_or_create_collection(_COLLECTION).query(
-                query_embeddings=[emb], n_results=top_k
+                query_embeddings=[emb],
+                n_results=max(top_k, _DENSE_CANDIDATES),
             )
 
         results = await asyncio.to_thread(_query_chroma)
+        ids: list[str] = (results.get("ids") or [[]])[0]
         docs: list[str] = (results.get("documents") or [[]])[0]
         metas: list[Mapping[str, Any]] = (results.get("metadatas") or [[]])[0]
         dists: list[float] = (results.get("distances") or [[]])[0]
-        return [
-            {"text": d, "source": m.get("source"), "distance": dist}
-            for d, m, dist in zip(docs, metas, dists)
+        dense = [
+            {"id": cid, "text": d, "source": m.get("source"), "distance": dist}
+            for cid, d, m, dist in zip(ids, docs, metas, dists)
         ]
+        if not self._settings.hybrid:
+            return dense[:top_k]
+
+        try:
+            lexical = await asyncio.to_thread(_fts_search, q, _FTS_CANDIDATES)
+        except Exception as exc:
+            logger.warning(f"knowledge hub: lexical query failed: {exc}")
+            return dense[:top_k]
+        if not lexical:
+            return dense[:top_k]
+
+        scores: dict[str, float] = {}
+        by_id: dict[str, dict[str, Any]] = {}
+        for rank, item in enumerate(dense):
+            key = item["id"]
+            scores[key] = scores.get(key, 0.0) + 1.0 / (_RRF_K + rank + 1)
+            by_id[key] = item
+        for rank, item in enumerate(lexical):
+            key = item["id"]
+            scores[key] = scores.get(key, 0.0) + 1.0 / (_RRF_K + rank + 1)
+            by_id.setdefault(key, item)
+        fused = sorted(scores, key=lambda key: scores[key], reverse=True)[:top_k]
+        return [by_id[key] for key in fused]
 
 
 def _walk_files(root: Path) -> list[Path]:
@@ -460,6 +568,19 @@ def _clear_index_state() -> None:
         session.commit()
 
 
+def _delete_fts_source(source: str) -> None:
+    with _session() as session:
+        _fts_delete_source(session, source)
+        session.commit()
+
+
+def _clear_fts() -> None:
+    with _session() as session:
+        _ensure_fts(session)
+        session.execute(text(_FTS_DELETE_ALL))
+        session.commit()
+
+
 def _purge_removed(collection: Any, walked: set[str]) -> None:
     """Delete collection chunks and state rows for files no longer on disk.
 
@@ -474,6 +595,7 @@ def _purge_removed(collection: Any, walked: set[str]) -> None:
     for path, state in removed:
         if state == _STATE_INDEXED:
             collection.delete(where={"source": path})
+            _delete_fts_source(path)
     if removed:
         with _session() as session:
             session.execute(

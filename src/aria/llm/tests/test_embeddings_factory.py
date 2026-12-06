@@ -57,6 +57,37 @@ def test_query_instruction_is_forwarded(
     assert captured["query_instruction"] == "query: "
 
 
+def test_granite_ignores_bge_query_instruction(
+    captured: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(
+        "ARIA_EMBEDDINGS_QUERY_INSTRUCTION",
+        "Represent this sentence for searching relevant passages: ",
+    )
+
+    get_embeddings_model("ibm-granite/granite-embedding-small-english-r2")
+
+    assert captured["query_instruction"] is None
+
+
 def test_invalid_dtype_raises(captured: dict) -> None:
     with pytest.raises(ValueError, match="Unknown ARIA_EMBEDDINGS_DTYPE"):
         get_embeddings_model("model", dtype="float8")
+
+
+def test_onnx_backend_uses_fastembed(monkeypatch: pytest.MonkeyPatch) -> None:
+    import aria.llm._embeddings_onnx as onnx_mod
+
+    captured: dict = {}
+
+    class _FakeFastEmbed:
+        def __init__(self, **kwargs: object) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr(onnx_mod, "FastEmbedEmbedding", _FakeFastEmbed)
+
+    get_embeddings_model("BAAI/bge-small-en-v1.5", backend="onnx")
+
+    assert captured["model_name"] == "BAAI/bge-small-en-v1.5"
+    assert captured["threads"] >= 1
+    assert captured["batch_size"] >= 1

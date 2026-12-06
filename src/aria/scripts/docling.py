@@ -18,7 +18,7 @@ from aria.scripts.vllm import _create_venv  # reuse the venv builder
 
 # Heavy deps installed into the isolated venv (immutable — never mutate).
 _PACKAGES: tuple[str, ...] = (
-    "docling",
+    "docling>=2.156.0",  # Granite Docling V2 presets / DocLang
     "docling-ibm-models",
     "pypdfium2",  # page-count pre-check
 )

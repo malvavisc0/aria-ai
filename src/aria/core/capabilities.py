@@ -17,7 +17,7 @@ from aria.config.services import KnowledgeHub, Lightpanda, Vllm, Voice
 from aria.core.jobs import list_jobs
 from aria.core.mcp import McpStatus
 from aria.core.state import _state
-from aria.server.voice import get_whisper_manager
+from aria.server.voice import get_stt_manager
 from aria.tools.ax.dispatcher import registered_families
 from aria.tools.browser.runtime import get_browser_manager
 
@@ -86,18 +86,18 @@ def _research_tools(has_dispatcher: bool) -> list[Capability]:
 
     if not Voice.enabled:
         audio = (Status.DISABLED, "ARIA_VOICE_ENABLED is off.")
-    elif get_whisper_manager() is not None:
-        audio = (Status.LOADED, "Whisper.cpp is loaded for local audio files.")
-    elif (
-        not Voice.get_whisper_binary_path()
-        or not Voice.get_whisper_model_path().is_file()
-    ):
+    elif get_stt_manager() is not None:
+        audio = (Status.LOADED, "Speech-to-text is loaded for local audio files.")
+    elif Voice.resolve_stt_backend() is None:
         audio = (
             Status.UNAVAILABLE,
-            "Whisper.cpp or its model is missing. Run aria voice download.",
+            "The configured STT backend is missing. Run aria voice download.",
         )
     else:
-        audio = (Status.UNAVAILABLE, "Whisper.cpp isn't running in this session.")
+        audio = (
+            Status.UNAVAILABLE,
+            "The speech-to-text backend isn't running in this session.",
+        )
 
     return [
         Capability(

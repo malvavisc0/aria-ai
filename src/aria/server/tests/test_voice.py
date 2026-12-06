@@ -10,7 +10,12 @@ import httpx
 import pytest
 
 from aria.server import voice as voice_mod
-from aria.server.voice import KokoroManager, WhisperCppManager
+from aria.server.voice import (
+    KokoroManager,
+    ParakeetManager,
+    PiperManager,
+    WhisperCppManager,
+)
 
 pytestmark = pytest.mark.voice
 
@@ -44,6 +49,7 @@ class TestWhisperCppManager:
             binary_path=Path("/bin/whisper-server"),
             model_path=Path("/models/ggml-small.en.bin"),
             port=9091,
+            threads=32,
         )
 
     @pytest.mark.asyncio
@@ -95,6 +101,8 @@ class TestWhisperCppManager:
             "--model",
             "/models/ggml-small.en.bin",
             "-fa",
+            "-t",
+            "32",
         ]
 
     @pytest.mark.asyncio
@@ -134,6 +142,109 @@ class TestWhisperCppManager:
             mgr._cleanup_process()
         mock_killpg.assert_called_once()
         assert mgr._process is None
+
+
+class TestParakeetManager:
+    def _manager(self, tmp_path: Path) -> ParakeetManager:
+        binary = tmp_path / "parakeet-cli"
+        model = tmp_path / "ggml-parakeet.bin"
+        binary.touch()
+        model.touch()
+        return ParakeetManager(binary, model, threads=32)
+
+    @pytest.mark.asyncio
+    async def test_start_requires_binary_and_model(self, tmp_path: Path) -> None:
+        mgr = self._manager(tmp_path)
+        assert await mgr.start() is True
+        await mgr.stop()
+
+    @pytest.mark.asyncio
+    async def test_start_fails_when_model_missing(self, tmp_path: Path) -> None:
+        binary = tmp_path / "parakeet-cli"
+        binary.touch()
+        mgr = ParakeetManager(binary, tmp_path / "missing.bin", threads=32)
+        assert await mgr.start() is False
+
+    @pytest.mark.asyncio
+    async def test_transcribe_invokes_cli_and_joins_lines(self, tmp_path: Path) -> None:
+        mgr = self._manager(tmp_path)
+        await mgr.start()
+        proc = MagicMock()
+        proc.returncode = 0
+        proc.communicate = AsyncMock(return_value=(b"hello\nworld\n", b""))
+        create = AsyncMock(return_value=proc)
+        with patch.object(voice_mod.asyncio, "create_subprocess_exec", create):
+            result = await mgr.transcribe(b"RIFFwav")
+        assert result == "hello world"
+        cmd = create.call_args.args
+        assert cmd[0].endswith("parakeet-cli")
+        assert "-m" in cmd and "-f" in cmd
+        assert "-t" in cmd and cmd[cmd.index("-t") + 1] == "32"
+        assert "-np" in cmd
+        # GPU stays enabled (matching whisper-server): -ng would disable it.
+        assert "-ng" not in cmd
+
+    @pytest.mark.asyncio
+    async def test_transcribe_empty_and_unready_return_empty(
+        self, tmp_path: Path
+    ) -> None:
+        mgr = self._manager(tmp_path)
+        assert await mgr.transcribe(b"RIFFwav") == ""
+        await mgr.start()
+        assert await mgr.transcribe(b"") == ""
+
+
+class TestPiperManager:
+    def _manager(self, tmp_path: Path) -> PiperManager:
+        python = tmp_path / "python"
+        model = tmp_path / "en_US-lessac-medium.onnx"
+        config = tmp_path / "en_US-lessac-medium.onnx.json"
+        for path in (python, model, config):
+            path.touch()
+        return PiperManager(python, model, config)
+
+    @pytest.mark.asyncio
+    async def test_start_requires_tool_and_voice(self, tmp_path: Path) -> None:
+        mgr = self._manager(tmp_path)
+        assert await mgr.start() is True
+        await mgr.stop()
+
+    @pytest.mark.asyncio
+    async def test_start_fails_without_python(self, tmp_path: Path) -> None:
+        model = tmp_path / "voice.onnx"
+        config = tmp_path / "voice.onnx.json"
+        model.touch()
+        config.touch()
+        mgr = PiperManager(tmp_path / "missing-python", model, config)
+        assert await mgr.start() is False
+
+    @pytest.mark.asyncio
+    async def test_synthesize_runs_piper_and_returns_wav(self, tmp_path: Path) -> None:
+        mgr = self._manager(tmp_path)
+        await mgr.start()
+        proc = MagicMock()
+        proc.returncode = 0
+        captured: list[str] = []
+
+        async def fake_exec(*cmd: str, **_: object) -> MagicMock:
+            captured.extend(cmd)
+            Path(cmd[cmd.index("-f") + 1]).write_bytes(b"RIFFwav")
+            proc.communicate = AsyncMock(return_value=(b"", b""))
+            return proc
+
+        create = AsyncMock(side_effect=fake_exec)
+        with patch.object(voice_mod.asyncio, "create_subprocess_exec", create):
+            result = await mgr.synthesize("Hello")
+        assert result == b"RIFFwav"
+        assert captured[1:4] == ["-m", "piper_tts", "-m"]
+        assert "-c" in captured and "-f" in captured
+        assert proc.communicate.await_args.kwargs["input"] == b"Hello"
+
+    @pytest.mark.asyncio
+    async def test_synthesize_blank_returns_empty(self, tmp_path: Path) -> None:
+        mgr = self._manager(tmp_path)
+        await mgr.start()
+        assert await mgr.synthesize("   ") == b""
 
 
 class TestKokoroManager:

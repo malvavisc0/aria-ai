@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from typing import cast
 
 import chromadb
 import pytest
@@ -28,6 +29,7 @@ class _FakeEmbeddings:
 
     def __init__(self, fail_marker: str | None = None) -> None:
         self._fail_marker = fail_marker
+        self.query_calls = 0
 
     async def aget_text_embedding(self, text: str) -> list[float]:
         if self._fail_marker and self._fail_marker in text:
@@ -38,6 +40,10 @@ class _FakeEmbeddings:
         if self._fail_marker and any(self._fail_marker in t for t in texts):
             raise RuntimeError("fake embed failure")
         return [self._embed(t) for t in texts]
+
+    async def aget_query_embedding(self, text: str) -> list[float]:
+        self.query_calls += 1
+        return await self.aget_text_embedding(text)
 
     @staticmethod
     def _embed(text: str) -> list[float]:
@@ -119,8 +125,34 @@ class TestReindex:
 
         hits = await indexer.query("fox", top_k=4)
         assert len(hits) == 1
+        assert cast(_FakeEmbeddings, _state.embeddings).query_calls == 1
         assert hits[0]["source"] == "notes.txt"
         assert "fox" in hits[0]["text"]
+
+    @pytest.mark.asyncio
+    async def test_hybrid_exact_term_beats_dense_noise(
+        self,
+        indexer: KnowledgeHubIndexer,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        class _ConstantEmbeddings(_FakeEmbeddings):
+            @staticmethod
+            def _embed(text: str) -> list[float]:
+                del text
+                return [1.0] + [0.0] * (_DIM - 1)
+
+        monkeypatch.setattr(_state, "embeddings", _ConstantEmbeddings())
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "a.txt").write_text("general notes about the project")
+        (docs / "b.txt").write_text("the rare token ARIA_ZEPHYR_91 is here")
+
+        await indexer.reindex()
+        hits = await indexer.query("ARIA_ZEPHYR_91", top_k=1)
+
+        assert hits
+        assert hits[0]["source"] == "b.txt"
 
     @pytest.mark.asyncio
     async def test_idempotent_rerun_is_noop(

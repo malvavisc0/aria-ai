@@ -13,6 +13,7 @@ Environment Variables:
     EMBED_MODEL_PATH: HuggingFace repo ID or local path for the embeddings model.
 """
 
+import os
 import random
 import urllib.parse
 from pathlib import Path
@@ -119,9 +120,30 @@ class Embeddings:
     """Embeddings model configuration (lazy — evaluated on first access)."""
 
     model = _Lazy(lambda: get_required_env("EMBEDDINGS_MODEL"))
-    context_size = _Lazy(
-        lambda: int(get_optional_env("EMBEDDINGS_CONTEXT_SIZE", "2048"))
+    backend = _Lazy(
+        lambda: get_optional_env("ARIA_EMBEDDINGS_BACKEND", "onnx").strip().lower()
     )
+    source = _Lazy(
+        lambda: (
+            get_optional_env("EMBED_MODEL_PATH", "").strip()
+            or get_required_env("EMBEDDINGS_MODEL")
+        )
+    )
+    context_size = _Lazy(
+        lambda: int(get_optional_env("EMBEDDINGS_CONTEXT_SIZE", "8192"))
+    )
+    fastembed_cache = _Lazy(lambda: str(Models.path / "fastembed"))
+    threads = _Lazy(
+        lambda: int(
+            get_optional_env(
+                "ARIA_EMBEDDINGS_THREADS", str(min(8, os.cpu_count() or 4))
+            )
+        )
+    )
+    batch_size = _Lazy(
+        lambda: int(get_optional_env("ARIA_EMBEDDINGS_BATCH_SIZE", "10"))
+    )
+    onnx_file = _Lazy(lambda: get_optional_env("ARIA_EMBEDDINGS_ONNX_FILE", "").strip())
     token_limit_ratio = _Lazy(
         lambda: float(get_optional_env("TOKEN_LIMIT_RATIO", "0.85"))
     )

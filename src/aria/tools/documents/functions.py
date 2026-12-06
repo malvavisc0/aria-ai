@@ -135,14 +135,10 @@ def _docling_device() -> str:
 def _warn_if_model_uncached() -> None:
     """Warn when the model isn't cached — the conversion may trigger a
     multi-hundred-MB download inside the subprocess timeout."""
-    from aria.config.models import _resolve_model_path
-
-    model_path = Pdf.model_path or _resolve_model_path(Pdf.vlm_model_id)
-    if not Path(model_path).is_dir():
+    if not Pdf.is_model_cached():
         logger.warning(
-            "aria.tools.documents: model snapshot not found at "
-            f"{model_path}; conversion may download it. "
-            "Run: uv run aria docling download"
+            "aria.tools.documents: Docling model is not cached; "
+            "conversion may download it. Run: uv run aria docling download"
         )
 
 
@@ -219,7 +215,6 @@ def _convert_docling(
 def _status_data() -> dict[str, Any]:
     """Query worker state — runs in a thread from :func:`status`."""
     from aria.config.folders import Bin
-    from aria.config.models import _resolve_model_path
     from aria.config.pdf import DoclingVenv
     from aria.scripts.docling import detect_device, is_installed
 
@@ -227,12 +222,11 @@ def _status_data() -> dict[str, Any]:
     device = Pdf.vlm_device
     if device == "auto":
         device = detect_device()
-    model_path = Pdf.model_path or _resolve_model_path(Pdf.vlm_model_id)
-    model_cached = bool(model_path) and Path(model_path).is_dir()
+    model_path = str(Pdf.model_path) if Pdf.model_path else "(HuggingFace cache)"
     return {
         "installed": installed,
-        "model_cached": model_cached,
-        "model_path": model_path or "(docling default HF cache)",
+        "model_cached": Pdf.is_model_cached(),
+        "model_path": model_path,
         "device": device,
         "venv": str(DoclingVenv.get_venv_path()),
         "shim": str(Bin.path / "docling"),

@@ -105,21 +105,34 @@ def _install_binaries(
 
 
 def _install_voice() -> list[str]:
-    """Install whisper.cpp + kokoro-tts (CUDA build when a GPU is present)."""
+    """Install the configured STT bundle and TTS profile."""
     from aria.config.api import Voice
+    from aria.scripts.voice import (
+        download_kokoro,
+        download_parakeet,
+        download_piper,
+        download_whisper_cpp,
+    )
 
     installed: list[str] = []
     if Voice.get_whisper_binary_path() is None:
-        from aria.scripts.voice import download_whisper_cpp
-
         console.print("[cyan]→[/cyan] Downloading whisper.cpp (CUDA build)...")
         download_whisper_cpp()
         installed.append("whisper.cpp")
     else:
         console.print("[green]✓[/green] whisper.cpp already installed")
-    if not Voice.is_kokoro_available() or Voice.get_kokoro_python() is None:
-        from aria.scripts.voice import download_kokoro
-
+    if Voice.stt_backend != "whisper-server" and not Voice.is_parakeet_available():
+        console.print("[cyan]→[/cyan] Downloading Parakeet model...")
+        download_parakeet()
+        installed.append("parakeet")
+    if Voice.tts_engine == "piper":
+        if not Voice.is_piper_available() or Voice.get_piper_python() is None:
+            console.print("[cyan]→[/cyan] Downloading piper-tts...")
+            download_piper()
+            installed.append("piper-tts")
+        else:
+            console.print("[green]✓[/green] piper-tts already installed")
+    elif not Voice.is_kokoro_available() or Voice.get_kokoro_python() is None:
         console.print("[cyan]→[/cyan] Downloading kokoro-tts...")
         download_kokoro()
         installed.append("kokoro-tts")
@@ -152,17 +165,16 @@ def _download_chat_and_embeddings(mode: str) -> list[str]:
 
 def _download_docling_model() -> str | None:
     """Download the docling model if missing; return ``"docling"`` if downloaded."""
-    from aria.config.models import _resolve_model_path
+    from aria.config.huggingface import HuggingFace
     from aria.config.pdf import Pdf
 
-    docling_path = Pdf.model_path or _resolve_model_path(Pdf.vlm_model_id)
-    if Path(docling_path).is_dir():
+    if Pdf.is_model_cached():
         console.print("[green]✓[/green] Docling model already downloaded")
         return None
     console.print(f"[cyan]→[/cyan] Downloading docling model {Pdf.vlm_model_id}...")
-    from aria.server.lifecycle import download_model_snapshot
+    from huggingface_hub import snapshot_download
 
-    download_model_snapshot("docling", Pdf.vlm_model_id, Path(docling_path))
+    snapshot_download(repo_id=Pdf.vlm_model_id, token=HuggingFace.token)
     return "docling"
 
 

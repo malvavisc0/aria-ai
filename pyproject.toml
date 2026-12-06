@@ -42,6 +42,7 @@ dependencies = [
     "textual>=8.2.8,<9",
     "fastapi>=0.141.1",
     "uvicorn>=0.54.0",
+    "fastembed>=0.9.1",
 ]
 
 [project.scripts]

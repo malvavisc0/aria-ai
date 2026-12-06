@@ -2,9 +2,8 @@
 
 The default ``llama_index.core.memory.Memory`` runs ``_manage_queue``
 synchronously inside every ``aput``/``aput_messages`` call.  The
-waterfall flushes the oldest turns to vector storage, which costs
-~18s per batch on the UI critical path because it embeds 4k-token
-chunks on CPU.
+waterfall flushes the oldest turns to vector storage, which would put
+CPU embedding work for 4k-token chunks on the UI critical path.
 
 This module wraps the live ``Memory`` instance so:
 
@@ -51,7 +50,7 @@ _QUERY_CHAR_LIMIT = 200
 
 _SYNC_UNSUPPORTED = (
     "BackgroundFlushMemory exposes the async memory API only: the sync "
-    "{name}() would delegate straight to Memory and run the ~18s embedding "
+    "{name}() would delegate straight to Memory and run the embedding "
     "waterfall on the calling thread.  Use a{name}() instead."
 )
 
@@ -114,12 +113,29 @@ class IdempotentVectorMemoryBlock(VectorMemoryBlock):
         if not nodes:
             return
 
+        # Content hashing can produce duplicate IDs within a batch (two
+        # identical messages); Chroma raises DuplicateIDError for those.
+        by_id = {node.node_id: node for node in nodes}
+        node_ids = list(by_id)
+        try:
+            existing = await asyncio.to_thread(
+                self.vector_store.get_nodes, node_ids=node_ids
+            )
+        except (NotImplementedError, AttributeError):
+            existing = []
+        existing_ids = {node.node_id for node in existing}
+        missing = [
+            node for node_id, node in by_id.items() if node_id not in existing_ids
+        ]
+        if not missing:
+            return
+
         embeddings = await self.embed_model.aget_text_embedding_batch(
-            [n.text for n in nodes]
+            [n.text for n in missing]
         )
-        for node, emb in zip(nodes, embeddings):
+        for node, emb in zip(missing, embeddings):
             node.embedding = emb
-        await self.vector_store.async_add(nodes)
+        await self.vector_store.async_add(missing)
 
     async def _aget(
         self,
