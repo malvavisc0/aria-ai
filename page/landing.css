@@ -180,7 +180,7 @@ a, button, summary { -webkit-tap-highlight-color: var(--glow); }
 
 .header-inner {
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: 1fr auto;
     align-items: center;
     gap: 1.5rem;
     min-height: var(--header-height);
@@ -640,50 +640,7 @@ a, button, summary { -webkit-tap-highlight-color: var(--glow); }
 .copy-feedback { padding: 0 0.875rem 0.625rem; color: var(--accent); font-size: 0.8125rem; }
 .copy-feedback:empty { position: absolute; padding: 0; }
 
-/* Architecture and footer */
-.architecture { border-top: 1px solid var(--line); }
-
-.flow {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 1.5rem;
-    padding: 0;
-    list-style: none;
-}
-
-.flow li {
-    position: relative;
-    padding: 1.125rem;
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    background: var(--surface);
-}
-
-.flow li:not(:last-child)::after {
-    position: absolute;
-    top: 50%;
-    left: 100%;
-    display: grid;
-    width: 1.625rem;
-    place-items: center;
-    transform: translateY(-50%);
-    color: var(--accent);
-    content: '\2192';
-}
-
-.flow strong { display: block; margin-top: 0.4375rem; font-weight: 600; }
-.flow p { margin-top: 0.125rem; color: var(--muted); font-size: 0.875rem; }
-
-.background-flow {
-    margin-top: 1rem;
-    padding: 0.875rem 1.125rem;
-    border: 1px dashed var(--line-strong);
-    border-radius: 0.5rem;
-    color: var(--muted);
-    font-size: 0.875rem;
-}
-
-.background-flow code { color: var(--accent); }
+/* Footer */
 .site-footer { border-top: 1px solid var(--line); background: var(--surface); }
 
 .footer-inner {
@@ -759,8 +716,6 @@ a, button, summary { -webkit-tap-highlight-color: var(--glow); }
     .shot-meta { flex-wrap: wrap; }
     .swipe-hint { display: block; padding: 0.375rem 1rem; border-top: 1px solid var(--line); }
 
-    .flow { grid-template-columns: minmax(0, 1fr); gap: 1.125rem; }
-    .flow li:not(:last-child)::after { top: 100%; left: 1rem; height: 1.25rem; transform: rotate(90deg); }
     .footer-inner { align-items: flex-start; flex-direction: column; }
 }
 

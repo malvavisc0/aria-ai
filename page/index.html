@@ -56,16 +56,12 @@
 
     <header class="site-header">
         <div class="container header-inner">
-            <a class="brand" href="#top" aria-label="Aria home">
-                Aria
-            </a>
             <nav class="site-nav" id="site-nav" aria-label="Main navigation">
                 <ul class="nav-links">
                     <li><a href="#notebook">Notebook</a></li>
                     <li><a href="#features">Features</a></li>
                     <li><a href="#tools">Tools</a></li>
                     <li><a href="#quickstart">Quick Start</a></li>
-                    <li><a href="#architecture">Architecture</a></li>
                 </ul>
             </nav>
             <div class="header-actions">
@@ -205,27 +201,27 @@
                 </div>
                 <ul class="feature-grid">
                     <li class="feature">
-                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span class="micro" aria-hidden="true">01</span></div>
+                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></div>
                         <h3>Private by default</h3><p>Use local inference with no cloud service required. Your workspace and conversation history stay on your machine.</p>
                     </li>
                     <li class="feature">
-                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg><span class="micro" aria-hidden="true">02</span></div>
+                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg></div>
                         <h3>Terminal first</h3><p>Work in the Textual notebook, script with the CLI, or integrate through the headless API.</p>
                     </li>
                     <li class="feature">
-                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span class="micro" aria-hidden="true">03</span></div>
+                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg></div>
                         <h3>Bring your own model</h3><p>Run models like Qwen, Llama, or Granite locally with vLLM, or connect to an OpenAI-compatible endpoint.</p>
                     </li>
                     <li class="feature">
-                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span class="micro" aria-hidden="true">04</span></div>
+                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg></div>
                         <h3>Web research</h3><p>Search, fetch, and navigate pages with a headless Lightpanda browser when static pages aren't enough.</p>
                     </li>
                     <li class="feature">
-                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span class="micro" aria-hidden="true">05</span></div>
+                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg></div>
                         <h3>One tool registry</h3><p>The <code>ax</code> dispatcher brings web, memory, documents, finance, and more together in one interface.</p>
                     </li>
                     <li class="feature">
-                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span class="micro" aria-hidden="true">06</span></div>
+                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg></div>
                         <h3>Background jobs</h3><p>Long crawls, downloads, and batch runs keep going after Aria replies. Track them in the session panel.</p>
                     </li>
                 </ul>
@@ -236,7 +232,7 @@
             <div class="container">
                 <div class="section-heading">
                     <div><p class="eyebrow">03 / Tool registry</p><h2 id="tools-title">The tool inventory.</h2></div>
-                    <p>Core and file tools are registered directly. Another 41 commands span 12 families through the <code>ax</code> dispatcher.</p>
+                    <p>Core and file tools are registered directly. Every other domain — from web research to background jobs — is routed through the <code>ax</code> dispatcher.</p>
                 </div>
                 <details class="tool-catalog">
                     <summary>
@@ -317,22 +313,6 @@
                     </div>
                     <p class="copy-feedback" id="copy-feedback" role="status"></p>
                 </div>
-            </div>
-        </section>
-
-        <section class="section architecture" id="architecture" aria-labelledby="architecture-title">
-            <div class="container">
-                <div class="section-heading">
-                    <div><p class="eyebrow">05 / Under the hood</p><h2 id="architecture-title">How requests flow.</h2></div>
-                    <p>One primary agent evaluates the request, calls the tools it needs, and returns the answer with any evidence.</p>
-                </div>
-                <ol class="flow">
-                    <li><span class="eyebrow">01 / Input</span><strong>Your request</strong><p>Notebook, CLI, or API</p></li>
-                    <li><span class="eyebrow">02 / Agent</span><strong>Aria</strong><p>Selects tools for the job</p></li>
-                    <li><span class="eyebrow">03 / Execution</span><strong>Tool registry</strong><p>Direct tools and <code>ax</code> commands</p></li>
-                    <li><span class="eyebrow">04 / Output</span><strong>Response</strong><p>Answer, sources, and artifacts</p></li>
-                </ol>
-                <p class="background-flow"><code>ax processes</code> runs long jobs in the background and saves the output and logs so you can keep working.</p>
             </div>
         </section>
     </main>
