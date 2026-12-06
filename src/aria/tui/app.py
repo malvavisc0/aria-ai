@@ -203,6 +203,9 @@ class AriaTUI(App[None]):
         self._running_jobs: set[str] = set()
         self._capabilities: dict[str, list[Capability]] = {}
         self._prompt_tokens: int | None = None
+        self._speed: float | None = None
+        self._speed_tokens: int | None = None
+        self._speed_seconds: float | None = None
         self._ui_state = "idle"
         self._hint_timer: Timer | None = None
 
@@ -308,6 +311,11 @@ class AriaTUI(App[None]):
             return
         prompt.placeholder = _NARROW_PLACEHOLDER if narrow else _IDLE_PLACEHOLDER
 
+    def _handle_exception(self, error: Exception) -> None:
+        """Record unhandled Textual/UI exceptions before the app exits."""
+        logger.opt(exception=error).error("unhandled TUI exception")
+        super()._handle_exception(error)
+
     def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
         """Extend the command palette, but only on the base notebook screen.
 
@@ -391,6 +399,7 @@ class AriaTUI(App[None]):
                 tokens = message.metadata.get("prompt_tokens")
                 if isinstance(tokens, int):
                     self._prompt_tokens = tokens
+                self._record_speed(message.metadata)
                 await transcript.mount(answer)
                 if steps and message.metadata.get("has_thinking"):
                     await answer.think()
@@ -775,6 +784,19 @@ class AriaTUI(App[None]):
         # width:auto measures once; keep the box in step with the label.
         button.styles.width = label.cell_length
 
+    def _record_speed(self, metadata: dict[str, object]) -> None:
+        tokens = metadata.get("completion_tokens")
+        seconds = metadata.get("generation_seconds")
+        if (
+            isinstance(tokens, int)
+            and tokens > 0
+            and isinstance(seconds, (int, float))
+            and seconds > 0
+        ):
+            self._speed = tokens / seconds
+            self._speed_tokens = tokens
+            self._speed_seconds = float(seconds)
+
     async def _refresh_capabilities(self) -> None:
         try:
             self._capabilities = await snapshot_capabilities(self.engine)
@@ -789,7 +811,9 @@ class AriaTUI(App[None]):
 
     def _show_context(self) -> None:
         window = get_state().served_context_window() if self._model else None
-        self._session().show_context(context_meter(self._prompt_tokens, window))
+        session = self._session()
+        session.show_context(context_meter(self._prompt_tokens, window))
+        session.show_speed(self._speed, self._speed_tokens, self._speed_seconds)
 
     async def _refresh_jobs(self) -> list[Job]:
         try:
@@ -839,6 +863,9 @@ class AriaTUI(App[None]):
         self._set_status()
         await self._notebook.query_one("#transcript", Vertical).remove_children()
         self._prompt_tokens = None
+        self._speed = None
+        self._speed_tokens = None
+        self._speed_seconds = None
         await self._load_transcript()
         await self._refresh_threads()
         await self._refresh_jobs()
@@ -1028,7 +1055,8 @@ class AriaTUI(App[None]):
             tokens = event.metadata.get("prompt_tokens")
             if isinstance(tokens, int):
                 self._prompt_tokens = tokens
-                self._show_context()
+            self._record_speed(event.metadata)
+            self._show_context()
             self._set_status()
             self.refresh_bindings()
             await self._refresh_threads()

@@ -291,6 +291,47 @@ async def _notitle() -> str | None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_turn_records_generation_duration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user_id, thread_id = _make_store()
+    final = AgentOutput(
+        response=ChatMessage(role=MessageRole.ASSISTANT, content="Hello"),
+        current_agent_name="Aria",
+    )
+    handler = FakeHandler(
+        [
+            AgentStream(
+                delta="Hello",
+                response="Hello",
+                current_agent_name="Aria",
+                raw={"usage": {"prompt_tokens": 10, "completion_tokens": 5}},
+            ),
+            final,
+        ],
+        final,
+    )
+    workflow = FakeWorkflow(handler)
+    _patch_turn_common(monkeypatch, workflow)
+
+    clock = iter([10.0, 11.0])
+    monkeypatch.setattr("aria.core.engine.monotonic", lambda: next(clock))
+
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    finished = next(event for event in events if isinstance(event, TurnFinished))
+    assert finished.metadata["completion_tokens"] == 5
+    assert finished.metadata["generation_seconds"] == 1.0
+    await engine.close()
+
+
 async def test_workflow_exception_yields_turn_failed_and_persists_partial(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

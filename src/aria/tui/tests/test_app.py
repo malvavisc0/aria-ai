@@ -564,6 +564,62 @@ async def test_engine_exception_renders_error_notice_and_keeps_partial_answer(
         assert not app._turn_active
 
 
+async def test_turn_finish_shows_decode_speed() -> None:
+    store, user, conversation, engine = _fixtures()
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield AnswerDelta("Done.")
+        yield TurnFinished(
+            request.thread_id,
+            "assistant",
+            "Done.",
+            metadata={
+                "prompt_tokens": 1200,
+                "completion_tokens": 80,
+                "generation_seconds": 2.0,
+            },
+        )
+
+    engine.run_turn = fake_turn  # type: ignore[method-assign]
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        app.query_one(Input).value = "hello"
+        await pilot.press("enter")
+        await pilot.pause()
+        if app._turn_task is not None:
+            await app._turn_task
+        await pilot.pause()
+
+        speed = app.query_one("#session-speed", Label)
+        assert speed.display
+        assert "40 tok/s" in str(speed.content)
+        assert "80 tokens over 2.0s" in str(speed.tooltip)
+
+
+async def test_resumed_thread_shows_saved_decode_speed() -> None:
+    store, user, conversation, engine = _fixtures()
+    store.append_message(conversation.id, "user", "hello")
+    store.append_message(
+        conversation.id,
+        "assistant",
+        "Done.",
+        metadata={
+            "prompt_tokens": 1200,
+            "completion_tokens": 100,
+            "generation_seconds": 4.0,
+        },
+    )
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        speed = app.query_one("#session-speed", Label)
+        assert speed.display
+        assert "25 tok/s" in str(speed.content)
+
+
 async def test_tool_rendering_error_is_contained_and_shown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -585,11 +641,10 @@ async def test_tool_rendering_error_is_contained_and_shown(
         await pilot.pause()
         app.query_one(Input).value = "Run the tool"
         await pilot.press("enter")
-        for _ in range(50):
-            await asyncio.sleep(0.02)
-            await pilot.pause()
-            if not app._turn_active:
-                break
+        await pilot.pause()
+        if app._turn_task is not None:
+            await app._turn_task
+        await pilot.pause()
 
         assert not app._turn_active
         assert app.is_running
@@ -1191,7 +1246,8 @@ async def test_hints_expand_after_resize() -> None:
         assert "^T Theme" not in hints
 
         await pilot.resize_terminal(160, 45)
-        await asyncio.sleep(0.2)
+        await pilot.pause()
+        app._finish_hint_refresh()
         await pilot.pause()
         hints = str(app.query_one("#hints", Static).content)
         assert "^N New" in hints and "^T Theme" in hints and "? Help" in hints
@@ -1211,7 +1267,8 @@ async def test_capability_snapshot_failure_is_contained(
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         app.action_capabilities()
-        await asyncio.sleep(0.05)
+        await pilot.pause()
+        await app.workers.wait_for_complete()
         await pilot.pause()
         dialog = app.screen.query_one("#capabilities-dialog")
         assert "Could not read capabilities" in str(

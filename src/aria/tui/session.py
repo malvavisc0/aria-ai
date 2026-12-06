@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.content import Content
+from textual.css.query import NoMatches
 from textual.widgets import Label
 
 from aria.core.capabilities import Capability, Status
@@ -191,6 +192,7 @@ class SessionPanel(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Label("SESSION", classes="section")
+        yield Label("", id="session-speed", classes="session-row -off")
         yield Label("", id="session-context", classes="session-row -off")
         yield Vertical(id="session-tools")
         with Vertical(id="session-jobs-section"):
@@ -199,9 +201,44 @@ class SessionPanel(Vertical):
 
     def show_context(self, meter: Content) -> None:
         """Replace the context meter; the row stays reserved when unknown."""
-        label = self.query_one("#session-context", Label)
+        try:
+            label = self.query_one("#session-context", Label)
+        except NoMatches:
+            return
         label.update(meter)
         label.tooltip = "Context window used / available"
+        label.display = True
+
+    def show_speed(
+        self,
+        tokens_per_second: float | None,
+        completion_tokens: int | None = None,
+        seconds: float | None = None,
+    ) -> None:
+        """Show the last measured decode rate, hiding the row when unknown."""
+        try:
+            label = self.query_one("#session-speed", Label)
+        except NoMatches:
+            return
+        if tokens_per_second is None or tokens_per_second <= 0:
+            label.display = False
+            return
+        value = (
+            f"{tokens_per_second:.0f}"
+            if tokens_per_second >= 10
+            else f"{tokens_per_second:.1f}"
+        )
+        label.update(
+            Content.assemble(
+                ("◷ ", "$text-muted"),
+                (value, "$foreground"),
+                (" tok/s", "$text-muted"),
+            )
+        )
+        detail = "Approximate decode speed for the last turn"
+        if completion_tokens is not None and seconds is not None:
+            detail += f" · {completion_tokens:,} tokens over {seconds:.1f}s"
+        label.tooltip = detail
         label.display = True
 
     async def show_tools(self, rows: list[Row]) -> None:

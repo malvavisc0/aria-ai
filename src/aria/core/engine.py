@@ -11,12 +11,15 @@ import asyncio
 import contextlib
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
+from time import monotonic
 
 from loguru import logger
 
 from aria.config.models import Chat as ChatConfig
 from aria.core.events import (
+    AnswerDelta,
     ArtifactCreated,
+    ThinkingDelta,
     ThreadRenamed,
     ToolCallFinished,
     ToolCallStarted,
@@ -236,6 +239,8 @@ class ConversationEngine:
         accumulator = StreamAccumulator()
         pending: dict[str, _PendingTool] = {}
         mcp_token = set_current_registry(await self._mcp())
+        generation_started = monotonic()
+        generation_finished: float | None = None
         try:
             with trace_session(request.thread_id, request.user_id):
                 handler = workflow.run(
@@ -247,7 +252,9 @@ class ConversationEngine:
                 # it a hung model connection stalls the turn forever.
                 async with asyncio.timeout(ChatConfig.turn_timeout):
                     async for event in stream_agent_response(handler, accumulator):
-                        if isinstance(event, ToolCallStarted):
+                        if isinstance(event, (ThinkingDelta, AnswerDelta)):
+                            generation_finished = monotonic()
+                        elif isinstance(event, ToolCallStarted):
                             pending[event.tool_id] = _PendingTool(
                                 name=event.name,
                                 label=event.label,
@@ -265,6 +272,10 @@ class ConversationEngine:
                                 output=event.output,
                                 is_error=event.is_error,
                             )
+                            # The next model call starts after this tool result;
+                            # measure the final answer call, not tool latency.
+                            generation_started = monotonic()
+                            generation_finished = None
                         yield event
         except GeneratorExit:
             # The consumer abandoned the stream (aclose): persist the partial
@@ -367,6 +378,10 @@ class ConversationEngine:
             metadata["prompt_tokens"] = accumulator.prompt_tokens
         if accumulator.completion_tokens is not None:
             metadata["completion_tokens"] = accumulator.completion_tokens
+        if generation_finished is not None and generation_finished > generation_started:
+            metadata["generation_seconds"] = round(
+                generation_finished - generation_started, 3
+            )
         await asyncio.to_thread(
             store.update_message,
             assistant_message.id,

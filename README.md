@@ -309,8 +309,9 @@ sources and files. `Ctrl+T` previews the Aria Ink, Paper, Sage, and Mono
 themes, including system light/dark detection. Press `?` or `F1` for the full
 keyboard reference. While a turn runs, the primary button becomes **Stop**
 (`Ctrl+C` also cancels). The session panel shows context as a charge gauge
-(`◈ 18k/128k  █▏░░░░░░░░ 14%`) and keeps failures visible while folding
-healthy tools behind **N more tools**. Evidence and Activity hints appear only
+(`◈ 18k/128k  █▏░░░░░░░░ 14%`) and shows the last turn's approximate decode
+speed (`◷ 43 tok/s`). It keeps failures visible while folding healthy tools
+behind **N more tools**. Evidence and Activity hints appear only
 when they apply. On narrow terminals, the Threads drawer opens over the
 transcript, the wordmark hides, and the model block compacts to **N fixes**.
 Press `F2` or choose **Capabilities** from `Ctrl+K` to see which tools and

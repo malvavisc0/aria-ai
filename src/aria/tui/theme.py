@@ -397,6 +397,7 @@ Screen.-compact #close-threads { display: block; }
 .session-row.-off, .session-row.-wait { color: $text-muted; }
 .session-row.-fix { color: $warning; }
 .session-row.-live { color: $primary; }
+#session-speed { display: none; }
 #session-context { margin-bottom: 1; }
 
 #composer { height: auto; margin: 0 1 0 0; border-top: solid $border-blurred; }
