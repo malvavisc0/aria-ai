@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from loguru import logger
 from textual import events, on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -54,36 +55,55 @@ class CapabilitiesScreen(ModalScreen[None]):
         self.set_class(event.size.width < 74, "-narrow")
 
     async def _load(self) -> None:
-        groups = await snapshot_capabilities(self._engine)
-        rows = []
-        for group, items in groups.items():
-            rows.append(Label(group.upper(), classes="capability-section"))
-            for item in items:
-                heading = Horizontal(
+        listing = self.query_one(VerticalScroll)
+        try:
+            groups = await snapshot_capabilities(self._engine)
+            rows = []
+            for group, items in groups.items():
+                rows.append(Label(group.upper(), classes="capability-section"))
+                for item in items:
+                    heading = Horizontal(
+                        Label(
+                            item.name, classes="capability-name", markup=False
+                        ).with_tooltip(Content(item.name)),
+                        Label(
+                            item.status,
+                            classes=f"capability-state -{item.status.name.lower()}",
+                        ),
+                        classes="capability-heading",
+                    )
+                    rows.append(
+                        Horizontal(
+                            heading,
+                            Static(
+                                item.detail,
+                                markup=False,
+                                classes="capability-detail",
+                            ),
+                            classes="capability-row",
+                        )
+                    )
+            item_count = sum(len(items) for items in groups.values())
+            per_item = 2 if self.size.width < 74 else 1
+            desired = 6 + len(groups) + item_count * per_item
+            max_height = max(8, int(self.app.size.height * 0.90))
+            self.query_one("#capabilities-dialog").styles.height = min(
+                desired, max_height
+            )
+            await listing.remove_children()
+            await listing.mount(*rows)
+        except Exception:
+            logger.opt(exception=True).warning("capabilities load failed")
+            try:
+                await listing.remove_children()
+                await listing.mount(
                     Label(
-                        item.name, classes="capability-name", markup=False
-                    ).with_tooltip(Content(item.name)),
-                    Label(
-                        item.status,
-                        classes=f"capability-state -{item.status.name.lower()}",
-                    ),
-                    classes="capability-heading",
-                )
-                rows.append(
-                    Horizontal(
-                        heading,
-                        Static(item.detail, markup=False, classes="capability-detail"),
-                        classes="capability-row",
+                        "Could not read capabilities. Close this panel and try again.",
+                        classes="capability-detail",
                     )
                 )
-        item_count = sum(len(items) for items in groups.values())
-        per_item = 2 if self.size.width < 74 else 1
-        desired = 6 + len(groups) + item_count * per_item
-        max_height = max(8, int(self.app.size.height * 0.90))
-        self.query_one("#capabilities-dialog").styles.height = min(desired, max_height)
-        listing = self.query_one(VerticalScroll)
-        await listing.remove_children()
-        await listing.mount(*rows)
+            except Exception:
+                logger.opt(exception=True).warning("capabilities error render failed")
 
     @on(Button.Pressed, "#close-capabilities")
     def action_close(self) -> None:

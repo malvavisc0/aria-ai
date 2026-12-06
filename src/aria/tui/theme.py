@@ -1,53 +1,233 @@
-"""Aria's notebook palette and terminal layout."""
+"""Aria's notebook palettes, overlay styles, and terminal layout."""
 
 from __future__ import annotations
 
+import os
+from dataclasses import dataclass
+
 from textual.theme import Theme
 
-NOTEBOOK_DARK = Theme(
-    name="aria-notebook",
-    primary="#b2e59d",
-    foreground="#e8e8e0",
-    background="#151716",
-    surface="#242922",
-    panel="#1d211d",
-    success="#95bea0",
-    warning="#edc27f",
-    error="#ffa8a0",
-    variables={
-        "text-muted": "#a9b2a6",
-        "border-blurred": "#6a7468",
-        "scrollbar": "#6a7468",
-        "block-cursor-background": "#334536",
-        "block-hover-background": "#2c372d",
-        "scrollbar-background": "#1d211d",
-        "scrollbar-background-hover": "#1d211d",
-        "scrollbar-background-active": "#1d211d",
-    },
+
+@dataclass(frozen=True, slots=True)
+class Palette:
+    """One coherent set of surface and semantic tokens."""
+
+    background: str
+    panel: str
+    surface: str
+    foreground: str
+    muted: str
+    faint: str
+    primary: str
+    secondary: str
+    accent: str
+    success: str
+    warning: str
+    error: str
+    border: str
+    border_blurred: str
+    selection_background: str
+    selection_foreground: str
+    dark: bool
+
+
+def _theme(name: str, palette: Palette) -> Theme:
+    return Theme(
+        name=name,
+        primary=palette.primary,
+        secondary=palette.secondary,
+        accent=palette.accent,
+        foreground=palette.foreground,
+        background=palette.background,
+        surface=palette.surface,
+        panel=palette.panel,
+        success=palette.success,
+        warning=palette.warning,
+        error=palette.error,
+        dark=palette.dark,
+        variables={
+            "text-muted": palette.muted,
+            "text-disabled": palette.faint,
+            "border": palette.border,
+            "border-blurred": palette.border_blurred,
+            "scrollbar": palette.faint,
+            "scrollbar-background": palette.panel,
+            "scrollbar-background-hover": palette.panel,
+            "scrollbar-background-active": palette.panel,
+            "block-cursor-background": palette.selection_background,
+            "block-cursor-foreground": palette.selection_foreground,
+            "block-hover-background": palette.surface,
+        },
+    )
+
+
+_INK = Palette(
+    background="#100F0F",
+    panel="#1C1B1A",
+    surface="#282726",
+    foreground="#CECDC3",
+    muted="#9A9890",
+    faint="#6F6E69",
+    primary="#5598D6",
+    secondary="#3AA99F",
+    accent="#8B7EC8",
+    success="#879A39",
+    warning="#E07A36",
+    error="#ED6A5A",
+    border="#7C7A75",
+    border_blurred="#6A7468",
+    selection_background="#205EA6",
+    selection_foreground="#FFFCF0",
+    dark=True,
 )
 
-NOTEBOOK_LIGHT = Theme(
-    name="aria-paper",
-    primary="#285830",
-    foreground="#212721",
-    background="#f6f4eb",
-    surface="#e6eadf",
-    panel="#eeeee5",
-    success="#37664b",
-    warning="#805414",
-    error="#923832",
+_PAPER = Palette(
+    background="#FFFCF0",
+    panel="#F2F0E5",
+    surface="#E6E4D9",
+    foreground="#100F0F",
+    muted="#66655F",
+    faint="#878580",
+    primary="#205EA6",
+    secondary="#1C6A63",
+    accent="#5E409D",
+    success="#516408",
+    warning="#A3470F",
+    error="#AF3029",
+    border="#7C7A75",
+    border_blurred="#797D77",
+    selection_background="#205EA6",
+    selection_foreground="#FFFCF0",
     dark=False,
-    variables={
-        "text-muted": "#505b50",
-        "border-blurred": "#7d8879",
-        "scrollbar": "#7d8879",
-        "block-cursor-background": "#d5e5d1",
-        "block-hover-background": "#e2eadf",
-        "scrollbar-background": "#eeeee5",
-        "scrollbar-background-hover": "#eeeee5",
-        "scrollbar-background-active": "#eeeee5",
-    },
 )
+
+_SAGE = Palette(
+    background="#151716",
+    panel="#1D211D",
+    surface="#242922",
+    foreground="#E8E8E0",
+    muted="#A9B2A6",
+    faint="#6A7468",
+    primary="#8FD3C7",
+    secondary="#D6B87A",
+    accent="#C9A9D6",
+    success="#A9C47F",
+    warning="#E5B567",
+    error="#EF9A9A",
+    border="#6A7468",
+    border_blurred="#6A7468",
+    selection_background="#334536",
+    selection_foreground="#E8E8E0",
+    dark=True,
+)
+
+_SAGE_LIGHT = Palette(
+    background="#F6F4EB",
+    panel="#EFEEE4",
+    surface="#E6EADF",
+    foreground="#212721",
+    muted="#505B50",
+    faint="#7D8879",
+    primary="#2F6F6A",
+    secondary="#7E5F24",
+    accent="#6B4F7A",
+    success="#566F28",
+    warning="#8A5A12",
+    error="#9A3B34",
+    border="#7D8879",
+    border_blurred="#797D77",
+    selection_background="#D5E5D1",
+    selection_foreground="#212721",
+    dark=False,
+)
+
+_MONO = Palette(
+    background="#101010",
+    panel="#171717",
+    surface="#222222",
+    foreground="#E6E6E6",
+    muted="#B0B0B0",
+    faint="#707070",
+    primary="#E6E6E6",
+    secondary="#E6E6E6",
+    accent="#E6E6E6",
+    success="#E6E6E6",
+    warning="#E6E6E6",
+    error="#E6E6E6",
+    border="#808080",
+    border_blurred="#808080",
+    selection_background="#333333",
+    selection_foreground="#FFFFFF",
+    dark=True,
+)
+
+_MONO_LIGHT = Palette(
+    background="#FAFAFA",
+    panel="#F0F0F0",
+    surface="#E4E4E4",
+    foreground="#101010",
+    muted="#5E5E5E",
+    faint="#808080",
+    primary="#101010",
+    secondary="#101010",
+    accent="#101010",
+    success="#101010",
+    warning="#101010",
+    error="#101010",
+    border="#808080",
+    border_blurred="#808080",
+    selection_background="#D4D4D4",
+    selection_foreground="#101010",
+    dark=False,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ThemeSpec:
+    """One registered theme plus the labels used by the picker."""
+
+    name: str
+    label: str
+    description: str
+    palette: Palette
+
+
+DEFAULT_THEME = "aria-ink"
+
+_THEME_SPECS = (
+    ThemeSpec("aria-ink", "Aria Ink", "dark, blue", _INK),
+    ThemeSpec("aria-paper", "Aria Paper", "light, blue", _PAPER),
+    ThemeSpec("aria-sage", "Aria Sage", "dark, teal", _SAGE),
+    ThemeSpec("aria-sage-light", "Aria Sage Light", "light, teal", _SAGE_LIGHT),
+    ThemeSpec("aria-mono", "Aria Mono", "dark, no color", _MONO),
+    ThemeSpec("aria-mono-light", "Aria Mono Light", "light, no color", _MONO_LIGHT),
+)
+
+THEMES = {spec.name: _theme(spec.name, spec.palette) for spec in _THEME_SPECS}
+THEME_CHOICES = tuple(
+    (spec.name, spec.label, spec.description) for spec in _THEME_SPECS
+) + (("system", "System", "follow terminal"),)
+
+# The original names stay as aliases for callers and tests that use them.
+NOTEBOOK_DARK = THEMES[DEFAULT_THEME]
+NOTEBOOK_LIGHT = THEMES["aria-paper"]
+
+
+def detect_system_theme() -> str:
+    """Best-effort light/dark guess from the terminal background color."""
+    try:
+        last = int(os.environ.get("COLORFGBG", "").split(";")[-1])
+    except ValueError:
+        return DEFAULT_THEME
+    return DEFAULT_THEME if last < 8 else "aria-paper"
+
+
+def resolve_theme(choice: str) -> str:
+    """Map a picker choice (including ``system``) to a registered theme name."""
+    if choice == "system":
+        return detect_system_theme()
+    return choice if choice in THEMES else DEFAULT_THEME
+
 
 NOTEBOOK_CSS = """
 Screen {
@@ -94,15 +274,30 @@ Screen.-narrow #main { padding: 0 2; }
 .turn-heading { height: 1; }
 .role { width: 1fr; color: $foreground; text-style: bold; }
 .timestamp { width: auto; color: $text-muted; margin-left: 2; }
-.prompt-text { width: 1fr; height: auto; color: $foreground; }
-.user-message {
+.user-row {
+    width: 1fr;
     height: auto;
-    max-width: 104;
     margin-top: 1;
-    background: $panel;
-    border-left: outer $border-blurred;
-    padding: 1 2;
+    align-horizontal: right;
 }
+.user-message {
+    width: auto;
+    max-width: 72;
+    height: auto;
+    background: $panel;
+    padding: 0 2 0 0;
+}
+.user-rail { width: 1; height: 100%; background: $secondary; }
+.user-content { width: 1fr; height: auto; padding: 0 2; }
+.user-time {
+    width: 1fr;
+    height: 1;
+    margin-left: 0;
+    color: $text-muted;
+    text-align: right;
+}
+.prompt-text { height: auto; padding: 0 0 1 0; color: $foreground; }
+Screen.-narrow .user-message { width: 1fr; max-width: 100%; padding: 0 1 0 0; }
 .answer-message { padding: 1 1 0 4; margin-bottom: 1; }
 /* The prompt band already says who spoke; only standalone notes keep a heading. */
 .answer-message > .turn-heading { display: none; }
@@ -212,16 +407,16 @@ Screen.-narrow #composer { border-top: none; }
 #activity-pulse { width: 1; height: 1; margin-right: 1; color: $primary; }
 #status { width: 1fr; height: 1; color: $text-muted; }
 #status.-error { color: $error; }
-#prompt-frame {
-    height: 3;
-    background: $panel;
-    border: round $border-blurred;
-}
-#prompt-frame:focus-within { border: round $primary; }
-#prompt-mark { width: 3; content-align: center middle; color: $text-muted; text-style: bold; }
+#prompt-frame { height: 3; background: $panel; }
+#prompt-frame:focus-within { background: $surface; }
+#prompt-rail { width: 1; height: 3; background: $border-blurred; }
+#prompt-frame:focus-within #prompt-rail { background: $primary; }
+#prompt-frame:focus-within #prompt-mark { color: $primary; }
+#prompt-mark { width: 3; height: 1; margin-top: 1; content-align: center middle; color: $text-muted; text-style: bold; }
 #prompt, #prompt:focus {
     width: 1fr;
     height: 1;
+    margin-top: 1;
     padding: 0;
     border: none;
     background: transparent;
@@ -254,12 +449,12 @@ Screen.-narrow #hints { margin: 0; }
 }
 #model { max-width: 60%; margin-left: 2; color: $foreground; }
 Screen.-narrow #model { max-width: 50%; margin-left: 1; }
-#send { margin: 0 1; color: $primary; text-style: bold; }
+#send { margin: 1 1; color: $primary; text-style: bold; }
 #welcome { height: auto; padding: 1 2 0 2; }
 Screen.-narrow #welcome { padding: 1 1 0 1; }
 Screen.-narrow .starter { margin-bottom: 0; }
 #welcome-title { color: $foreground; text-style: bold; }
-#welcome-description { color: $text-muted; margin-bottom: 1; }
+#welcome-description { width: 100%; height: auto; color: $text-muted; margin-bottom: 1; }
 .starter { width: 100%; padding: 0 1; background: $panel; margin-bottom: 1; border-left: outer transparent; }
 .starter:hover, .starter:focus { border-left: outer $primary; }
 .starter-group { height: auto; }
@@ -371,4 +566,33 @@ CapabilitiesScreen { align: center middle; background: $background 65%; }
 CapabilitiesScreen.-narrow .capability-row { layout: vertical; }
 CapabilitiesScreen.-narrow .capability-heading { width: 100%; }
 CapabilitiesScreen.-narrow .capability-row > .capability-detail { width: 100%; margin-left: 0; margin-bottom: 1; }
+
+ThemePicker, HelpScreen { align: center middle; background: $background 65%; }
+#theme-dialog, #help-dialog {
+    background: $panel;
+    border: round $primary;
+    padding: 1 2;
+}
+#theme-dialog { width: 54; max-width: 94%; height: auto; max-height: 88%; }
+#help-dialog { width: 62; max-width: 94%; height: 22; max-height: 88%; }
+#theme-title, #help-title { height: 1; color: $foreground; text-style: bold; }
+.dialog-caption { width: 1fr; height: auto; color: $text-muted; margin-bottom: 1; }
+.dialog-keys { height: 1; color: $text-muted; margin-top: 1; }
+#theme-options {
+    height: auto;
+    max-height: 60%;
+    background: $panel;
+    background-tint: transparent;
+    scrollbar-size: 1 1;
+}
+#theme-options > .option-list--option { padding: 0 1; }
+#theme-options > .option-list--option-highlighted {
+    background: $primary 22%;
+    color: $foreground;
+}
+#help-scroll { height: 1fr; scrollbar-size: 1 1; }
+.help-section { height: 1; margin-top: 1; color: $text-muted; text-style: bold; }
+.help-row { height: auto; }
+.help-key { width: 16; color: $primary; }
+.help-desc { width: 1fr; height: auto; color: $text-muted; }
 """

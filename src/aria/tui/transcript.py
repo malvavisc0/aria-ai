@@ -172,6 +172,26 @@ class NotebookMarkdown(Markdown):
     BLOCKS = {**Markdown.BLOCKS, "table_open": NotebookTable}
 
 
+class UserPrompt(Horizontal):
+    """A right-aligned user turn; position and timestamp identify the speaker."""
+
+    def __init__(self, text: str, timestamp: str) -> None:
+        self._text = text
+        self._timestamp = timestamp
+        super().__init__(classes="user-row")
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(classes="user-message"):
+            yield Static("", classes="user-rail")
+            with Vertical(classes="user-content"):
+                yield Label(
+                    self._timestamp,
+                    classes="timestamp user-time",
+                    markup=False,
+                )
+                yield Static(self._text, classes="prompt-text", markup=False)
+
+
 class TurnAnswer(Vertical):
     """A streamed answer with its activity disclosure below it."""
 

@@ -40,6 +40,7 @@ from aria.core.events import (
     TurnFinished,
     TurnRequest,
 )
+from aria.core.jobs import Job
 from aria.core.render import sources_footer
 from aria.core.state import get_state
 from aria.core.store.store import (
@@ -49,7 +50,14 @@ from aria.core.store.store import (
 )
 from aria.tui.app import ActivityPulse, AriaTUI
 from aria.tui.capabilities import CapabilitiesScreen
-from aria.tui.theme import NOTEBOOK_DARK, NOTEBOOK_LIGHT
+from aria.tui.overlays import HelpScreen, ThemePicker
+from aria.tui.theme import (
+    DEFAULT_THEME,
+    NOTEBOOK_DARK,
+    NOTEBOOK_LIGHT,
+    THEME_CHOICES,
+    THEMES,
+)
 from aria.tui.transcript import EvidenceScreen, NotebookTable, TurnAnswer
 
 
@@ -442,6 +450,7 @@ async def test_turn_finishes_while_inspecting_an_earlier_answer(
         assert prompt.has_focus
         hints = str(app.query_one("#hints", Static).content)
         assert "^J Evidence" in hints and "^O Activity" in hints
+        assert "^T Theme" in hints and "? Help" in hints
         assert "^C Cancel" not in hints
         assert "Send" in str(app.query_one("#send", Button).label)
 
@@ -555,6 +564,75 @@ async def test_engine_exception_renders_error_notice_and_keeps_partial_answer(
         assert not app._turn_active
 
 
+async def test_tool_rendering_error_is_contained_and_shown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield ToolCallStarted("shell-1", "shell", "Run the shell command", {})
+        yield ToolCallFinished("shell-1", "failed", is_error=True)
+        yield TurnFinished(request.thread_id, "result", "unreachable")
+
+    async def explode(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("tool render exploded")
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    monkeypatch.setattr(TurnAnswer, "finish_step", explode)
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        app.query_one(Input).value = "Run the tool"
+        await pilot.press("enter")
+        for _ in range(50):
+            await asyncio.sleep(0.02)
+            await pilot.pause()
+            if not app._turn_active:
+                break
+
+        assert not app._turn_active
+        assert app.is_running
+        notice = app.query_one(".event.error", Static)
+        assert "tool render exploded" in str(notice.content)
+
+
+async def test_transcript_load_failure_does_not_break_tui(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async def explode() -> bool:
+        raise RuntimeError("stored tool data is malformed")
+
+    monkeypatch.setattr(app, "_add_history", explode)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        assert app.is_running
+        assert "Could not load this thread" in str(
+            app.query_one("#status", Static).content
+        )
+
+
+async def test_background_job_read_failure_does_not_break_tui(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+
+    def explode() -> list[Job]:
+        raise RuntimeError("process registry unreadable")
+
+    monkeypatch.setattr("aria.tui.app.list_jobs", explode)
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        assert app.is_running
+        assert await app._refresh_jobs() == []
+
+
 async def test_del_twice_deletes_selected_thread() -> None:
     store, user, conversation, engine = _fixtures()
     app = AriaTUI(engine, store, user, conversation)
@@ -620,14 +698,20 @@ async def test_short_thread_reads_from_the_top_with_a_comfortable_measure(
         prompt = app.query_one(".user-message")
         # Short threads start under the masthead instead of sinking to the bottom.
         assert prompt.region.y <= chat.region.y + 1
-        # The prompt band carries its time on the same padded row; no "You" heading.
-        assert prompt.query_one(".timestamp").region.y == prompt.region.y + 1
+        # The right-aligned bubble carries its time at the top; no "You" heading.
+        timestamp = prompt.query_one(".timestamp")
+        assert timestamp.region.y == prompt.region.y
+        assert timestamp.styles.text_align == "right"
         assert "You" not in [str(label.content) for label in prompt.query(Label)]
+        row = app.query_one(".user-row")
+        assert prompt.region.right >= row.region.right - 2
+        assert prompt.region.width <= 72
+        rail = prompt.query_one(".user-rail", Static)
+        assert rail.styles.background == Color.parse(app.current_theme.secondary)
+        assert rail.region.height == prompt.region.height
         # Answers have no "◆ Aria" row above them when a prompt precedes them.
         answer = app.query_one(TurnAnswer)
         assert not answer.query_one(".turn-heading").display
-        prompt_text = prompt.query_one(".prompt-text")
-        assert answer.answer.region.x > prompt_text.region.x
         # Prose wraps at a readable width even on a wide terminal.
         paragraph = answer.answer.query_one("MarkdownParagraph")
         assert paragraph.region.width <= 80
@@ -738,8 +822,6 @@ async def test_session_panel_prefers_served_context_window(
 async def test_finished_background_job_is_announced_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from aria.core.jobs import Job
-
     store, user, conversation, engine = _fixtures()
     running = [Job("crawl-arxiv", "python crawl.py", True, None, "")]
     done = [Job("crawl-arxiv", "python crawl.py", False, None, "")]
@@ -842,7 +924,9 @@ async def test_narrow_terminal_keeps_title_hints_and_placeholder(theme: Theme) -
         assert app.query_one("#thread-title").region.width >= 10
         hints = str(app.query_one("#hints", Static).content)
         assert "^K Commands" in hints and "^B Threads" in hints
+        assert "? Help" in hints
         assert "^N New" not in hints and "^J Evidence" not in hints
+        assert "^T Theme" not in hints
         assert app.query_one("#hints").region.right <= 52
         assert app.query_one("#hints").region.bottom == 20
         chat = app.query_one("#chat").region
@@ -851,7 +935,7 @@ async def test_narrow_terminal_keeps_title_hints_and_placeholder(theme: Theme) -
         assert app.query_one("#send").region.height == 1 and prompt.has_focus
 
 
-@pytest.mark.parametrize("theme", [NOTEBOOK_DARK, NOTEBOOK_LIGHT], ids=lambda t: t.name)
+@pytest.mark.parametrize("theme", THEMES.values(), ids=lambda t: t.name)
 def test_notebook_palette_contrast(theme: Theme) -> None:
     colors = theme.to_color_system().generate()
 
@@ -877,6 +961,65 @@ def test_notebook_palette_contrast(theme: Theme) -> None:
         ):
             low, high = sorted((luminance(surface), luminance(foreground)))
             assert (high + 0.05) / (low + 0.05) >= minimum, (foreground, surface)
+
+
+def test_theme_choices_match_the_registry() -> None:
+    choices = {name for name, _, _ in THEME_CHOICES if name != "system"}
+    assert choices == set(THEMES)
+    assert DEFAULT_THEME in THEMES
+
+
+async def test_theme_picker_previews_restores_and_applies() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        assert app.theme == DEFAULT_THEME
+
+        app.action_choose_theme()
+        await pilot.pause()
+        assert isinstance(app.screen, ThemePicker)
+        options = app.screen.query_one("#theme-options", OptionList)
+        assert options.option_count == len(THEMES) + 1
+
+        await pilot.press("down")
+        await pilot.pause()
+        assert app.theme == "aria-paper"
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, ThemePicker)
+        assert app.theme == DEFAULT_THEME
+
+        app.action_choose_theme()
+        await pilot.pause()
+        await pilot.press("down", "enter")
+        await pilot.pause()
+        assert not isinstance(app.screen, ThemePicker)
+        assert app.theme == "aria-paper"
+
+
+async def test_help_overlay_lists_keys_and_restores_focus() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(52, 20)) as pilot:
+        await pilot.pause()
+        await pilot.press("f1")
+        await pilot.pause()
+        assert isinstance(app.screen, HelpScreen)
+        keys = [
+            str(label.content)
+            for label in app.screen.query(Label)
+            if label.has_class("help-key")
+        ]
+        assert "^T" in keys and "^J" in keys
+        assert "Shift+Enter" not in keys
+        assert app.screen.query_one("#help-dialog").region.width <= app.size.width
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.query_one("#prompt", Input).has_focus
 
 
 async def test_prompt_cursor_is_hidden_while_the_placeholder_is_shown() -> None:
@@ -1034,6 +1177,47 @@ async def test_hints_offer_evidence_and_activity_only_when_present(
         await pilot.pause()
         hints = str(app.query_one("#hints", Static).content)
         assert "^J Evidence" in hints and "^O Activity" in hints
+        assert "^T Theme" in hints and "? Help" in hints
+
+
+async def test_hints_expand_after_resize() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        hints = str(app.query_one("#hints", Static).content)
+        assert "^K Commands" in hints and "^B Threads" in hints
+        assert "^T Theme" not in hints
+
+        await pilot.resize_terminal(160, 45)
+        await asyncio.sleep(0.2)
+        await pilot.pause()
+        hints = str(app.query_one("#hints", Static).content)
+        assert "^N New" in hints and "^T Theme" in hints and "? Help" in hints
+
+
+async def test_capability_snapshot_failure_is_contained(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+
+    async def explode(_: ConversationEngine) -> dict[str, list[Capability]]:
+        raise RuntimeError("capability probe exploded")
+
+    monkeypatch.setattr("aria.tui.capabilities.snapshot_capabilities", explode)
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        app.action_capabilities()
+        await asyncio.sleep(0.05)
+        await pilot.pause()
+        dialog = app.screen.query_one("#capabilities-dialog")
+        assert "Could not read capabilities" in str(
+            dialog.query_one(".capability-detail", Label).content
+        )
+        assert app.is_running
 
 
 async def test_capability_dialog_sizes_to_its_content(

@@ -57,6 +57,7 @@ from aria.core.store.store import (
     UserRecord,
 )
 from aria.tui.capabilities import CapabilitiesScreen
+from aria.tui.overlays import HelpScreen, ThemePicker
 from aria.tui.session import (
     SessionPanel,
     attention_count,
@@ -64,8 +65,8 @@ from aria.tui.session import (
     job_rows,
     tool_rows,
 )
-from aria.tui.theme import NOTEBOOK_CSS, NOTEBOOK_DARK, NOTEBOOK_LIGHT
-from aria.tui.transcript import EvidenceScreen, TurnAnswer
+from aria.tui.theme import DEFAULT_THEME, NOTEBOOK_CSS, THEMES
+from aria.tui.transcript import EvidenceScreen, TurnAnswer, UserPrompt
 
 _STARTERS = (
     ("Research", "Write a cited brief", "Research this and cite the key claims: "),
@@ -155,6 +156,9 @@ class AriaTUI(App[None]):
         Binding("ctrl+j", "inspect_evidence", "Evidence", key_display="^J"),
         Binding("ctrl+o", "toggle_activity", "Activity", key_display="^O"),
         Binding("ctrl+n", "new_thread", "New", key_display="^N"),
+        Binding("ctrl+t", "choose_theme", "Theme", key_display="^T"),
+        Binding("f1", "help", "Help", key_display="?"),
+        Binding("f2", "capabilities", "Capabilities", show=False),
         Binding("ctrl+q", "quit", "Quit", show=False),
         Binding("ctrl+w", "show_jobs", "Jobs", show=False),
         Binding("ctrl+c", "cancel_turn", "Cancel", key_display="^C", priority=True),
@@ -181,9 +185,9 @@ class AriaTUI(App[None]):
         remote: bool = False,
     ) -> None:
         super().__init__()
-        self.register_theme(NOTEBOOK_DARK)
-        self.register_theme(NOTEBOOK_LIGHT)
-        self.theme = NOTEBOOK_DARK.name
+        for theme in THEMES.values():
+            self.register_theme(theme)
+        self.theme = DEFAULT_THEME
         self.engine = engine
         self.store = store
         self.user = user
@@ -200,6 +204,7 @@ class AriaTUI(App[None]):
         self._capabilities: dict[str, list[Capability]] = {}
         self._prompt_tokens: int | None = None
         self._ui_state = "idle"
+        self._hint_timer: Timer | None = None
 
     @property
     def _notebook(self) -> Screen:
@@ -242,6 +247,7 @@ class AriaTUI(App[None]):
                             yield ActivityPulse(id="activity-pulse", markup=False)
                             yield Static("", id="status", markup=False)
                         with Horizontal(id="prompt-frame"):
+                            yield Static("", id="prompt-rail")
                             yield Label("›", id="prompt-mark")
                             yield PromptInput(
                                 placeholder=_IDLE_PLACEHOLDER,
@@ -268,6 +274,7 @@ class AriaTUI(App[None]):
         await self._refresh_jobs()
         self._update_send_button()
         self._update_hints()
+        self.call_after_refresh(self._update_hints)
         self.run_worker(self._refresh_capabilities(), exclusive=True, group="session")
 
     def on_resize(self, event: events.Resize) -> None:
@@ -279,7 +286,16 @@ class AriaTUI(App[None]):
         ):
             self._notebook.query_one("#sidebar", Vertical).add_class("-open")
         self._set_state(self._model_state())
+        if self._hint_timer is not None:
+            self._hint_timer.stop()
+        self._hint_timer = self.set_timer(0.05, self._finish_hint_refresh)
+
+    def _finish_hint_refresh(self) -> None:
+        self._hint_timer = None
         self._update_hints()
+        # A timer can fire before the resized layout has settled under load.
+        # Re-run once after the next paint so the hint bar sees its final width.
+        self.call_after_refresh(self._update_hints)
 
     def _apply_layout(self, width: int) -> None:
         compact = width < _COMPACT_WIDTH
@@ -318,6 +334,10 @@ class AriaTUI(App[None]):
         yield SystemCommand(
             "Activity", "Expand or fold tool steps", self.action_toggle_activity
         )
+        yield SystemCommand(
+            "Theme", "Preview and choose a color theme", self.action_choose_theme
+        )
+        yield SystemCommand("Keys", "Show the keyboard reference", self.action_help)
         yield SystemCommand(
             "Background jobs",
             "See what Aria left running",
@@ -391,14 +411,18 @@ class AriaTUI(App[None]):
         return bool(transcript.children)
 
     async def _load_transcript(self) -> None:
-        chat = self._notebook.query_one("#chat", VerticalScroll)
-        chat.anchor(False)
-        if await self._add_history():
-            chat.anchor()
-        else:
-            chat.scroll_home(animate=False)
-            await self._add_welcome()
-        self._show_context()
+        try:
+            chat = self._notebook.query_one("#chat", VerticalScroll)
+            chat.anchor(False)
+            if await self._add_history():
+                chat.anchor()
+            else:
+                chat.scroll_home(animate=False)
+                await self._add_welcome()
+            self._show_context()
+        except Exception:
+            logger.opt(exception=True).warning("transcript load failed")
+            self._set_status("Could not load this thread", error=True)
 
     async def _add_welcome(self) -> None:
         starters = [
@@ -445,11 +469,7 @@ class AriaTUI(App[None]):
 
     async def _add_prompt(self, text: str, created_at: str | None = None) -> None:
         await self._notebook.query_one("#transcript", Vertical).mount(
-            Horizontal(
-                Static(text, classes="prompt-text", markup=False),
-                Label(self._clock(created_at), classes="timestamp"),
-                classes="message user-message",
-            )
+            UserPrompt(text, self._clock(created_at))
         )
 
     @staticmethod
@@ -460,21 +480,39 @@ class AriaTUI(App[None]):
         cancelled: bool = False,
         partial: str | None = None,
     ) -> None:
-        await answer.finish_answer(
-            answer.answer.source if partial is None else partial, interrupted=True
-        )
+        """Best-effort error rendering; an unmounted turn must not crash the app."""
+        try:
+            source = answer.answer.source
+        except Exception:
+            logger.opt(exception=True).warning("could not read partial answer")
+            source = ""
+        try:
+            await answer.finish_answer(
+                source if partial is None else partial, interrupted=True
+            )
+        except Exception:
+            logger.opt(exception=True).warning("could not finish errored answer")
         text = "Turn cancelled" if cancelled else f"Turn failed · {error}"
-        if answer.answer.source:
+        if source:
             text += " · Partial answer kept"
-        await answer.mount(Static(f"✗  {text}", classes="event error", markup=False))
+        try:
+            await answer.mount(
+                Static(f"✗  {text}", classes="event error", markup=False)
+            )
+        except Exception:
+            logger.opt(exception=True).warning("could not mount turn error")
 
     def _set_status(self, text: str = "", *, error: bool = False) -> None:
-        status = self._notebook.query_one("#status", Static)
+        try:
+            status = self._notebook.query_one("#status", Static)
+            pulse = self._notebook.query_one(ActivityPulse)
+        except NoMatches:
+            return
         if status.content != text:
             status.update(text, layout=False)
         status.set_class(error, "-error")
         busy = self._can_cancel() and not error
-        self._notebook.query_one(ActivityPulse).set_running(busy)
+        pulse.set_running(busy)
         state = "error" if error else "busy" if busy else "idle"
         if state != self._ui_state:
             self._set_state(state)
@@ -506,29 +544,97 @@ class AriaTUI(App[None]):
             any(answer.activity.display for answer in answers),
         )
 
-    def _hint(self, action: str) -> str | None:
+    def _hint_parts(self, action: str) -> tuple[str, str] | None:
         """Key display and label from the live binding table."""
         binding = self._BINDING_INDEX.get(action)
         if binding is None:
             return None
-        return f"{binding.key_display or binding.key} {binding.description or action}"
+        return (
+            binding.key_display or binding.key,
+            binding.description or action,
+        )
 
-    def _hints_content(self) -> str:
-        narrow = self._notebook.has_class("-narrow")
-        actions: list[str] = []
-        if self._can_cancel():
-            actions.append("cancel_turn")
-        actions.extend(("command_palette", "toggle_sidebar"))
-        if not narrow:
-            actions.append("new_thread")
+    def _hints_content(self) -> Content:
+        """Fit hints by priority, then show them in reading order.
+
+        The footer is allowed to grow and shrink with the terminal; no hint is
+        ever clipped mid-word. Evidence and activity only appear when the
+        current thread can act on them.
+        """
+        try:
+            hints = self._notebook.query_one("#hints", Static)
+        except NoMatches:
+            return Content("")
+        available = hints.size.width - 4
+        if available <= 0:
+            available = self.size.width - 4
+
         has_evidence, has_activity = self._thread_signals()
-        if not narrow and has_evidence:
-            actions.append("inspect_evidence")
-        if not narrow and has_activity:
-            actions.append("toggle_activity")
-        return "   ".join(hint for action in actions if (hint := self._hint(action)))
+        candidates: list[tuple[int, str, int]] = []
+        if self._can_cancel():
+            candidates.append((0, "cancel_turn", 0))
+        candidates.extend(
+            (
+                (1, "command_palette", 0),
+                (2, "toggle_sidebar", 0),
+                (3, "help", 0),
+            )
+        )
+        if has_evidence:
+            candidates.append((4, "inspect_evidence", 0))
+        if has_activity:
+            candidates.append((5, "toggle_activity", 0))
+        candidates.extend(
+            (
+                (6, "new_thread", 64),
+                (7, "choose_theme", 72),
+            )
+        )
+
+        selected: set[str] = set()
+        used = 0
+        for _, action, minimum in sorted(candidates):
+            parts = self._hint_parts(action)
+            if parts is None:
+                continue
+            key, label = parts
+            cost = len(key) + 1 + len(label) + (3 if selected else 0)
+            if available >= minimum and used + cost <= available:
+                selected.add(action)
+                used += cost
+
+        display_order = (
+            "cancel_turn",
+            "command_palette",
+            "toggle_sidebar",
+            "inspect_evidence",
+            "toggle_activity",
+            "new_thread",
+            "choose_theme",
+            "help",
+        )
+        content: list[tuple[str, str] | str] = []
+        for action in display_order:
+            if action not in selected:
+                continue
+            parts = self._hint_parts(action)
+            if parts is None:
+                continue
+            if content:
+                content.append("   ")
+            key, label = parts
+            content.extend(
+                (
+                    (key, "$primary"),
+                    (" ", "$text-muted"),
+                    (label, "$text-muted"),
+                )
+            )
+        return Content.assemble(*content) if content else Content("")
 
     def _update_hints(self) -> None:
+        if not self.screen_stack:
+            return
         try:
             hints = self._notebook.query_one("#hints", Static)
         except NoMatches:
@@ -556,6 +662,12 @@ class AriaTUI(App[None]):
         label.tooltip = title
 
     async def _refresh_threads(self) -> None:
+        try:
+            await self._reload_threads()
+        except Exception:
+            logger.opt(exception=True).warning("thread list refresh failed")
+
+    async def _reload_threads(self) -> None:
         list_view = self._notebook.query_one("#threads", ListView)
         conversations = await asyncio.to_thread(
             self.store.list_conversations, self.user.id, limit=30
@@ -666,21 +778,27 @@ class AriaTUI(App[None]):
     async def _refresh_capabilities(self) -> None:
         try:
             self._capabilities = await snapshot_capabilities(self.engine)
+            # The snapshot can land after the app started closing.
+            panels = self._notebook.query(SessionPanel)
+            if not panels:
+                return
+            await panels.first().show_tools(tool_rows(self._capabilities))
+            self._set_state(self._model_state())
         except Exception:
-            logger.opt(exception=True).warning("capability snapshot failed")
-            return
-        # The snapshot can land after the app started closing.
-        panels = self._notebook.query(SessionPanel)
-        if not panels:
-            return
-        await panels.first().show_tools(tool_rows(self._capabilities))
-        self._set_state(self._model_state())
+            logger.opt(exception=True).warning("capability refresh failed")
 
     def _show_context(self) -> None:
         window = get_state().served_context_window() if self._model else None
         self._session().show_context(context_meter(self._prompt_tokens, window))
 
     async def _refresh_jobs(self) -> list[Job]:
+        try:
+            return await self._refresh_jobs_from_disk()
+        except Exception:
+            logger.opt(exception=True).warning("background job refresh failed")
+            return []
+
+    async def _refresh_jobs_from_disk(self) -> list[Job]:
         jobs = await asyncio.to_thread(list_jobs)
         running = {job.name for job in jobs if job.running}
         for name in sorted(self._running_jobs - running):
@@ -817,7 +935,7 @@ class AriaTUI(App[None]):
             await self.action_quit()
             return
         if command == "/help":
-            self.action_command_palette()
+            self.action_help()
             return
         if command == "/new":
             await self.action_new_thread()
@@ -827,6 +945,12 @@ class AriaTUI(App[None]):
             return
         if command in {"/jobs", "/tasks"}:
             await self.action_show_jobs()
+            return
+        if command == "/theme":
+            self.action_choose_theme()
+            return
+        if command in {"/keys", "/shortcuts"}:
+            self.action_help()
             return
         self._set_status(f"unknown command: {command}")
 
@@ -861,16 +985,19 @@ class AriaTUI(App[None]):
         finally:
             self._active_answer = None
             self._turn_task = None
-            if self._ui_state == "busy":
-                self._set_status()
-            self.refresh_bindings()
-            self._update_send_button()
-            self._update_hints()
-            self._notebook.query_one("#new-reply", Button).display = False
-            await self._refresh_jobs()
-            self.run_worker(
-                self._refresh_capabilities(), exclusive=True, group="session"
-            )
+            try:
+                if self._ui_state == "busy":
+                    self._set_status()
+                self.refresh_bindings()
+                self._update_send_button()
+                self._update_hints()
+                self._notebook.query_one("#new-reply", Button).display = False
+                await self._refresh_jobs()
+                self.run_worker(
+                    self._refresh_capabilities(), exclusive=True, group="session"
+                )
+            except Exception:
+                logger.opt(exception=True).warning("turn cleanup failed")
 
     async def _handle_event(self, event: TurnEvent, answer: TurnAnswer) -> None:
         activity_was_visible = answer.activity.display
@@ -1013,6 +1140,20 @@ class AriaTUI(App[None]):
         else:
             sidebar.add_class("-hidden")
             self.action_close_threads()
+
+    def action_choose_theme(self) -> None:
+        if self.screen is self._notebook:
+            self.push_screen(ThemePicker(self.theme))
+
+    def action_help(self) -> None:
+        if self.screen is self._notebook:
+            self.push_screen(HelpScreen())
+
+    async def on_key(self, event: events.Key) -> None:
+        if event.character == "?" and not isinstance(self.focused, Input):
+            event.prevent_default()
+            event.stop()
+            self.action_help()
 
     def action_scroll_chat(self, direction: int) -> None:
         chat = self._notebook.query_one("#chat", VerticalScroll)
