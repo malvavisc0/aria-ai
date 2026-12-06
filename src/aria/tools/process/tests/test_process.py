@@ -14,6 +14,7 @@ from aria.tools.process.state import (
     _LOG_DIR,
     _STATE_FILE,
     _TOMBSTONE_SECONDS,
+    _cancel_timeout,
     _cleanup_logs,
     _load_processes,
     _save_processes,
@@ -38,6 +39,8 @@ def clean_processes():
             except Exception:
                 pass
         _cleanup_logs(name)
+        # A resumed auto-kill timer must not fire into the next test.
+        _cancel_timeout(name)
     # Clear state file
     _save_processes({})
 
@@ -597,3 +600,91 @@ class TestRestartShellOverride:
         result = process("test", action="restart", name="job", use_shell=False)
         assert json.loads(result)["status"] == "success"
         assert _load_processes()["job"]["use_shell"] is False
+
+
+class TestTimeoutTimerOwnership:
+    """Auto-kill timers only reap the pid they were armed for."""
+
+    def test_timer_does_not_reap_restarted_process(self):
+        """A timer armed for the old pid must not drop a same-name restart.
+
+        The timer re-reads state under the lock and drops the entry only
+        while its pid still matches; a restarted process (new pid, same
+        name) survives the stale timer.
+        """
+        first = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        second = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            from aria.tools.process.state import _schedule_timeout
+
+            _save_processes(
+                {
+                    "raced": {
+                        "pid": first.pid,
+                        "command": "sleeper",
+                        "started_at": "2026-12-03T00:00:00+00:00",
+                    }
+                }
+            )
+            _schedule_timeout("raced", first.pid, 1)
+
+            # Restart under the same name before the timer fires.
+            _save_processes(
+                {
+                    "raced": {
+                        "pid": second.pid,
+                        "command": "sleeper",
+                        "started_at": "2026-12-03T00:00:00+00:00",
+                    }
+                }
+            )
+            time.sleep(1.5)
+
+            entries = _load_processes()
+            assert "raced" in entries
+            assert entries["raced"]["pid"] == second.pid
+        finally:
+            first.terminate()
+            second.terminate()
+            first.wait()
+            second.wait()
+            _cancel_timeout("raced")
+            _save_processes({})
+
+    def test_expired_timeout_reaps_only_matching_pid(self):
+        """_reap_if_owned leaves a same-name entry with a different pid alone."""
+        from aria.tools.process.state import _reap_if_owned
+
+        live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            _save_processes(
+                {
+                    "zombie": {
+                        "pid": 999999998,  # Never the live pid.
+                        "command": "sleeper",
+                        "timeout": 1,
+                        "started_at": "2026-12-01T00:00:00+00:00",
+                    }
+                }
+            )
+            # A timer armed for pid 999999998 fires after a restart under
+            # the same name installed a new pid.
+            _save_processes(
+                {
+                    "zombie": {
+                        "pid": live.pid,
+                        "command": "sleeper",
+                        "started_at": "2026-12-03T00:00:00+00:00",
+                    }
+                }
+            )
+            assert _reap_if_owned("zombie", 999999998) is False
+
+            entries = _load_processes()
+            assert "zombie" in entries
+            assert entries["zombie"]["pid"] == live.pid
+        finally:
+            live.terminate()
+            live.wait()
+            _cancel_timeout("zombie")
+            _save_processes({})

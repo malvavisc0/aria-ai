@@ -501,12 +501,12 @@ class EvidenceScreen(ModalScreen[None]):
                 if not await asyncio.to_thread(path.is_file):
                     raise FileNotFoundError(address)
             except (OSError, RuntimeError):
-                self._show_address("This file is no longer available.")
+                self._show_address("This file is no longer available on disk.")
                 return
             # Do not dispatch scripts or executables to the platform file opener.
             if path.suffix.lower() not in _PREVIEW_SUFFIXES:
                 self._show_address(
-                    "No preview for this file type. Press C to copy its path."
+                    "This file type has no preview. Press C to copy its path."
                 )
                 return
             try:

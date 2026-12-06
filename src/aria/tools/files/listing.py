@@ -13,6 +13,7 @@ from aria.tools.files._internals import (
 )
 from aria.tools.files._responses import _err, _ok
 from aria.tools.files.decorators import with_file_operation_error_handling
+from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 
 
 def _build_directory_tree(
@@ -82,14 +83,21 @@ def _count_tree_items(tree: dict[str, Any]) -> tuple[int, int]:
 def _resolve_listing_path(path_value: str) -> tuple[Path | None, str | None]:
     """Return (path, None) on success or (None, error_response) on failure."""
     try:
-        resolved = _secure_resolve_dir(path_value)
-        if not resolved.exists():
-            resolved = _secure_resolve_path(path_value, check_exists=False)
+        # Resolve as a file first: _secure_resolve_dir rejects plain files,
+        # which used to turn every list_files(path=<file>) into an error
+        # before the single-file branch below could run.
+        resolved = _secure_resolve_path(path_value)
         if not resolved.exists():
             return None, "Path does not exist"
         return resolved, None
-    except Exception as exc:
-        return None, str(exc)
+    except (FileOperationError, FileSecurityError, OSError) as exc:
+        try:
+            resolved_dir = _secure_resolve_dir(path_value)
+        except (FileOperationError, FileSecurityError, OSError):
+            return None, str(exc)
+        if not resolved_dir.exists():
+            return None, "Path does not exist"
+        return resolved_dir, None
 
 
 def _single_file_response(path_value: str) -> dict[str, Any]:
@@ -136,13 +144,20 @@ def _flat_listing(
         else list(resolved_path.glob(pattern_value))
     )
     files = []
+    file_matches = 0
     for match in matches:
         if not match.is_file():
             continue
-        files.append(_relative_or_absolute(match, resolved_path))
-        if len(files) >= max_results_value:
+        file_matches += 1
+        # Count one file beyond the cap before stopping: the cut is only
+        # real when more files matched than were returned, and breaking
+        # exactly at the cap would report truncated=False.
+        if file_matches > max_results_value:
             break
-    return files, len(matches) > max_results_value
+        files.append(_relative_or_absolute(match, resolved_path))
+    # The cap applies to files; directories never count toward it, so a
+    # cut can only happen when more files matched than were returned.
+    return files, file_matches > len(files)
 
 
 def _normalize_list_params(

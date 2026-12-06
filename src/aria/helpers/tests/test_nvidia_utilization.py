@@ -528,3 +528,45 @@ class TestArchitectureAwareKvEstimation:
         # Heuristic fallback: kv = 5000 × 4 × 0.5 = 10000
         # raw = 5000 + 10000 + 1536 + cudagraph≈3807 + 1024 = 21367 → util ≈ 0.77
         assert 0.70 <= result <= 0.83
+
+
+class TestClampToFreeVram:
+    """The clamp must bound by free VRAM, not by the MIN_UTILIZATION floor.
+
+    With other CUDA processes holding most of the card, ``min_util ×
+    total`` can exceed free VRAM — honoring the floor there would
+    guarantee the OOM the clamp exists to prevent.
+    """
+
+    def test_utilization_within_free_vram_passes_through(self):
+        from aria.helpers.vram_estimation import _clamp_to_free_vram
+
+        # 0.50 × 24576 = 12288 ≤ (20000 - 256): unchanged.
+        assert _clamp_to_free_vram(0.50, 24576, 20000, min_util=0.50) == 0.50
+
+    def test_floor_below_safe_bound_clamps_to_safe(self):
+        from aria.helpers.vram_estimation import _clamp_to_free_vram
+
+        # free=2000 → safe=(2000-256)/24576≈0.07; the 0.50 floor would
+        # reserve 12288 MiB that do not exist. The safe bound wins.
+        assert _clamp_to_free_vram(0.90, 24576, 2000, min_util=0.50) == 0.07
+
+    def test_floor_above_safe_bound_still_honored(self):
+        from aria.helpers.vram_estimation import _clamp_to_free_vram
+
+        # free=15000 → safe≈0.60; floor 0.50 < safe, so 0.90 → 0.60.
+        assert _clamp_to_free_vram(0.90, 24576, 15000, min_util=0.50) == 0.60
+
+    def test_tiny_free_vram_clamps_to_zero_not_negative(self):
+        from aria.helpers.vram_estimation import _clamp_to_free_vram
+
+        # free=100 < margin=256 → safe is negative; must never return
+        # a negative utilization.
+        assert _clamp_to_free_vram(0.90, 24576, 100, min_util=0.50) == 0.0
+
+    def test_zero_free_vram_passes_through(self):
+        from aria.helpers.vram_estimation import _clamp_to_free_vram
+
+        # No free-VRAM reading means "unknown", not "empty card" — the
+        # original value is kept.
+        assert _clamp_to_free_vram(0.90, 24576, 0, min_util=0.50) == 0.90

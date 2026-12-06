@@ -72,14 +72,29 @@ def _count_lines_efficiently(file_path: Path) -> int:
 
     count = 0
     last_byte = b""
+    carry = b""
     try:
         with open(file_path, "rb") as f:
             for chunk in iter(lambda: f.read(8192), b""):
-                count += chunk.count(b"\n")
+                # Universal-newline counting: \r\n, \r, and \n all split
+                # lines in text-mode iteration, so the counter must agree
+                # or old-Mac-style files report fewer lines than reads
+                # can ever return. A \r at a chunk boundary is carried
+                # into the next one so a split \r\n pair is not counted
+                # as two line breaks.
+                data = carry + chunk
+                carry = b"\r" if data.endswith(b"\r") else b""
+                pairs = data.count(b"\r\n")
+                # Lone \r (not part of a pair, not the deferred one).
+                lone_cr = data.count(b"\r") - pairs - len(carry)
+                count += data.count(b"\n") + lone_cr
                 last_byte = chunk[-1:]
+        # A deferred trailing \r still terminates the final line.
+        if carry:
+            count += 1
         # If the file is non-empty and doesn't end with a newline,
         # there is one more line that was not counted.
-        if last_byte and last_byte != b"\n":
+        if last_byte and last_byte not in (b"\n", b"\r"):
             count += 1
         return count
     except OSError as exc:
@@ -108,7 +123,27 @@ def read_file(
     """
     offset_value = 0 if offset is None else offset
     length_value = 0 if length is None else length
-    max_lines_value = 200 if max_lines is None else max_lines
+    # Cap at the advertised maximum so a model-supplied value cannot read
+    # the whole file in one call, defeating chunked reading.
+    max_lines_value = max(1, min(200 if max_lines is None else max_lines, 200))
+
+    if offset_value < 0:
+        return _err(
+            tool="read_file",
+            reason=reason,
+            message=(
+                f"offset must be >= 0 (got {offset_value}); "
+                "line offsets are 0-indexed from the start of the file"
+            ),
+            file_name=file_name,
+        )
+    if length_value < 0:
+        return _err(
+            tool="read_file",
+            reason=reason,
+            message=f"length must be >= 0 (got {length_value}); 0 reads to the max",
+            file_name=file_name,
+        )
 
     logger.info(
         f"Reading file: {file_name} (offset={offset_value}, length={length_value})"

@@ -1,6 +1,7 @@
 """Filename and content search."""
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -36,9 +37,12 @@ def _search_names(
             matches.append(str(file_path.relative_to(resolved_path)))
         except ValueError:
             continue
-        if len(matches) >= max_results:
+        if len(matches) > max_results:
             break
-    return matches, len(matches) >= max_results
+    # One extra result decides between "exactly N, complete" and
+    # "N and more exist".
+    truncated = len(matches) > max_results
+    return matches[:max_results], truncated
 
 
 def _match_line(
@@ -53,20 +57,31 @@ def _match_line(
     start = max(0, line_num - context_lines)
     end = min(len(lines), line_num + context_lines + 1)
     return {
+        # 1-indexed like grep output for reading; edit_file is 0-indexed.
         "line_number": line_num + 1,
+        "edit_offset": line_num,
         "line_content": lines[line_num].rstrip("\n\r"),
         "context_before": [lines[i].rstrip("\n\r") for i in range(start, line_num)],
         "context_after": [lines[i].rstrip("\n\r") for i in range(line_num + 1, end)],
     }
 
 
-def _iter_candidate_files(resolved_path: Path, file_pattern: str, recursive: bool):
-    """Yield candidate files under size limit matching ``file_pattern``."""
-    paths = (
-        resolved_path.rglob(file_pattern)
-        if recursive
-        else resolved_path.glob(file_pattern)
-    )
+def _iter_candidate_files(
+    resolved_path: Path, file_pattern: str, recursive: bool
+) -> "Iterator[Path]":
+    """Yield candidate files under size limit matching ``file_pattern``.
+
+    With ``recursive=False`` the pattern is matched against direct
+    children only: a pattern like ``**/*`` embeds recursion, so its
+    ``**/`` prefix is stripped to honor the non-recursive request.
+    """
+    if not recursive:
+        pattern = file_pattern
+        while pattern.startswith("**/"):
+            pattern = pattern[len("**/") :]
+        paths = resolved_path.glob(pattern)
+    else:
+        paths = resolved_path.rglob(file_pattern)
     for file_path in paths:
         if not file_path.is_file():
             continue
@@ -108,8 +123,10 @@ def _search_content(
     """Search file contents matching ``regex`` under ``resolved_path``."""
     matches: list[dict[str, Any]] = []
     files_searched = 0
+    files_capped = False
     for file_path in _iter_candidate_files(resolved_path, file_pattern, recursive):
         if files_searched >= MAX_FILES_SEARCH:
+            files_capped = True
             break
         files_searched += 1
         lines = _read_lines(file_path)
@@ -117,16 +134,16 @@ def _search_content(
             continue
         rel_path = str(file_path.relative_to(resolved_path))
         for line_num in range(len(lines)):
-            if len(matches) >= max_results:
+            if len(matches) > max_results:
                 break
             hit = _match_line(lines, regex, line_num, context_lines)
             if hit is not None:
                 matches.append({"file": rel_path, **hit})
-        if len(matches) >= max_results:
+        if len(matches) > max_results:
             break
 
-    truncated = len(matches) >= max_results or files_searched >= MAX_FILES_SEARCH
-    return matches, files_searched, truncated
+    truncated = len(matches) > max_results or files_capped
+    return matches[:max_results], files_searched, truncated
 
 
 def _prepare_search(

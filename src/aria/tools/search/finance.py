@@ -29,8 +29,10 @@ class YFinanceDataError(YFinanceError):
     """Exception for data retrieval errors."""
 
 
-# Valid ticker symbol pattern (letters, numbers, dots, hyphens)
-TICKER_PATTERN = re.compile(r"^[A-Z0-9.-]{1,10}$")
+# Valid ticker symbol pattern (letters, numbers, dots, hyphens).
+# Yahoo supports exchange-suffixed symbols (RELIANCE.NS) and long crypto
+# pairs (1000SATS-USD), both of which exceed the classic 4-letter form.
+TICKER_PATTERN = re.compile(r"^[A-Z0-9.\-=]{1,15}$")
 
 # Common quote currencies for crypto pairs where users often omit the dash.
 # Examples:
@@ -44,6 +46,31 @@ _CRYPTO_QUOTE_CURRENCIES = {
     "CHF",
     "AUD",
     "CAD",
+}
+
+# Currencies and metals quoted as FX pairs on Yahoo (EURUSD=X / XAUUSD=X)
+# rather than dash pairs.
+_FX_BASES = {
+    "USD",
+    "EUR",
+    "GBP",
+    "JPY",
+    "CHF",
+    "AUD",
+    "CAD",
+    "NZD",
+    "CNH",
+    "CNY",
+    "SEK",
+    "NOK",
+    "DKK",
+    "MXN",
+    "INR",
+    "ZAR",
+    "XAU",
+    "XAG",
+    "XPT",
+    "XPD",
 }
 
 # News article limits
@@ -76,11 +103,10 @@ def fetch_current_stock_price(reason: Reason, ticker: str) -> str:
         info = _get_ticker_info(ticker_obj, ticker)
         logger.debug(f"Ticker info retrieved, keys: {list(info.keys())[:10]}")
 
-        # Try multiple price fields
-        current_price = (
-            info.get("regularMarketPrice")
-            or info.get("currentPrice")
-            or info.get("previousClose")
+        # Try multiple price fields; explicit None checks so a legitimate
+        # 0.0 price does not fall through to previousClose.
+        current_price = _first_present(
+            info, "regularMarketPrice", "currentPrice", "previousClose"
         )
 
         current_price = _finite_price(current_price)
@@ -97,14 +123,14 @@ def fetch_current_stock_price(reason: Reason, ticker: str) -> str:
             "currency": currency,
             "market_state": market_state,
             "timestamp": utc_timestamp(),
-            "previous_close": info.get("previousClose"),
+            "previous_close": _finite_price(info.get("previousClose")),
             "day_change": None,
             "day_change_percent": None,
         }
 
         # Calculate day change if possible
-        prev_close = info.get("previousClose")
-        if prev_close and current_price and prev_close != 0:
+        prev_close = _finite_price(info.get("previousClose"))
+        if prev_close is not None and current_price is not None and prev_close != 0:
             day_change = current_price - prev_close
             day_change_percent = (day_change / prev_close) * 100
             result.update(
@@ -198,8 +224,9 @@ def fetch_company_information(reason: Reason, ticker: str) -> str:
                 "eps_forward": info.get("forwardEps"),
             },
             "price_data": {
-                "current_price": info.get("regularMarketPrice")
-                or info.get("currentPrice"),
+                "current_price": _first_present(
+                    info, "regularMarketPrice", "currentPrice"
+                ),
                 "currency": info.get("currency", "USD"),
                 "fifty_two_week_low": info.get("fiftyTwoWeekLow"),
                 "fifty_two_week_high": info.get("fiftyTwoWeekHigh"),
@@ -242,7 +269,9 @@ def fetch_company_information(reason: Reason, ticker: str) -> str:
             f"Successfully fetched company info for {ticker}: "
             f"{company_info['basic_info'].get('name', 'Unknown')}"
         )
-        return tool_success_response(get_function_name(), reason, company_info)
+        return tool_success_response(
+            get_function_name(), reason, _drop_non_finite(company_info)
+        )
 
     except YFinanceValidationError as exc:
         logger.error(f"Validation error for {raw_ticker}: {exc}")
@@ -388,10 +417,40 @@ def _finite_price(value: Any) -> float | None:
     """
     if value is None:
         return None
-    numeric = float(value)
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return None
     if math.isnan(numeric) or math.isinf(numeric):
         return None
     return numeric
+
+
+def _drop_non_finite(value: Any) -> Any:
+    """Recursively replace NaN/inf floats with None inside *value*.
+
+    yfinance ``info`` dicts routinely carry NaN for metrics a ticker does
+    not report; any single one escaping into the payload makes
+    ``safe_json`` (``allow_nan=False``) fail the whole response.
+    """
+    if isinstance(value, dict):
+        return {k: _drop_non_finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_drop_non_finite(v) for v in value]
+    if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
+        return None
+    return value
+
+
+def _first_present(info: dict[str, Any], *keys: str) -> Any:
+    """Return the first value in *info* whose key exists with a value.
+
+    Unlike an ``or``-chain, ``0``/``0.0`` are treated as present.
+    """
+    for key in keys:
+        if key in info and info[key] is not None:
+            return info[key]
+    return None
 
 
 def _validate_ticker(ticker: Any) -> str:
@@ -435,14 +494,19 @@ def _normalize_ticker(ticker: str) -> str:
     if "/" in normalized:
         normalized = normalized.replace("/", "-")
 
-    # Crypto pairs are commonly entered without a dash.
-    # BTCUSD -> BTC-USD
-    if "-" not in normalized:
+    # Crypto pairs and FX pairs are commonly entered without a separator.
+    # BTCUSD -> BTC-USD, but EURUSD -> EURUSD=X (Yahoo's FX form);
+    # rewriting an FX pair to a dash pair would produce an unresolvable
+    # symbol.
+    if "-" not in normalized and not normalized.endswith("=X"):
         for quote in _CRYPTO_QUOTE_CURRENCIES:
             if normalized.endswith(quote) and len(normalized) > len(quote):
                 base = normalized[: -len(quote)]
                 if 2 <= len(base) <= 6:
-                    normalized = f"{base}-{quote}"
+                    if base in _FX_BASES:
+                        normalized = f"{normalized}=X"
+                    else:
+                        normalized = f"{base}-{quote}"
                 break
 
     return normalized

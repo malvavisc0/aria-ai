@@ -77,9 +77,16 @@ def _output_dir() -> Path:
     return d
 
 
+# Destinations being written right now. The exists()-check in
+# _unique_path cannot see a same-process concurrent conversion of the
+# same stem (both check before either writes), so in-flight paths are
+# also diverted to unique names.
+_inflight: set[Path] = set()
+
+
 def _unique_path(stem: str, ext: str = ".md") -> Path:
     dest = _output_dir() / f"{stem}{ext}"
-    if dest.exists():
+    if dest.exists() or dest in _inflight:
         dest = _output_dir() / f"{stem}_{uuid.uuid4().hex[:8]}{ext}"
     return dest
 
@@ -91,7 +98,11 @@ def _convert_markitdown(fp: Path, reason: str, *, note: str | None = None) -> st
 
         md = MarkItDown().convert(str(fp)).text_content or ""
         dest = _unique_path(fp.stem)
-        dest.write_text(md, encoding="utf-8")
+        _inflight.add(dest)
+        try:
+            dest.write_text(md, encoding="utf-8")
+        finally:
+            _inflight.discard(dest)
         lines = len(md.splitlines())
         meta: dict[str, Any] = {
             "lines": lines,
@@ -168,15 +179,19 @@ def _convert_docling(
         return _convert_markitdown(batch[0], reason)
     _warn_if_model_uncached()
     dest = _unique_path(batch[0].stem)
-    pages = max_pages if max_pages is not None else Pdf.vlm_max_pages
-    res = vlm_convert(
-        batch,
-        output_path=dest,
-        model_id=Pdf.vlm_model_id,
-        device=_docling_device(),
-        max_pages=pages,
-        timeout=Pdf.vlm_timeout_seconds,
-    )
+    _inflight.add(dest)
+    try:
+        pages = max_pages if max_pages is not None else Pdf.vlm_max_pages
+        res = vlm_convert(
+            batch,
+            output_path=dest,
+            model_id=Pdf.vlm_model_id,
+            device=_docling_device(),
+            max_pages=pages,
+            timeout=Pdf.vlm_timeout_seconds,
+        )
+    finally:
+        _inflight.discard(dest)
     if not res.get("ok"):
         if not explicit:
             logger.info(
@@ -272,13 +287,18 @@ async def convert(
             return _err(reason, "invalid_backend", f"unknown backend: {be}")
         if be == "markitdown":
             return await asyncio.to_thread(_convert_markitdown, fp, reason)
-        return await asyncio.to_thread(
-            _convert_docling,
-            fp,
-            reason,
-            explicit=(be == "granite-docling"),
-            max_pages=max_pages,
-        )
+        try:
+            return await asyncio.to_thread(
+                _convert_docling,
+                fp,
+                reason,
+                explicit=(be == "granite-docling"),
+                max_pages=max_pages,
+            )
+        except Exception as exc:
+            # Mirror the markitdown path: tool failures return a
+            # structured error, never a raw traceback (§7).
+            return _err(reason, "conversion_error", str(exc))
     return _err(reason, "unsupported", f"unsupported extension: {ext}")
 
 
@@ -327,7 +347,10 @@ async def extract(reason: Reason, action: str, file_name: str | list[str]) -> st
                 reason, "too_large", f"{fp.name} exceeds {Pdf.max_file_mb} MB limit"
             )
         batch.append(fp)
-    return await asyncio.to_thread(_convert_docling, batch, reason, explicit=True)
+    try:
+        return await asyncio.to_thread(_convert_docling, batch, reason, explicit=True)
+    except Exception as exc:
+        return _err(reason, "conversion_error", str(exc))
 
 
 @log_tool_call

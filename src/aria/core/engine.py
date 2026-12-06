@@ -52,6 +52,7 @@ from aria.core.streaming import StreamAccumulator, stream_agent_response
 from aria.core.title import maybe_title_thread
 from aria.core.tracing import trace_session
 from aria.llm.memory import BackgroundFlushMemory
+from aria.tools.identity import reset_current_user, set_current_user
 
 
 @dataclass
@@ -66,7 +67,6 @@ class ConversationEngine:
 
     def __init__(self, store: ConversationStore | None = None) -> None:
         self._store = store
-        self._owns_store = store is not None
         self._memories: dict[str, BackgroundFlushMemory] = {}
         self._mcp_registry: McpRegistry | None = None
         self._mcp_checked = False
@@ -130,7 +130,19 @@ class ConversationEngine:
         return _state.store
 
     async def run_turn(self, request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
-        """Execute one turn, yielding events and persisting the result."""
+        """Execute one turn, yielding events and persisting the result.
+
+        The requesting user is entered for the whole turn so user-scoped
+        tools (memory, reasoning) isolate their state per account.
+        """
+        user_token = set_current_user(request.user_id)
+        try:
+            async for event in self._run_turn(request):
+                yield event
+        finally:
+            reset_current_user(user_token)
+
+    async def _run_turn(self, request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
         workflow = _state.agents_workflow
         if workflow is None:
             raise AppStateNotInitializedError("Agent workflow is not initialized")
@@ -417,16 +429,18 @@ class ConversationEngine:
                 logger.bind(thread_id=thread_id).debug(
                     "Vector collection cleanup failed", exc_info=True
                 )
-        if self._store is not None:
-            await asyncio.to_thread(self._store.delete_conversation, thread_id)
+        await asyncio.to_thread(self.store.delete_conversation, thread_id)
 
     async def close(self) -> None:
-        """Drain memory flushes, close MCP sessions, dispose an owned store."""
+        """Drain memory flushes and close MCP sessions.
+
+        The store is never disposed here: every caller passes the shared
+        process-wide store (or relies on the runtime state fallback), and a
+        borrowed store must outlive the engine that used it.
+        """
         for memory in list(self._memories.values()):
             await drain_memory(memory)
         self._memories.clear()
         if self._mcp_registry is not None:
             await self._mcp_registry.close()
             self._mcp_registry = None
-        if self._owns_store and self._store is not None:
-            await asyncio.to_thread(self._store.dispose)

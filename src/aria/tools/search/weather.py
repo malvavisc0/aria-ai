@@ -50,11 +50,15 @@ _WEATHER_CODE_TEXT: dict[int, str] = {
 
 
 def _ok(reason: str, result: dict[str, Any]) -> str:
-    return tool_success_response(get_function_name(), reason, result)
+    # depth=2: report the tool function that called this helper, not the
+    # helper itself.
+    return tool_success_response(get_function_name(depth=2), reason, result)
 
 
 def _err(reason: str, message: str) -> str:
-    return tool_error_response(get_function_name(), reason, RuntimeError(message))
+    return tool_error_response(
+        get_function_name(depth=2), reason, RuntimeError(message)
+    )
 
 
 def _get_weather_text(code: int | None) -> str:

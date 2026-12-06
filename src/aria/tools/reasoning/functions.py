@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from aria.tools import Reason, safe_json, utc_timestamp
 from aria.tools.decorators import log_tool_call
+from aria.tools.identity import effective_agent_id
 
 from . import registry
 from .session import ReasoningSession
@@ -131,7 +132,7 @@ def reasoning(
     evidence: list[str] | None = None,
     confidence: float | None = None,
     on_step: int | None = None,
-    agent_id: str = _DEFAULT_AGENT_ID,
+    agent_id: str | None = None,
 ) -> str:
     """Structured reasoning: start → step → reflect → evaluate → end.
 
@@ -150,7 +151,7 @@ def reasoning(
             _err(
                 tool="reasoning",
                 reason=reason,
-                agent_id=agent_id,
+                agent_id=effective_agent_id(_DEFAULT_AGENT_ID),
                 session_id=None,
                 code="MISSING_ACTION",
                 message="The 'action' parameter is required.",
@@ -163,6 +164,7 @@ def reasoning(
         )
 
     action = action.lower().strip()
+    agent_id = effective_agent_id(_DEFAULT_AGENT_ID) if agent_id is None else agent_id
 
     if action == "start":
         result = _action_start(reason, agent_id)
@@ -209,21 +211,19 @@ def _action_start(reason: str, agent_id: str) -> dict[str, Any]:
     """Start a new reasoning session."""
     session_id = f"{agent_id}_session_{uuid.uuid4().hex[:12]}"
 
-    # If agent already has active session, we'll mark it inactive AFTER
-    # successfully creating the new session to avoid losing active session
-    # on creation failure (atomic replacement).
-    old_session_id = registry.get_active_session_id(agent_id)
-
+    # Create the new session first so a creation failure never loses the
+    # active one; then retire every other active session for this agent in
+    # one statement so concurrent `start` calls converge on one survivor.
     session = ReasoningSession(session_id=session_id, agent_id=agent_id)
     session.set_database(registry.get_db())
     session.persist_metadata()
 
-    if old_session_id is not None:
+    retired = registry.get_db().delete_other_sessions(agent_id, session_id)
+    if retired:
         logger.info(
-            f"Replacing active session {old_session_id} with {session_id} "
+            f"Replaced {retired} active session(s) with {session_id} "
             f"for agent '{agent_id}'"
         )
-        registry.get_db().delete_session(old_session_id, agent_id)
 
     logger.success(f"Started reasoning session for agent '{agent_id}'")
     now = utc_timestamp()

@@ -6,6 +6,7 @@ from typing import Any, cast
 
 from loguru import logger
 from sqlalchemy import select
+from sqlalchemy import update as sa_update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
@@ -258,6 +259,29 @@ class ReasoningDatabase:
                 return True
 
             return False
+
+    def delete_other_sessions(self, agent_id: str, keep_session_id: str) -> int:
+        """Deactivate every active session for *agent_id* but *keep_session_id*.
+
+        A single UPDATE keeps the "one active session per agent" invariant
+        even when two ``start`` calls race: whichever commits last wins,
+        and exactly one session survives.
+        """
+        with self.get_session() as session:
+            result = cast(
+                CursorResult[Any],
+                session.execute(
+                    sa_update(ReasoningSessionModel)
+                    .where(
+                        ReasoningSessionModel.agent_id == agent_id,
+                        ReasoningSessionModel.is_active.is_(True),
+                        ReasoningSessionModel.session_id != keep_session_id,
+                    )
+                    .values(is_active=False)
+                ),
+            )
+            session.commit()
+            return result.rowcount or 0
 
     def list_sessions(self, agent_id: str | None = None) -> list[dict]:
         """List all active sessions, optionally filtered by agent."""

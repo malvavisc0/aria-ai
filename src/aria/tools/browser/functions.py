@@ -20,7 +20,9 @@ Example:
     ```
 """
 
-from aria.tools import Reason, get_function_name
+from urllib.parse import urlparse
+
+from aria.tools import Reason, get_function_name, tool_error_response
 from aria.tools.browser.manager import get_browser_manager
 from aria.tools.decorators import log_tool_call
 
@@ -64,6 +66,23 @@ async def visit_url(reason: Reason, url: str) -> str:
     Returns:
         JSON with page metadata and a saved content file path.
     """
+    parsed = urlparse(url)
+    if not parsed.scheme or not parsed.netloc:
+        return tool_error_response(
+            get_function_name(),
+            reason,
+            ValueError(f"Invalid URL format: {url!r}"),
+        )
+    if parsed.scheme not in ("http", "https"):
+        # Same scheme restriction the download tool enforces: file:/data:
+        # URLs would turn the browser into a local-file disclosure channel.
+        return tool_error_response(
+            get_function_name(),
+            reason,
+            ValueError(
+                f"Only HTTP and HTTPS URLs are supported (got {parsed.scheme!r})"
+            ),
+        )
     manager = _get_manager()
     return await manager.navigate(
         url,

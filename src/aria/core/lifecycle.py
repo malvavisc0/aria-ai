@@ -546,9 +546,20 @@ async def shutdown() -> None:
     await _cancel_digest_task()
     await _stop_browser()
     await _stop_voice()
-    await asyncio.to_thread(
-        _stop_vllm_servers, _state.vllm_adopted or _consume_skip_vllm_sentinel()
-    )
+    await asyncio.to_thread(_stop_vllm_servers, _resolve_vllm_shutdown_skip())
     await _reset_app_state()
     logger.info("Aria runtime shutdown complete")
     _remove_log_sinks()
+
+
+def _resolve_vllm_shutdown_skip() -> bool:
+    """Decide whether the runtime shutdown should leave vLLM running.
+
+    The ``--skip-vllm`` sentinel is one-shot: it is consumed by the first
+    shutdown that actually manages a vLLM server (otherwise a stale file
+    would silence an unrelated later session). ``vllm_adopted`` marks a
+    server this runtime did not start, so it is left for its owner to stop.
+    """
+    if not _state.vllm_manager:
+        return False
+    return _consume_skip_vllm_sentinel() or _state.vllm_adopted

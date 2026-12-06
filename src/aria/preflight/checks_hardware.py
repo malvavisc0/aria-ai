@@ -83,13 +83,18 @@ def _check_memory_requirements(checks: list[CheckResult]) -> None:
         total_vram = get_total_vram_mb()
         free_vram = get_free_vram_per_gpu()
         if total_vram > 0:
-            total_free = sum(free_vram) if free_vram else total_vram
+            # Most-constrained GPU decides what a single model can use —
+            # the sum across GPUs would overstate it on multi-GPU hosts.
+            min_free = min(free_vram) if free_vram else total_vram
             checks.append(
                 CheckResult(
                     name="GPU VRAM",
                     passed=True,
                     category="hardware",
-                    details=f"{_mb_to_gb(total_free)} available (NVIDIA)",
+                    details=(
+                        f"{_mb_to_gb(min_free)} available per GPU · "
+                        f"{_mb_to_gb(total_vram)} total (NVIDIA)"
+                    ),
                 )
             )
     elif platform_type == "metal":

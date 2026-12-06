@@ -56,7 +56,7 @@ class TestTickerValidation:
         with pytest.raises(
             YFinanceValidationError, match="Invalid ticker symbol format"
         ):
-            _validate_ticker("A" * 11)  # Too long
+            _validate_ticker("A" * 16)  # Too long
 
         with pytest.raises(
             YFinanceValidationError, match="Invalid ticker symbol format"

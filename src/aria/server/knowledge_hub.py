@@ -27,7 +27,10 @@ from aria.tools.documents.functions import (
 )
 from aria.tools.knowledge.models import KnowledgeIndexStateModel
 
-_COLLECTION = "aria_knowledge"
+KNOWLEDGE_COLLECTION = "aria_knowledge"
+"""Stable Chroma collection name for the knowledge hub (not a thread id)."""
+
+_COLLECTION = KNOWLEDGE_COLLECTION
 _INDEX_LOCK = asyncio.Lock()  # sync primitive, not mutable data (AGENTS.md)
 
 _STATE_INDEXED = "indexed"
@@ -90,9 +93,7 @@ class KnowledgeHubIndexer:
         skipped: list[dict[str, Any]] = []
         walked: set[str] = set()
         dirty = False
-        for fp in root.rglob("*"):
-            if fp.is_dir() or fp.name.startswith("."):
-                continue
+        for fp in await asyncio.to_thread(_walk_files, root):
             rel = str(fp.relative_to(root))
             walked.add(rel)
             if self._lease is not None:
@@ -222,20 +223,28 @@ class KnowledgeHubIndexer:
             raise _SkipFile("too_large")
         ext = fp.suffix.lower()
         if ext in TEXT_EXTENSIONS:
-            text = fp.read_text(encoding="utf-8", errors="ignore")
-            return splitter.split_text(text)
+            return await asyncio.to_thread(_read_and_split, fp, splitter)
         if ext in OFFICE_EXTENSIONS or ext in _HTML_EXTENSIONS:
             text = await self._markitdown(fp)
-            return splitter.split_text(text)
+            return await asyncio.to_thread(splitter.split_text, text)
         if ext in _PDF_EXTENSIONS:
             return await self._pdf_chunks(fp)
         raise _SkipFile("unsupported_type")
 
     async def _markitdown(self, fp: Path) -> str:
-        """Raw markdown via MarkItDown directly (not the _convert_markitdown helper)."""
+        """Raw markdown via MarkItDown directly (not the _convert_markitdown helper).
+
+        Runs in a worker thread: a large office file can take minutes to
+        parse, and doing it on the event loop would starve the digest
+        heartbeat (whose staleness is the stop-guard's signal) and hang
+        every concurrent API request.
+        """
         from markitdown import MarkItDown
 
-        return MarkItDown().convert(str(fp)).text_content or ""
+        def _convert() -> str:
+            return MarkItDown().convert(str(fp)).text_content or ""
+
+        return await asyncio.to_thread(_convert)
 
     async def _pdf_chunks(self, fp: Path) -> list[str]:
         """Structure-aware chunks via the docling worker's --chunks flag.
@@ -307,6 +316,30 @@ class KnowledgeHubIndexer:
             {"text": d, "source": m.get("source"), "distance": dist}
             for d, m, dist in zip(docs, metas, dists)
         ]
+
+
+def _walk_files(root: Path) -> list[Path]:
+    """List indexable files under *root*.
+
+    Skips hidden *directories* too, not just dot-files: ``rglob`` would
+    otherwise descend into ``.git/``/``.obsidian/`` and return their
+    non-dotted contents as retrievable knowledge. Runs in a worker
+    thread via its callers — large trees block on disk I/O.
+    """
+    files: list[Path] = []
+    for fp in root.rglob("*"):
+        if fp.is_dir() or fp.name.startswith("."):
+            continue
+        if any(part.startswith(".") for part in fp.relative_to(root).parts[:-1]):
+            continue
+        files.append(fp)
+    return files
+
+
+def _read_and_split(fp: Path, splitter: Any) -> list[str]:
+    """Read a text file and split it into chunks (worker-thread body)."""
+    text = fp.read_text(encoding="utf-8", errors="ignore")
+    return splitter.split_text(text)
 
 
 def _merge_small(chunks: list[str], target_chars: int) -> list[str]:

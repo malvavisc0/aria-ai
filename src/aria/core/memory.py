@@ -127,7 +127,10 @@ async def restore_chat_history(
     """Restore conversation history from persisted messages."""
     memory = create_memory(thread_id)
 
-    chat_history = messages_to_chat_history(messages, drop_trailing_user=False)
+    # The current turn's user row is already persisted by the engine and is
+    # re-added by the workflow via ``aput``; keeping it here would make the
+    # model see the same user message twice.
+    chat_history = messages_to_chat_history(messages, drop_trailing_user=True)
 
     budget = int(
         _effective_token_limit()

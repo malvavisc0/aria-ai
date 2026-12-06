@@ -144,7 +144,9 @@ def _validate_inputs(
 
 
 def _enforce_base_dir(file_path: Path, base_dir_resolved: Path, enforce: bool) -> None:
-    if enforce and not str(file_path).startswith(str(base_dir_resolved)):
+    # is_relative_to compares path components, so a sibling directory like
+    # /base-evil/ never passes the way a string prefix check would let it.
+    if enforce and not file_path.is_relative_to(base_dir_resolved):
         raise FileSecurityError("Path traversal attempt detected")
 
 
@@ -247,6 +249,10 @@ def _secure_resolve_dir(
 def _create_backup(file_path: Path) -> Path | None:
     """Create backup of file before destructive operation.
 
+    The previous backup (if any) is rotated to ``.backup.1`` first, so a
+    run of edits keeps the state before the previous edit recoverable
+    instead of overwriting it with the already-once-edited content.
+
     Args:
         file_path: Path to the file to backup
 
@@ -257,7 +263,10 @@ def _create_backup(file_path: Path) -> Path | None:
         return None
 
     backup_path = file_path.with_suffix(file_path.suffix + ".backup")
+    previous_backup = file_path.with_suffix(file_path.suffix + ".backup.1")
     try:
+        if backup_path.exists():
+            shutil.move(str(backup_path), str(previous_backup))
         shutil.copy2(file_path, backup_path)
         logger.info(f"Created backup: {backup_path}")
         return backup_path

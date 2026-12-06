@@ -198,7 +198,16 @@ def update_command(
         error_console.print(f"[red]✗[/red] Update failed: {e}")
         raise typer.Exit(1)
 
-    _report_update_result(target, was_running)
+    # The restart is part of the update contract; a failure here (new
+    # version, new flags) must produce the clean error path, not a raw
+    # traceback after a successful update.
+    try:
+        _report_update_result(target, was_running)
+    except Exception as e:
+        error_console.print(
+            f"[red]✗[/red] Updated to {target}, but the restart failed: {e}"
+        )
+        raise typer.Exit(1)
 
 
 @app.command("uninstall")

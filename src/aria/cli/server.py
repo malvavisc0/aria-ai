@@ -58,14 +58,13 @@ HEALTH_CHECK_TIMEOUT = 180  # seconds (vLLM model loading can take 30s+)
 
 
 def _print_startup_banner(host: str, port: int, background: bool = False) -> None:
-    mode = "Background" if background else "Foreground"
-    action = "Starting Aria API"
+    mode = "background" if background else "foreground"
     console.print()
     console.print(
         Panel(
-            f"[bold cyan]{action}[/bold cyan]\n"
+            f"[bold cyan]Aria API[/bold cyan]\n"
             f"[white]{host}:{port}[/white]"
-            f" • [dim]{mode} mode[/dim]",
+            f" • [dim]{mode} mode — press Ctrl+C to stop[/dim]",
             border_style="cyan",
             expand=False,
             padding=(0, 2),
@@ -223,7 +222,7 @@ def server_run():
     if not _print_preflight_result(result):
         raise typer.Exit(1)
 
-    _ensure_endpoint_reachable()
+    vllm_started_here = _ensure_endpoint_reachable(report_started=True)
 
     manager = ServerManager()
     _print_startup_banner(manager.host, manager.port)
@@ -231,13 +230,20 @@ def server_run():
     try:
         manager.run()
     except KeyboardInterrupt:
-        console.print("\n[yellow]Server stopped[/yellow]")
+        console.print("\n[yellow]Aria API stopped[/yellow]")
     except RuntimeError as e:
         _print_startup_failure(_get_startup_failure_message(e))
         raise typer.Exit(1)
     except Exception as e:
         _print_startup_failure(_get_startup_failure_message(e))
         raise typer.Exit(1)
+    finally:
+        # The API shutdown treats a pre-started vLLM as adopted and leaves it
+        # running; a vLLM started for this foreground session must not leak.
+        if vllm_started_here:
+            from aria.server.vllm import VllmServerManager
+
+            VllmServerManager().stop_all()
 
     post_run_error = _get_captured_startup_error()
     if post_run_error:
@@ -250,19 +256,29 @@ def _is_vllm_healthy() -> bool:
     return is_vllm_healthy()
 
 
-def _ensure_endpoint_reachable() -> None:
+def _ensure_endpoint_reachable(*, report_started: bool = False) -> bool:
     """Verify the OpenAI-compatible endpoint is reachable before serving.
 
     Delegates to the shared lifecycle: remote mode validates the
     configured endpoint (fail-fast); local mode requires CUDA, starts
     vLLM if unhealthy, and waits for health.
+
+    With ``report_started``, returns whether this call started a local
+    vLLM server (True) or found one already healthy (False); exits on
+    failure either way. The foreground ``run`` command uses the flag to
+    stop a vLLM it started when the foreground server exits.
     """
+    from aria.config.api import Vllm as VllmConfig
+
+    was_healthy = not VllmConfig.remote and _is_vllm_healthy()
     result = ensure_endpoint_reachable(
         progress=lambda m: console.print(f"[dim]{m}[/dim]")
     )
     if result.ok:
         console.print("[green]✓[/green] OpenAI endpoint ready")
-        return
+        if report_started:
+            return not VllmConfig.remote and not was_healthy
+        return False
     error_console.print(f"[red]✗[/red] {result.error}")
     raise typer.Exit(1)
 
@@ -410,9 +426,9 @@ def server_stop(
         raise typer.Exit(1)
 
     if result.web_stopped:
-        console.print("[green]✓[/green] Server stopped")
+        console.print("[green]✓[/green] Aria API stopped")
     else:
-        console.print("[yellow]Server is not running[/yellow]")
+        console.print("[yellow]Aria API is not running[/yellow]")
 
     if result.vllm_skipped:
         pass
@@ -423,10 +439,15 @@ def server_stop(
             console.print(
                 "[dim]Remote vLLM mode — local server management skipped[/dim]"
             )
-        else:
+        elif result.vllm_killed_any:
             console.print("[green]✓[/green] vLLM servers stopped")
+        else:
+            console.print("[dim]No vLLM servers were running[/dim]")
 
-    if not result.web_stopped and not result.vllm_had_pids:
+    # Work was done when the API stopped or any vLLM (including orphans
+    # absent from the PID file) was killed — not merely when PID entries
+    # existed.
+    if not result.web_stopped and not result.vllm_killed_any:
         raise typer.Exit(1)
 
 

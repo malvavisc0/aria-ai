@@ -248,7 +248,7 @@ python("Validating module", file="module.py", check_only=True)
 
 All paths resolved relative to `BASE_DIR` with security validation.
 
-### `read_file(reason, file_name, offset=0, length=0, max_lines=500)`
+### `read_file(reason, file_name, offset=0, length=0, max_lines=200)`
 
 Read file contents with optional chunking.
 
@@ -258,7 +258,7 @@ Read file contents with optional chunking.
 | `file_name` | `str` | -- | Path relative to `BASE_DIR` |
 | `offset` | `int` | `0` | 0-indexed starting line |
 | `length` | `int` | `0` | Lines to read (0 = all) |
-| `max_lines` | `int` | `500` | Max lines for full read |
+| `max_lines` | `int` | `200` | Max lines per read (capped at 200) |
 
 - `offset=0, length=0`: Full file (subject to `max_lines`)
 - Otherwise: Chunked read with `has_more`, `next_offset`
@@ -394,7 +394,7 @@ conversation or a workspace file.
 > family. The `knowledge` family now serves a **different** purpose — see
 > the Knowledge Hub section below.
 
-### `memory(reason, action, key?, value?, tags?, entry_id?, query?, max_results=10, agent_id="aria")`
+### `memory(reason, action, key?, value?, tags?, entry_id?, query?, max_results=10, agent_id?)`
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -402,11 +402,16 @@ conversation or a workspace file.
 | `action` | `str` | -- | `store`, `recall`, `search`, `list`, `update`, `delete` |
 | `key` | `str` | `None` | Entry key (for `store`/`recall`) |
 | `value` | `str` | `None` | Value (for `store`/`update`) |
-| `tags` | `List[str]` | `None` | Tags for categorization |
+| `tags` | `List[str]` | `None` | Tags for categorization (multiple tags AND together) |
 | `entry_id` | `str` | `None` | UUID (for `update`/`delete`) |
 | `query` | `str` | `None` | Search query |
 | `max_results` | `int` | `10` | Max results |
-| `agent_id` | `str` | `"aria"` | Auto-injected by the dispatcher, do not provide |
+| `agent_id` | `str` | per-user | Resolved per requesting user; do not provide |
+
+> **Scoping:** in multi-user deployments every user's turns resolve
+> `agent_id` to a per-user namespace (`aria::<user>`), so memories are
+> never shared across accounts. Single-user CLI/TUI sessions keep the
+> plain `aria` namespace.
 
 | Action | Required | Returns |
 |--------|----------|---------|
@@ -506,7 +511,7 @@ process("Stopping", action="stop", name="devserver")
 
 `reasoning` is a structured analysis tool. Sessions persist across restarts.
 
-### `reasoning(reason, action, content?, cognitive_mode?, reasoning_type?, evidence?, confidence?, on_step?, agent_id="aria")`
+### `reasoning(reason, action, content?, cognitive_mode?, reasoning_type?, evidence?, confidence?, on_step?, agent_id?)`
 
 Structured analysis tool. One active session per agent (auto-managed).
 
@@ -520,7 +525,7 @@ Structured analysis tool. One active session per agent (auto-managed).
 | `evidence` | `List[str]` | `None` | Supporting evidence |
 | `confidence` | `float` | `None` | 0.0--1.0 |
 | `on_step` | `int` | `None` | Step number (for `reflect`) |
-| `agent_id` | `str` | `"aria"` | Auto-set |
+| `agent_id` | `str` | per-user | Resolved per requesting user; do not provide |
 
 | Action | Required | Returns |
 |--------|----------|---------|

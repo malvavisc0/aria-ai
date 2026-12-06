@@ -16,15 +16,27 @@ Example:
     ```
 """
 
-from os import getenv
+from __future__ import annotations
+
+from aria.config import get_optional_env
 
 
-class HuggingFace:
-    """HuggingFace Hub configuration.
+class _HuggingFaceMeta(type):
+    """Metaclass so ``token`` stays an attribute-style, lazily-read class value.
 
-    Attributes:
-        token: Optional HuggingFace API token. Required for gated or private
-            models (e.g. Llama, Mistral). None if not set.
+    ``classmethod @property`` chaining returns the raw property object
+    on Python 3.13+; the metaclass keeps the access working on every
+    supported interpreter.
     """
 
-    token: str | None = getenv("HF_TOKEN") or None
+    @property
+    def token(cls) -> str | None:
+        return get_optional_env("HF_TOKEN") or None
+
+
+class HuggingFace(metaclass=_HuggingFaceMeta):
+    """HuggingFace Hub configuration (``HuggingFace.token``).
+
+    The token is read lazily on each access so ``reload_env`` (used after
+    the init wizard writes a fresh ``.env``) is honored without a restart.
+    """

@@ -4,6 +4,7 @@ This module contains YouTube-related helper functions.
 """
 
 import re
+from urllib.parse import urlparse
 
 from loguru import logger
 from youtube_transcript_api import (
@@ -49,18 +50,34 @@ def _format_transcript_text(snippets: list) -> str:
 
 
 def _extract_video_id(url: str) -> str | None:
-    """Extract YouTube video ID from URL.
+    """Extract a YouTube video ID from a YouTube URL.
+
+    Only known YouTube hosts are accepted, and the ID must come from the
+    query parameter or a recognized path form — a bare ``/`` + 11 chars
+    would fabricate IDs out of any URL that happens to have an
+    11-character path segment (e.g. vimeo).
 
     Args:
         url: YouTube URL
 
     Returns:
-        Video ID or None if not found
+        Video ID or None if not a recognized YouTube video URL
     """
-    match = re.search(r"(?:v=|\/)([0-9A-Za-z_-]{11})", url)
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    if host not in ("youtube.com", "youtu.be", "music.youtube.com", "m.youtube.com"):
+        return None
+    if host == "youtu.be":
+        match = re.match(r"^/([0-9A-Za-z_-]{11})(?:[/?#]|$)", parsed.path)
+        return match.group(1) if match else None
+    match = re.search(r"[?&]v=([0-9A-Za-z_-]{11})", url)
     if match:
         return match.group(1)
-    return None
+    path_match = re.match(
+        r"^/(?:embed|shorts|live)/([0-9A-Za-z_-]{11})(?:[/?#]|$)",
+        parsed.path,
+    )
+    return path_match.group(1) if path_match else None
 
 
 def _get_youtube_transcript(

@@ -160,8 +160,8 @@ class TestStopServerGuard:
         class _FakeVllm:
             _pids: dict[str, int] = {}
 
-            def stop_all(self) -> None:
-                pass
+            def stop_all(self) -> tuple[set[int], set[int]]:
+                return set(), set()
 
         monkeypatch.setattr("aria.server.manager.ServerManager", _FakeManager)
         monkeypatch.setattr("aria.server.vllm.VllmServerManager", _FakeVllm)

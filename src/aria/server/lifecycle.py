@@ -37,6 +37,7 @@ class StopResult:
     vllm_skipped: bool
     vllm_had_pids: bool
     blocked_by_digest: bool = False
+    vllm_killed_any: bool = False
 
 
 def has_cuda() -> bool:
@@ -358,6 +359,7 @@ def stop_server(
     manager = ServerManager()
     web_stopped = manager.stop()
 
+    vllm_killed_any = False
     if not skip_vllm and not VllmConfig.remote:
         if progress:
             progress("Stopping vLLM servers…")
@@ -365,19 +367,26 @@ def stop_server(
         live_pids = {**vllm_pids, **vllm._pids}
         if live_pids:
             vllm._pids = live_pids
-        vllm.stop_all()
+        killed, survived = vllm.stop_all()
+        vllm_killed_any = bool(killed)
+        if survived and progress:
+            progress(f"Warning: {len(survived)} vLLM process(es) survived shutdown")
 
     # Detached child servers (voice, browser) can outlive the API's own
-    # teardown, so stop them here as an external safety net (same as vLLM).
-    from aria.config.api import Lightpanda
-    from aria.server.process_utils import stop_port_listeners
-    from aria.server.voice import stop_voice_servers
+    # teardown, so stop them here as an external safety net — but only when
+    # this call actually stopped a running API: with the web already dead,
+    # the ports may belong to unrelated processes (e.g. Chrome's CDP port).
+    if web_stopped:
+        from aria.config.api import Lightpanda
+        from aria.server.process_utils import stop_port_listeners
+        from aria.server.voice import stop_voice_servers
 
-    stop_voice_servers(progress)
-    stop_port_listeners(Lightpanda.port, "Lightpanda", progress=progress)
+        stop_voice_servers(progress)
+        stop_port_listeners(Lightpanda.port, "Lightpanda", progress=progress)
 
     return StopResult(
         web_stopped=web_stopped,
         vllm_skipped=skip_vllm,
         vllm_had_pids=bool(vllm_pids),
+        vllm_killed_any=vllm_killed_any,
     )

@@ -16,7 +16,10 @@ def _check_llm_server(checks: list[CheckResult]) -> None:
         from aria.config.models import Chat as ChatConfig
 
         headers = {}
-        if VllmConfig.remote and VllmConfig.api_key:
+        # Send the configured key in local mode too: a locally started
+        # vLLM launched with --api-key would 401 the probe otherwise and
+        # the row would misreport a running server as "not running yet".
+        if VllmConfig.api_key:
             headers["Authorization"] = f"Bearer {VllmConfig.api_key}"
         r = httpx.get(f"{ChatConfig.api_url}/models", timeout=3, headers=headers)
         models = r.json().get("data", [])

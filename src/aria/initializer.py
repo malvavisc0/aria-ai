@@ -14,6 +14,8 @@ from shutil import copy2, copyfile
 
 from rich.console import Console
 
+from aria.helpers.dotenv import parse_dotenv
+
 console = Console()
 
 
@@ -53,16 +55,16 @@ def is_initialized() -> bool:
     if not env_file.exists():
         return False
 
-    content = env_file.read_text()
-    for line in content.splitlines():
-        if line.startswith("ARIA_AUTH_SECRET"):
-            if "=" in line:
-                value = line.split("=", 1)[1].strip()
-                if _has_valid_secret(value):
-                    # Populate env so the API and other consumers see the
-                    # persisted secret on every boot, not just the first.
-                    os.environ["ARIA_AUTH_SECRET"] = value
-                    return True
+    # Shared parser: exact-key matching (a prefix check would let
+    # ARIA_AUTH_SECRET_API_KEY hijack the real secret), `export` handling,
+    # and quote/comment semantics identical to the runtime loader.
+    values, _ = parse_dotenv(env_file)
+    secret = values.get("ARIA_AUTH_SECRET", "")
+    if _has_valid_secret(secret):
+        # Populate env so the API and other consumers see the persisted
+        # secret on every boot, not just the first.
+        os.environ["ARIA_AUTH_SECRET"] = secret
+        return True
     return False
 
 
@@ -127,6 +129,11 @@ def setup_directories() -> None:
     """Create required directories."""
     from dotenv import load_dotenv
 
+    # Match the runtime's precedence: ARIA_HOME/.env first, cwd only as a
+    # fallback — a bare load_dotenv() would let a project-local .env win.
+    from aria.config import _ensure_env
+
+    _ensure_env()
     load_dotenv()
 
     from aria.config.database import ChromaDB

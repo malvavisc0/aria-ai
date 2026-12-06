@@ -11,7 +11,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import httpx
 from loguru import logger
@@ -85,12 +85,21 @@ def _extract_filename_from_response(response: httpx.Response, url: str) -> str |
     """Extract filename from HTTP response headers or URL."""
     content_disp = response.headers.get("content-disposition", "")
     if content_disp:
-        match = re.search(r'filename[*]?=(["\']?)(.+?)\1', content_disp)
-        if match:
-            return os.path.basename(match.group(2))
+        # RFC 5987 (filename*=UTF-8''name) and quoted/unquoted
+        # filename= forms; a lazy backreference against an empty quote
+        # captures a single character, so each form is matched separately.
+        ext_match = re.search(r"filename\*=(?:[^']*)''([^;\s]+)", content_disp)
+        if ext_match:
+            return os.path.basename(unquote(ext_match.group(1)))
+        quoted = re.search(r'filename="([^"]+)"', content_disp)
+        if quoted:
+            return os.path.basename(quoted.group(1))
+        unquoted = re.search(r"filename=([^;\s]+)", content_disp)
+        if unquoted:
+            return os.path.basename(unquoted.group(1))
     parsed_url = urlparse(url)
     if parsed_url.path:
-        filename = os.path.basename(parsed_url.path)
+        filename = os.path.basename(unquote(parsed_url.path))
         if filename and "." in filename:
             return filename
     return None
@@ -106,22 +115,27 @@ def _check_size_limit(size: int, max_size: int) -> None:
 
 
 def _process_response(
-    response: httpx.Response, url: str, max_size: int
+    content: bytes,
+    response: httpx.Response,
+    url: str,
+    max_size: int,
 ) -> tuple[str | bytes, str, str | None]:
-    content_length = response.headers.get("content-length")
-    if content_length:
-        _check_size_limit(int(content_length), max_size)
-
+    """Turn a fully received body into (content, content_type, filename)."""
     raw_type = response.headers.get("content-type", "").lower()
     content_type = raw_type.split(";", 1)[0].strip()
     filename = _extract_filename_from_response(response, url)
 
     if _is_html_content(content_type):
-        text_content = response.text
+        charset = response.encoding or "utf-8"
+        try:
+            text_content = content.decode(charset, errors="replace")
+        except LookupError:
+            # A bogus charset in the headers must not fail the download —
+            # fall back the same way httpx's own text decoding would.
+            text_content = content.decode("utf-8", errors="replace")
         _check_size_limit(len(text_content.encode("utf-8")), max_size)
         return text_content, content_type, filename
 
-    content = response.content
     _check_size_limit(len(content), max_size)
     return content, content_type, filename
 
@@ -138,9 +152,21 @@ def _fetch_attempt(
     if attempt > 0:
         time.sleep(_retry_delay(attempt))
 
-    response = client.get(url)
-    response.raise_for_status()
-    return _process_response(response, url, max_size)
+    # Stream so the size limit aborts mid-transfer: a chunked response (no
+    # Content-Length) or a lying one would otherwise be buffered fully in
+    # memory before being rejected.
+    chunks: list[bytes] = []
+    total = 0
+    with client.stream("GET", url) as response:
+        response.raise_for_status()
+        content_length = response.headers.get("content-length")
+        if content_length:
+            _check_size_limit(int(content_length), max_size)
+        for chunk in response.iter_bytes():
+            total += len(chunk)
+            _check_size_limit(total, max_size)
+            chunks.append(chunk)
+        return _process_response(b"".join(chunks), response, url, max_size)
 
 
 def _is_retryable_http_status(status_code: int) -> bool:
@@ -164,7 +190,7 @@ def _fetch_file(
         timeout=httpx.Timeout(TIMEOUT),
         follow_redirects=True,
         headers=headers,
-        verify=False,
+        verify=True,
     ) as client:
         for attempt in range(MAX_RETRIES):
             try:
@@ -231,12 +257,18 @@ def _get_file_extension(url: str, content_type: str) -> str:
 
 
 def _clean_text(text: str) -> str:
-    """Clean and normalize text content."""
+    """Clean text content without destroying its structure.
+
+    Control characters are stripped, runs of spaces/tabs collapse to one
+    space, and 3+ blank lines collapse to one — but newlines survive:
+    MarkItDown output (markdown tables, code blocks, paragraphs) is
+    meaningless once flattened to a single line.
+    """
     if not text:
         return ""
-    text = re.sub(r"\s+", " ", text.strip())
-    text = "".join(char for char in text if ord(char) >= 32 or char in "\n\t")
-    return text
+    text = re.sub(r"[ \t]+", " ", text.strip())
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return "".join(char for char in text if ord(char) >= 32 or char in "\n\t")
 
 
 def _markitdown(content: str | bytes, content_type: str, url: str) -> str:
@@ -443,24 +475,53 @@ def _save_text(
     download_dir: Path,
     original_filename: str | None,
 ) -> tuple[str, dict]:
-    """Save text content as html/markdown/text depending on format."""
+    """Save text content as html/markdown/text depending on format.
+
+    The raw file is always kept; a requested markdown conversion is a
+    ``.md`` sidecar, mirroring the HTML path — the original CSV/JSON/XML
+    stays available instead of being replaced by its conversion.
+    """
     if _is_html_content(content_type):
         format_type = "html"
         file_name = f"{base_filename}{file_ext}"
     elif output_format == "markdown":
-        format_type = "markdown"
-        file_name = f"{base_filename}.md"
         try:
-            content = _markitdown(content, content_type, url)
+            converted = _markitdown(content, content_type, url)
         except Exception as e:
             logger.warning(f"markdown conversion skipped: {e}")
+            converted = None
+        raw_path = download_dir / f"{base_filename}{file_ext}"
+        _write_text_file(raw_path, content)
+        if converted is None:
+            return str(raw_path), _file_metadata(
+                url,
+                content_type,
+                file_ext,
+                format="text",
+                parsed=False,
+                file_size=raw_path.stat().st_size,
+                original_filename=original_filename,
+                parse_error="conversion failed",
+            )
+        markdown_path = download_dir / f"{base_filename}.md"
+        _write_text_file(markdown_path, converted)
+        return str(raw_path), _file_metadata(
+            url,
+            content_type,
+            file_ext,
+            format="markdown",
+            parsed=True,
+            file_size=raw_path.stat().st_size,
+            original_filename=original_filename,
+            parsed_file_path=str(markdown_path),
+            parsed_file_size=markdown_path.stat().st_size,
+        )
     else:
         format_type = "text"
         file_name = f"{base_filename}{file_ext}"
 
     file_path = download_dir / file_name
-    with open(file_path, "w", encoding="utf-8") as f:
-        f.write(content)
+    _write_text_file(file_path, content)
     return str(file_path), _file_metadata(
         url,
         content_type,
@@ -470,6 +531,11 @@ def _save_text(
         file_size=file_path.stat().st_size,
         original_filename=original_filename,
     )
+
+
+def _write_text_file(path: Path, content: str) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
 
 
 def _save_bytes_fallback(

@@ -284,3 +284,38 @@ def test_sse_engine_failure_emits_sanitized_error_event(
     # The raw exception must never reach the client.
     assert "RuntimeError" not in response.text
     assert "hunter2" not in response.text
+
+
+def test_user_header_with_namespace_separator_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """'::' forges tool-state namespaces (effective_agent_id) — reject it."""
+    with _client(monkeypatch) as client:
+        response = client.get(
+            "/v1/threads",
+            headers={**_auth(), "x-aria-user": "aria::victim"},
+        )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_user"
+
+
+def test_threads_are_isolated_per_user_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second x-aria-user never sees the first user's threads."""
+    with _client(monkeypatch) as client:
+        created = client.post(
+            "/v1/threads", json={}, headers={**_auth(), "x-aria-user": "alice"}
+        )
+        assert created.status_code == 200
+        thread_id = created.json()["id"]
+
+        other = client.get("/v1/threads", headers={**_auth(), "x-aria-user": "bob"})
+        assert other.status_code == 200
+        assert other.json() == []
+
+        forbidden = client.get(
+            f"/v1/threads/{thread_id}", headers={**_auth(), "x-aria-user": "bob"}
+        )
+        assert forbidden.status_code == 404

@@ -292,10 +292,12 @@ class TestStopAll:
             patch("aria.server.vllm.stop_process_group", return_value=False),
             patch("aria.server.vllm.save_state") as mock_save,
         ):
-            self.manager.stop_all()
+            killed, survivors = self.manager.stop_all()
 
-        # PID should still be tracked
-        assert self.manager._pids == {"chat": 1234}
+        # PID should still be tracked (role key is re-derived from the pid)
+        assert self.manager._pids == {"survivor-1234": 1234}
+        assert survivors == {1234}
+        assert killed == set()
         mock_save.assert_called_once()
 
     def test_stop_all_skip_vllm(self):
@@ -352,6 +354,8 @@ class TestPreflightPortCheck:
         with (
             patch.object(self.manager, "_port_in_use", side_effect=[True, False]),
             patch.object(self.manager, "_find_orphan_pids", return_value=[9999]),
+            patch("aria.server.vllm.pids_on_port", return_value=[9999]),
+            patch("aria.server.vllm.os.getpgid", side_effect=lambda pid: pid),
             patch("aria.server.vllm.stop_process_group") as mock_stop,
             patch("aria.server.vllm.time.sleep"),
         ):
@@ -380,6 +384,8 @@ class TestPreflightPortCheck:
         with (
             patch.object(self.manager, "_port_in_use", return_value=True),
             patch.object(self.manager, "_find_orphan_pids", return_value=[9999]),
+            patch("aria.server.vllm.pids_on_port", return_value=[9999]),
+            patch("aria.server.vllm.os.getpgid", side_effect=lambda pid: pid),
             patch("aria.server.vllm.stop_process_group"),
             patch("aria.server.vllm.time.sleep"),
         ):

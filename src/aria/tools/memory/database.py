@@ -61,7 +61,11 @@ class MemoryDatabase:
             logger.debug(f"Stored memory entry {entry_id} with key '{key}'")
 
     def recall(self, agent_id: str, key: str) -> dict | None:
-        """Recall a memory entry by key."""
+        """Recall the most recently updated memory entry for *key*.
+
+        Storing the same key twice is normal usage, so duplicates are
+        expected — the newest active entry wins.
+        """
         with self.get_session() as session:
             stmt = (
                 select(MemoryEntryModel)
@@ -71,8 +75,9 @@ class MemoryDatabase:
                     MemoryEntryModel.is_active.is_(True),
                 )
                 .order_by(MemoryEntryModel.updated_at.desc())
+                .limit(1)
             )
-            entry = session.execute(stmt).scalar_one_or_none()
+            entry = session.execute(stmt).scalars().first()
 
             if entry is None:
                 return None
@@ -125,20 +130,28 @@ class MemoryDatabase:
     def list_entries(
         self,
         agent_id: str,
-        tag: str | None = None,
+        tags: list[str] | None = None,
         max_results: int = 50,
     ) -> list[dict]:
-        """List all memory entries for an agent."""
+        """List active memory entries for an agent.
+
+        With multiple *tags*, only entries carrying every tag are
+        returned — a single query with AND-ed tag filters, so results do
+        not depend on per-tag truncation.
+        """
         with self.get_session() as session:
             stmt = select(MemoryEntryModel).where(
                 MemoryEntryModel.agent_id == agent_id,
                 MemoryEntryModel.is_active.is_(True),
             )
 
-            if tag:
+            for tag in tags or []:
                 # Match tag within JSON array string: "tag" with quotes
-                # to avoid substring false positives
-                stmt = stmt.where(MemoryEntryModel.tags.contains(f'"{tag}"'))
+                # to avoid substring false positives; autoescape keeps
+                # `_`/`%` inside a tag from acting as wildcards.
+                stmt = stmt.where(
+                    MemoryEntryModel.tags.contains(f'"{tag}"', autoescape=True)
+                )
 
             stmt = stmt.order_by(MemoryEntryModel.updated_at.desc()).limit(max_results)
             entries = session.execute(stmt).scalars().all()

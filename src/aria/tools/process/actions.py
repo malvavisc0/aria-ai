@@ -10,7 +10,7 @@ from typing import cast
 
 from loguru import logger
 
-from aria.server.process_utils import is_process_running, stop_process
+from aria.server.process_utils import is_process_running, stop_process_group
 from aria.tools import tool_response
 from aria.tools.process import state
 from aria.tools.process.launch import (
@@ -20,14 +20,15 @@ from aria.tools.process.launch import (
     _register_process,
     _resolve_run_target,
     _resolve_working_dir,
-    _schedule_timeout,
     _start_response,
     _validate_start_preconditions,
 )
 from aria.tools.process.state import (
+    _cancel_timeout,
     _cleanup_logs,
     _load_processes,
-    _save_processes,
+    _mutate_processes,
+    _schedule_timeout,
 )
 
 
@@ -44,10 +45,9 @@ def _action_start(
     """Start a new background process."""
     use_shell = bool(use_shell)
     entries = _load_processes()
-    pre = _validate_start_preconditions(reason, name, command, entries)
-    if isinstance(pre, str):
-        return pre
-    entries = pre
+    error = _validate_start_preconditions(reason, name, command, args, entries)
+    if error is not None:
+        return error
     name = cast(str, name)
     command = cast(str, command)
 
@@ -72,7 +72,6 @@ def _action_start(
             run_target, use_shell, resolved_dir, proc_env, stdout_log, stderr_log
         )
         _register_process(
-            entries,
             name=name,
             proc=proc,
             command=command,
@@ -81,6 +80,7 @@ def _action_start(
             resolved_dir=resolved_dir,
             use_shell=use_shell,
             env=env,
+            timeout=timeout,
             stdout_log=stdout_log,
             stderr_log=stderr_log,
         )
@@ -104,7 +104,7 @@ def _action_start(
 
 
 def _action_stop(reason: str, name: str | None) -> str:
-    """Stop a running process."""
+    """Stop a running process (and its whole process group)."""
     if not name:
         return tool_response(
             tool="process",
@@ -124,20 +124,28 @@ def _action_stop(reason: str, name: str | None) -> str:
     pid = entry.get("pid")
     if pid is None or not is_process_running(pid):
         # Already dead — clean up state
-        entries.pop(name, None)
-        _save_processes(entries)
-        _cleanup_logs(name)
+        _drop_entry(name, pid)
         return tool_response(
             tool="process",
             reason=reason,
             data={"error": f"Process '{name}' is not running."},
         )
 
-    stop_process(pid, timeout=5)
+    _cancel_timeout(name)
+    if not stop_process_group(pid, timeout=5):
+        if is_process_running(pid):
+            return tool_response(
+                tool="process",
+                reason=reason,
+                data={
+                    "error": (
+                        f"Process '{name}' (PID: {pid}) did not stop; "
+                        "it is still tracked — retry or signal it manually."
+                    ),
+                },
+            )
 
-    entries.pop(name, None)
-    _save_processes(entries)
-    _cleanup_logs(name)
+    _drop_entry(name, pid)
 
     logger.info(f"Stopped process '{name}' (PID: {pid})")
     return tool_response(
@@ -150,6 +158,23 @@ def _action_stop(reason: str, name: str | None) -> str:
             "message": f"Process '{name}' stopped",
         },
     )
+
+
+def _drop_entry(name: str, pid: object) -> None:
+    """Remove a process entry (pid-guarded) and its log files.
+
+    Any pending auto-kill timer for the name is cancelled first, so a
+    stopped entry is never reaped afterwards by a stale timer.
+    """
+    _cancel_timeout(name)
+
+    def _drop_matching(entries: dict[str, dict]) -> None:
+        entry = entries.get(name)
+        if entry is not None and entry.get("pid") == pid:
+            entries.pop(name, None)
+
+    _mutate_processes(_drop_matching)
+    _cleanup_logs(name)
 
 
 def _action_status(reason: str, name: str | None) -> str:
@@ -284,27 +309,40 @@ def _action_restart(
     original_working_dir = entry.get("working_dir", "")
     original_use_shell = entry.get("use_shell", False)
     original_env = entry.get("env")
+    original_timeout = entry.get("timeout")
 
     pid = entry.get("pid")
     if pid and is_process_running(pid):
-        stop_process(pid, timeout=5)
+        _cancel_timeout(name)
+        if not stop_process_group(pid, timeout=5) and is_process_running(pid):
+            return tool_response(
+                tool="process",
+                reason=reason,
+                data={
+                    "error": (
+                        f"Process '{name}' (PID: {pid}) did not stop; "
+                        "not restarting on top of a live process."
+                    ),
+                },
+            )
 
-    entries.pop(name, None)
-    _save_processes(entries)
-    _cleanup_logs(name)
+    _drop_entry(name, pid)
 
     restart_working_dir = working_dir or original_working_dir
     restart_env = env if env is not None else original_env
     # An explicit use_shell (True or False) overrides the stored value;
     # None keeps it.
     restart_shell = original_use_shell if use_shell is None else use_shell
+    # An explicit timeout overrides the stored value; None keeps it so a
+    # restart does not silently drop (or add) an auto-kill deadline.
+    restart_timeout = timeout if timeout is not None else original_timeout
 
     return _action_start(
         reason=reason,
         name=name,
         command=original_raw_command,
         args=original_raw_args,
-        timeout=timeout,
+        timeout=restart_timeout,
         working_dir=restart_working_dir,
         env=restart_env,
         use_shell=restart_shell,

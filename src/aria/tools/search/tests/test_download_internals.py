@@ -1,6 +1,6 @@
 """Tests for the low-level download helper functions."""
 
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import httpx
 import pytest
@@ -19,6 +19,35 @@ from aria.tools.search._download_internals import (
     _validate_url,
 )
 from aria.tools.search.download import ContentParsingError, URLDownloadError
+
+
+def _streaming_client(
+    mock_client_class: Mock,
+    *,
+    body: bytes | Exception,
+    headers: dict[str, str] | None = None,
+    encoding: str | None = None,
+) -> MagicMock:
+    """Build an ``httpx.Client`` mock speaking the streaming API."""
+    mock_response = MagicMock()
+    mock_response.headers = headers or {}
+    mock_response.encoding = encoding
+    mock_response.raise_for_status = Mock()
+    if isinstance(body, Exception):
+        mock_response.iter_bytes.side_effect = body
+    else:
+        mock_response.iter_bytes.return_value = [body]
+
+    stream_cm = MagicMock()
+    stream_cm.__enter__.return_value = mock_response
+    stream_cm.__exit__.return_value = False
+
+    mock_client = MagicMock()
+    mock_client.stream.return_value = stream_cm
+    mock_client.__enter__.return_value = mock_client
+    mock_client.__exit__.return_value = False
+    mock_client_class.return_value = mock_client
+    return mock_client
 
 
 class TestURLValidation:
@@ -113,7 +142,8 @@ class TestUtilityFunctions:
         text = "  Hello   World  \n\n  Test  "
         cleaned = _clean_text(text)
         assert "  " not in cleaned
-        assert cleaned.strip() == "Hello World Test"
+        # Newlines survive cleaning — only runs of spaces/tabs collapse.
+        assert cleaned.strip() == "Hello World \n\n Test"
 
 
 class TestCleanText:
@@ -186,17 +216,11 @@ class TestFetchFile:
     @patch("aria.tools.search._download_internals.httpx.Client")
     def test_fetch_file_success(self, mock_client_class):
         """Test successful file fetch."""
-        mock_response = Mock()
-        mock_response.text = "Test content"
-        mock_response.content = b"Test content"
-        mock_response.headers = {"content-type": "text/plain"}
-        mock_response.raise_for_status = Mock()
-
-        mock_client = Mock()
-        mock_client.get.return_value = mock_response
-        mock_client.__enter__ = Mock(return_value=mock_client)
-        mock_client.__exit__ = Mock(return_value=False)
-        mock_client_class.return_value = mock_client
+        _streaming_client(
+            mock_client_class,
+            body=b"Test content",
+            headers={"content-type": "text/plain"},
+        )
 
         content, content_type, filename = _fetch_file("https://example.com/test.txt")
         assert content == b"Test content"
@@ -205,18 +229,14 @@ class TestFetchFile:
     @patch("aria.tools.search._download_internals.httpx.Client")
     def test_fetch_file_size_limit_exceeded(self, mock_client_class):
         """Test file fetch with size limit exceeded."""
-        mock_response = Mock()
-        mock_response.headers = {
-            "content-type": "text/plain",
-            "content-length": "999999999",
-        }
-        mock_response.raise_for_status = Mock()
-
-        mock_client = Mock()
-        mock_client.get.return_value = mock_response
-        mock_client.__enter__ = Mock(return_value=mock_client)
-        mock_client.__exit__ = Mock(return_value=False)
-        mock_client_class.return_value = mock_client
+        _streaming_client(
+            mock_client_class,
+            body=b"x" * 2000,
+            headers={
+                "content-type": "text/plain",
+                "content-length": "999999999",
+            },
+        )
 
         with pytest.raises(URLDownloadError, match="exceeds maximum"):
             _fetch_file("https://example.com", max_size=1000)
@@ -225,32 +245,27 @@ class TestFetchFile:
     @patch("aria.tools.search._download_internals.time.sleep")
     def test_fetch_file_retry_on_timeout(self, mock_sleep, mock_client_class):
         """Test retry logic on timeout."""
-        mock_client = Mock()
-        mock_client.get.side_effect = httpx.TimeoutException("Timeout")
-        mock_client.__enter__ = Mock(return_value=mock_client)
-        mock_client.__exit__ = Mock(return_value=False)
+        mock_client = MagicMock()
+        mock_client.stream.side_effect = httpx.TimeoutException("Timeout")
+        mock_client.__enter__.return_value = mock_client
+        mock_client.__exit__.return_value = False
         mock_client_class.return_value = mock_client
 
         with pytest.raises(URLDownloadError, match="Failed to fetch"):
             _fetch_file("https://example.com")
 
         # Should have retried
-        assert mock_client.get.call_count > 1
+        assert mock_client.stream.call_count > 1
 
     @patch("aria.tools.search._download_internals.httpx.Client")
     def test_fetch_file_html_size_check(self, mock_client_class):
         """Test HTML content size checking."""
         large_html = "x" * 200_000_000  # Very large HTML
-        mock_response = Mock()
-        mock_response.text = large_html
-        mock_response.headers = {"content-type": "text/html"}
-        mock_response.raise_for_status = Mock()
-
-        mock_client = Mock()
-        mock_client.get.return_value = mock_response
-        mock_client.__enter__ = Mock(return_value=mock_client)
-        mock_client.__exit__ = Mock(return_value=False)
-        mock_client_class.return_value = mock_client
+        _streaming_client(
+            mock_client_class,
+            body=large_html.encode("utf-8"),
+            headers={"content-type": "text/html"},
+        )
 
         with pytest.raises(URLDownloadError, match="exceeds maximum"):
             _fetch_file("https://example.com", max_size=1000)
@@ -259,16 +274,11 @@ class TestFetchFile:
     def test_fetch_file_binary_size_check(self, mock_client_class):
         """Test binary content size checking."""
         large_content = b"x" * 200_000_000
-        mock_response = Mock()
-        mock_response.content = large_content
-        mock_response.headers = {"content-type": "application/pdf"}
-        mock_response.raise_for_status = Mock()
-
-        mock_client = Mock()
-        mock_client.get.return_value = mock_response
-        mock_client.__enter__ = Mock(return_value=mock_client)
-        mock_client.__exit__ = Mock(return_value=False)
-        mock_client_class.return_value = mock_client
+        _streaming_client(
+            mock_client_class,
+            body=large_content,
+            headers={"content-type": "application/pdf"},
+        )
 
         with pytest.raises(URLDownloadError, match="exceeds maximum"):
             _fetch_file("https://example.com", max_size=1000)

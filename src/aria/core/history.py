@@ -127,10 +127,19 @@ def _history_fingerprint(messages: Sequence[ChatMessage]) -> int:
 
 
 def _last_user_assistant_pair(messages: list[ChatMessage]) -> list[ChatMessage]:
-    """Return the last user message and its immediate successor."""
+    """Return the last user message and its immediate successor.
+
+    An assistant message that advertises tool calls is only structurally
+    valid when its tool results follow, which a two-message pair can never
+    provide — such a successor is dropped so the chat-template invariant
+    holds even on the budget-fallback path.
+    """
     for i in range(len(messages) - 1, -1, -1):
         if messages[i].role == MessageRole.USER:
-            return messages[i : i + 2]
+            successor = messages[i + 1] if i + 1 < len(messages) else None
+            if successor is None or _message_tool_call_count(successor) > 0:
+                return [messages[i]]
+            return [messages[i], successor]
     return messages[-1:] if messages else []
 
 

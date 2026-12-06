@@ -757,7 +757,9 @@ async def test_finished_background_job_is_announced_once(
         await app._refresh_jobs()
         await pilot.pause()
         messages = [n.message for n in app._notifications]
-        assert messages == ["crawl-arxiv finished. Ask Aria to read its output."]
+        assert messages == [
+            "“crawl-arxiv” finished. Ask Aria to read its output when you need it."
+        ]
         assert "✓ crawl-arxiv · done" in str(
             app.query_one("#session-jobs .session-row", Label).content
         )
@@ -833,7 +835,7 @@ async def test_narrow_terminal_keeps_title_hints_and_placeholder(theme: Theme) -
     async with app.run_test(size=(52, 20)) as pilot:
         await pilot.pause()
         prompt = app.query_one("#prompt", Input)
-        assert prompt.placeholder == "Ask Aria…"
+        assert prompt.placeholder == "Ask anything…"
         assert not app.query_one("#wordmark").display
         assert not app.query_one("#mast-divider").display
         assert app.query_one("#model").display

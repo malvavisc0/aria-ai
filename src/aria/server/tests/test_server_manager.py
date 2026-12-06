@@ -20,12 +20,13 @@ class TestServerManagerRun:
 
         with (
             patch.object(manager, "_build_command", return_value=["uvicorn"]),
-            patch("aria.server.manager.subprocess.run") as mock_run,
+            patch("aria.server.manager.subprocess.Popen") as mock_popen,
             patch("aria.config.folders.get_augmented_env", return_value={}),
             patch.object(manager, "_clear_state") as mock_clear,
             patch.object(manager, "_save_state"),
         ):
-            mock_run.return_value = MagicMock(returncode=1)
+            mock_popen.return_value = MagicMock(pid=4242)
+            mock_popen.return_value.wait.return_value = 1
 
             with pytest.raises(RuntimeError, match="status 1"):
                 manager.run()
@@ -37,13 +38,14 @@ class TestServerManagerRun:
 
         with (
             patch.object(manager, "_build_command", return_value=["uvicorn"]),
-            patch("aria.server.manager.subprocess.run") as mock_run,
+            patch("aria.server.manager.subprocess.Popen") as mock_popen,
             patch("aria.config.folders.get_augmented_env", return_value={}),
             patch.object(manager, "_clear_state"),
             patch.object(manager, "_save_state"),
         ):
-            mock_run.return_value = MagicMock(returncode=0)
+            mock_popen.return_value = MagicMock(pid=4242)
+            mock_popen.return_value.wait.return_value = 0
             manager.run()
 
-        _, kwargs = mock_run.call_args
+        _, kwargs = mock_popen.call_args
         assert kwargs["stdout"] is kwargs["stderr"]

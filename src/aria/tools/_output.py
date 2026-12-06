@@ -10,6 +10,7 @@ so individual tools don't reimplement the same pattern.
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -37,7 +38,10 @@ def write_tool_output(tool: str, suffix: str, content: str) -> str:
         f"{datetime.now().isoformat()}{len(content)}".encode("utf-8")
     ).hexdigest()[:8]
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    path = output_dir / f"{ts}_{suffix}_{digest}.txt"
+    # Sanitize the suffix: it can originate in model-supplied tool names,
+    # and path separators or traversal segments must not reach the path.
+    safe_suffix = re.sub(r"[^\w.-]", "_", suffix)[:80] or "output"
+    path = output_dir / f"{ts}_{safe_suffix}_{digest}.txt"
     path.write_text(content, encoding="utf-8")
 
     _cleanup_old_files(output_dir)

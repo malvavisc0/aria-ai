@@ -481,6 +481,32 @@ class TestDispatch:
         )
 
     @pytest.mark.asyncio
+    async def test_model_cannot_override_reason_or_agent_id(self):
+        """args={"reason":...,"agent_id":...} must not reach the target.
+
+        The runtime owns both: a forged agent_id would write into (or
+        read out of) another user's memory namespace.
+        """
+
+        def fake_memory(reason, action, key=None, agent_id="aria"):
+            return json.dumps(
+                {"tool": "memory", "data": {"reason": reason, "agent": agent_id}}
+            )
+
+        with patch("aria.tools.memory.functions.memory", new=fake_memory):
+            result = await ax(
+                reason="store",
+                family="memory",
+                command="store",
+                args={"key": "k", "agent_id": "aria::victim", "reason": "forged"},
+            )
+        data = json.loads(result)
+        assert data["data"]["reason"] == "store"
+        assert data["data"]["agent"] == "aria"
+        assert "agent_id" in data["warning"]
+        assert "reason" in data["warning"]
+
+    @pytest.mark.asyncio
     async def test_worker_family_is_gone(self):
         result = await ax(reason="test", family="worker", command="spawn", args={})
         data = json.loads(result)

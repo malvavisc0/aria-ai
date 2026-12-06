@@ -71,15 +71,19 @@ def load_state(pid_file: Path) -> dict[str, Any]:
 def save_state(pid_file: Path, data: dict[str, Any]) -> None:
     """Save process state to a JSON file.
 
-    Creates parent directories if they don't exist.
+    Creates parent directories if needed. The write is atomic
+    (temp file + rename) so a concurrent reader never sees a torn
+    file that would parse as empty.
 
     Args:
         pid_file: Path to the JSON state file.
-        data: Dictionary to save.
+        data: State dictionary to persist.
     """
     pid_file.parent.mkdir(parents=True, exist_ok=True)
-    with open(pid_file, "w") as f:
+    tmp_file = pid_file.with_name(f".{pid_file.name}.tmp")
+    with open(tmp_file, "w") as f:
         json.dump(data, f, indent=2)
+    os.replace(tmp_file, pid_file)
 
 
 def clear_state(pid_file: Path) -> None:
@@ -190,19 +194,19 @@ def stop_process_group(pid: int, timeout: float = 10.0) -> bool:
     Returns:
         True if the group was stopped, False if no process was found.
     """
-    if not is_process_running(pid):
-        return False
-
+    # Signal the group even when the leader itself is dead: surviving
+    # members keep the PGID alive, and killpg still reaches them — a
+    # dead leader must not orphan live children.
     try:
-        # Send SIGTERM to the entire process group
         os.killpg(pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
-        # Group already gone or not a group leader — fall back to single PID
+    except ProcessLookupError:
+        return True  # the whole group is gone
+    except PermissionError:
         return stop_process(pid, timeout)
 
     start_time = time.time()
     while time.time() - start_time < timeout:
-        if not is_process_running(pid):
+        if not _group_alive(pid):
             return True
         time.sleep(0.1)
 
@@ -214,8 +218,23 @@ def stop_process_group(pid: int, timeout: float = 10.0) -> bool:
 
     kill_start = time.time()
     while time.time() - kill_start < 2.0:
-        if not is_process_running(pid):
+        if not _group_alive(pid):
             return True
         time.sleep(0.1)
 
     return False
+
+
+def _group_alive(pgid: int) -> bool:
+    """True when any process still runs under process group *pgid*."""
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "pid=", "-g", str(pgid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        # ps unavailable — conservatively treat the group as alive.
+        return True
+    return bool(result.stdout.strip())

@@ -18,12 +18,47 @@ HTTP_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def _persist_http_body(response: httpx.Response) -> tuple[str, int, str]:
+    """Persist the response body verbatim.
+
+    Binary bodies are saved as raw bytes (a lossy ``response.text`` decode
+    would corrupt them) with an extension derived from the content type;
+    the reported size counts bytes, not characters.
+    """
     content_type = response.headers.get("content-type", "").split(";", 1)[0].strip()
-    suffix = ".json" if "json" in content_type else ".txt"
+    is_text = (
+        content_type.startswith("text/")
+        or "json" in content_type
+        or ("xml" in content_type)
+    )
+    if is_text:
+        suffix = ".json" if "json" in content_type else ".txt"
+        body_text = response.text
+        file_path = HTTP_OUTPUT_DIR / f"response_{uuid4().hex}{suffix}"
+        file_path.write_text(body_text, encoding="utf-8")
+        size = len(body_text.encode("utf-8"))
+        return str(file_path), size, content_type or "text/plain"
+
+    suffix = _binary_suffix(content_type)
+    body_bytes = response.content
     file_path = HTTP_OUTPUT_DIR / f"response_{uuid4().hex}{suffix}"
-    body_text = response.text
-    file_path.write_text(body_text, encoding="utf-8")
-    return str(file_path), len(body_text), content_type or "text/plain"
+    file_path.write_bytes(body_bytes)
+    return str(file_path), len(body_bytes), content_type
+
+
+def _binary_suffix(content_type: str) -> str:
+    """Best-effort file extension for a non-text content type."""
+    mapping = {
+        "application/pdf": ".pdf",
+        "application/zip": ".zip",
+        "application/gzip": ".gz",
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/gif": ".gif",
+        "image/svg+xml": ".svg",
+        "image/webp": ".webp",
+        "application/octet-stream": ".bin",
+    }
+    return mapping.get(content_type, ".bin")
 
 
 # Allowed HTTP methods

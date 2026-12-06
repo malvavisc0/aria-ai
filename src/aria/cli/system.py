@@ -12,7 +12,9 @@ Example:
 """
 
 import json
+import os
 import platform
+import subprocess
 
 import typer
 from rich.console import Console
@@ -250,7 +252,37 @@ def hardware_cmd():
     Returns a JSON object with OS details, CPU core count, memory,
     and detected NVIDIA GPUs. Useful for agent introspection.
     """
-    import os
+
+    def _physical_cores() -> int | None:
+        """Physical CPU cores; None when the platform hides them."""
+        try:
+            if platform.system() == "Linux":
+                # Count unique (physical socket, core) pairs — logical
+                # siblings (SMT) share both ids.
+                pairs: set[tuple[str, str]] = set()
+                physical_id = core_id = ""
+                with open("/proc/cpuinfo") as f:
+                    for line in f:
+                        if line.startswith("physical id"):
+                            physical_id = line.split(":", 1)[1].strip()
+                        elif line.startswith("core id"):
+                            core_id = line.split(":", 1)[1].strip()
+                            pairs.add((physical_id, core_id))
+                return len(pairs) or None
+            if platform.system() == "Darwin":
+                result = subprocess.run(
+                    ["sysctl", "-n", "hw.physicalcpu"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                if result.returncode == 0 and result.stdout.strip().isdigit():
+                    return int(result.stdout.strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # SubprocessError covers a hung sysctl hitting its timeout;
+            # the count is best-effort, None means "platform hides it".
+            pass
+        return None
 
     info = {
         "os": {
@@ -261,14 +293,16 @@ def hardware_cmd():
             "processor": platform.processor(),
         },
         "cpu": {
-            "physical_cores": os.cpu_count(),
+            # os.cpu_count() counts hardware threads (SMT); physical
+            # cores come from the platform cache — report both, keyed
+            # accurately, so consumers do not double the core count.
+            "physical_cores": _physical_cores(),
+            "logical_cores": os.cpu_count(),
         },
     }
 
     # Memory info (cross-platform)
     try:
-        import subprocess
-
         if platform.system() == "Darwin":
             result = subprocess.run(
                 ["sysctl", "-n", "hw.memsize"],
@@ -292,7 +326,9 @@ def hardware_cmd():
                             "total_gb": round(kb / (1024**2), 2),
                         }
                         break
-    except Exception:
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # Memory reporting is best-effort; the key is omitted when the
+        # platform does not expose it.
         pass
 
     # GPU info (NVIDIA)
@@ -310,6 +346,8 @@ def hardware_cmd():
                 for gpu in gpus
             ]
     except Exception:
+        # GPU detection must never fail the whole report; an empty list
+        # is the accurate answer when probing fails.
         info["gpus"] = []
 
     typer.echo(json.dumps(info, indent=2))

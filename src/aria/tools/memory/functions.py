@@ -4,6 +4,7 @@ import uuid
 
 from aria.tools import Reason, err, ok
 from aria.tools.decorators import log_tool_call
+from aria.tools.identity import effective_agent_id
 
 from .database import MemoryDatabase, get_database
 
@@ -21,7 +22,7 @@ def memory(
     entry_id: str | None = None,
     query: str | None = None,
     max_results: int = 10,
-    agent_id: str = _DEFAULT_AGENT_ID,
+    agent_id: str | None = None,
 ) -> str:
     """Persistent key-value memory store across conversations.
 
@@ -54,7 +55,7 @@ def memory(
         entry_id: UUID of entry to update/delete.
         query: Search query for text search.
         max_results: Maximum results for search/list (default: 10).
-        agent_id: Agent identifier (auto-set, do not provide).
+        agent_id: Agent namespace (resolved per user; do not provide).
 
     Returns:
         JSON response with action-specific data.
@@ -64,6 +65,7 @@ def memory(
         - Use tags to organize entries by category for easier search.
     """
     action = action.lower().strip()
+    agent_id = effective_agent_id(_DEFAULT_AGENT_ID) if agent_id is None else agent_id
     db = get_database()
 
     if action == "store":
@@ -200,26 +202,11 @@ def _action_list(
     tags: list[str] | None,
     max_results: int,
 ) -> str:
-    """List all memory entries, optionally filtered by tags.
+    """List memory entries, optionally filtered by tags.
 
     When multiple tags are provided, returns entries matching ALL tags.
     """
-    if tags and len(tags) > 1:
-        # Multi-tag: intersect results for each tag
-        result_sets = []
-        for t in tags:
-            entries = db.list_entries(agent_id, tag=t, max_results=max_results)
-            result_sets.append({e["id"] for e in entries})
-        # Keep entries that appear in all tag result sets
-        common_ids = result_sets[0]
-        for s in result_sets[1:]:
-            common_ids &= s
-        # Re-fetch with the first tag and filter
-        entries = db.list_entries(agent_id, tag=tags[0], max_results=max_results)
-        entries = [e for e in entries if e["id"] in common_ids]
-    else:
-        tag = tags[0] if tags else None
-        entries = db.list_entries(agent_id, tag=tag, max_results=max_results)
+    entries = db.list_entries(agent_id, tags=tags, max_results=max_results)
 
     return ok(
         tool=_TOOL,

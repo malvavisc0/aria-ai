@@ -16,6 +16,12 @@ from aria.tools.shell.exceptions import (
 # Shell operators that separate pipeline/command segments
 _SHELL_OPERATORS = re.compile(r"\s*(?:\|{1,2}|&&|;)\s*")
 
+# Everything a token can be wrapped in when it names a command inside a
+# larger shell string: newlines, backgrounding, substitution, quoting.
+_TOKEN_SEPARATORS = re.compile(r"[\s|&;()\n\r]+")
+_LEADING_META = re.compile(r"^[`$\"']+")
+_TRAILING_META = re.compile(r"[`\"')]+$")
+
 
 def _extract_command_name(command: str) -> str:
     """Extract the base command name from a command string.
@@ -58,6 +64,31 @@ def _extract_all_command_names(command: str) -> list[str]:
     return names
 
 
+def _candidate_command_names(command: str) -> set[str]:
+    """Return every token that could name a command in *command*.
+
+    A blocklist check cannot rely on "first token of each segment":
+    newlines, single ``&``, command substitution (``$(...)``, backticks),
+    absolute paths (``/usr/bin/sudo``), and runner prefixes
+    (``env``, ``python -m``) all hide blocked names behind other tokens.
+    Every whitespace/operator-separated token is considered, with shell
+    metacharacters stripped and path basenames included. This errs toward
+    over-blocking (e.g. grepping a log for the word "sudo"), which is the
+    safe direction for a destructive-command rail.
+    """
+    names: set[str] = set()
+    for word in _TOKEN_SEPARATORS.split(command):
+        if not word or "=" in word:
+            continue
+        word = _LEADING_META.sub("", word)
+        word = _TRAILING_META.sub("", word)
+        if not word:
+            continue
+        names.add(word)
+        names.add(Path(word).name)
+    return names
+
+
 def _is_blocked_command(command: str) -> bool:
     """Check if any command in a pipeline is in the blocked list.
 
@@ -67,8 +98,7 @@ def _is_blocked_command(command: str) -> bool:
     Returns:
         True if any command name is blocked, False otherwise.
     """
-    cmd_names = _extract_all_command_names(command)
-    return any(name in BLOCKED_COMMANDS for name in cmd_names)
+    return bool(_candidate_command_names(command) & set(BLOCKED_COMMANDS))
 
 
 def _validate_command(command: str) -> None:

@@ -173,12 +173,18 @@ def _copy_streaming(
     """Stream-copy ``infile`` to ``outfile`` applying the modification."""
     old_total_lines = 0
     counter: list[int] = [0]
+    last_line_lacks_newline = False
 
     for i, line in enumerate(infile):
         old_total_lines += 1
+        last_line_lacks_newline = not line.endswith("\n")
         _process_position(i, line, offset, length, new_lines, outfile, counter)
 
     if offset >= old_total_lines:
+        # Insert at/after EOF: the final line may not end with a newline —
+        # add the separator so it is not fused with the first inserted line.
+        if old_total_lines and last_line_lacks_newline:
+            outfile.write("\n")
         _emit_insert_lines(new_lines, outfile, counter)
 
     return old_total_lines, counter[0]
@@ -290,18 +296,30 @@ def _write_file_overwrite(reason: str, file_name: str, contents: str) -> str:
 
 
 def _write_file_append(reason: str, file_name: str, contents: str) -> str:
-    """Append content to an existing file."""
+    """Append content to an existing file.
+
+    Appended content starts on a fresh line: a file whose last line has no
+    trailing newline gets one, so appended lines are never fused into it.
+    """
     logger.info(f"Appending to file: {file_name}")
 
     # Resolve path
     resolved_path = _secure_resolve_path(file_name)
 
+    separator_needed = False
+    if resolved_path.stat().st_size > 0:
+        with open(resolved_path, "rb") as f:
+            f.seek(-1, 2)
+            separator_needed = f.read(1) != b"\n"
+
     # Append content
     with open(resolved_path, "a", encoding="utf-8") as f:
+        if separator_needed:
+            f.write("\n")
         f.write(contents)
 
     # Calculate metrics
-    bytes_appended = len(contents.encode("utf-8"))
+    bytes_appended = len(contents.encode("utf-8")) + (1 if separator_needed else 0)
     new_total_lines = _count_lines_efficiently(resolved_path)
     new_file_size = resolved_path.stat().st_size
 
@@ -358,19 +376,28 @@ def edit_file(
     # Resolve path
     resolved_path = _secure_resolve_path(file_name)
 
+    # Validate offset against the real file: an offset past the end of the
+    # file cannot insert or delete anything and would silently no-op.
+    old_total_lines = _count_lines_efficiently(resolved_path)
+    if offset > old_total_lines:
+        raise FileOperationError(
+            f"offset {offset} is past the end of the file "
+            f"({old_total_lines} lines). Valid range: 0..{old_total_lines}."
+        )
+
     # Always create backup before modification
     backup_path = _create_backup(resolved_path)
 
     # Modify lines using streaming
-    old_total_lines, new_total_lines = _modify_lines_streaming(
+    _, new_total_lines = _modify_lines_streaming(
         resolved_path, offset, length, new_lines
     )
 
-    # Calculate lines affected
-    if new_lines is not None:
-        lines_affected = len(new_lines)
-    else:
-        lines_affected = length
+    # Report what actually changed: a replace/delete extending past EOF
+    # removes fewer lines than requested, so the affected window is the
+    # larger of the rows removed and the rows inserted.
+    lines_removed = min(length, max(0, old_total_lines - offset))
+    lines_affected = max(lines_removed, len(new_lines or []))
 
     # Build and return response
     data = {

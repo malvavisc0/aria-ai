@@ -42,7 +42,10 @@ def _check_env_vars(checks: list[CheckResult]) -> None:
             )
         )
     else:
-        for var in REQUIRED_ENV_VARS:
+        # Report only the mode-appropriate list: listing an exempt var
+        # (e.g. CHAT_MODEL_PATH in remote mode) as failed would block a
+        # valid remote configuration.
+        for var in required:
             if os.getenv(var):
                 continue
             checks.append(

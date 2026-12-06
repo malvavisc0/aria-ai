@@ -263,6 +263,7 @@ class _VllmCommandMixin(_VllmContextMixin):
 
         gpu_mem = self._resolve_gpu_mem(max_model_len)
 
+        requested_context = max_model_len
         # Clamp max_model_len to GPU KV cache capacity. vLLM requires the GPU
         # KV cache to hold at least one request at max_model_len; RAM offload
         # helps concurrency but cannot extend the per-request maximum.
@@ -275,7 +276,9 @@ class _VllmCommandMixin(_VllmContextMixin):
             enforce_eager=VllmConfig.enforce_eager,
         )
 
-        kv_offload_size = self._resolve_kv_offload_size(max_model_len)
+        kv_offload_size = self._resolve_kv_offload_size(
+            requested_context, max_model_len, gpu_mem
+        )
 
         return self._build_vllm_cmd(
             model_path=Chat.model_path,
@@ -334,8 +337,18 @@ class _VllmCommandMixin(_VllmContextMixin):
             enforce_eager=VllmConfig.enforce_eager,
         )
 
-    def _resolve_kv_offload_size(self, max_model_len: int) -> float | None:
-        """Resolve KV offload size: explicit > auto-calculated > None."""
+    def _resolve_kv_offload_size(
+        self, requested_context: int, effective_context: int, gpu_mem: float
+    ) -> float | None:
+        """Resolve KV offload size: explicit > auto (VRAM-tight) > None.
+
+        ``auto`` enables offloading only when VRAM is actually
+        insufficient — the requested context did not fit the GPU KV cache
+        and was clamped. When the context fits, auto stays off so the
+        documented 10-30% long-context latency hit (and the disabled
+        hybrid KV manager) is not paid for nothing. ``ram`` always
+        offloads.
+        """
         from aria.config.api import Vllm as VllmConfig
         from aria.config.models import Chat
 
@@ -346,8 +359,14 @@ class _VllmCommandMixin(_VllmContextMixin):
         ):
             return kv_offload_size
 
+        if VllmConfig.kv_offload_mode == "auto" and effective_context >= (
+            requested_context
+        ):
+            # The context was not clamped — VRAM is sufficient, auto off.
+            return None
+
         kv_mb = _estimate_kv_cache_mb(
-            Chat.model_path, max_model_len, VllmConfig.kv_cache_dtype
+            Chat.model_path, effective_context, VllmConfig.kv_cache_dtype
         )
         if kv_mb is None or kv_mb <= 0:
             return None

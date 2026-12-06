@@ -32,6 +32,7 @@ from aria.server.process_utils import (
     clear_state,
     is_process_running,
     load_state,
+    pids_on_port,
     save_state,
     stop_process_group,
 )
@@ -170,8 +171,17 @@ class VllmServerManager(_VllmCommandMixin):
             f"Port {port} is already in use — checking for stale vLLM processes..."
         )
 
-        # Try to identify the process listening on the port.
-        stale_pids = self._find_orphan_pids()
+        # Only vLLM groups that actually hold *port* are stale for this
+        # start; killing every vLLM on the machine would terminate healthy
+        # servers belonging to other aria instances.
+        listeners = pids_on_port(port)
+        listener_pgids: set[int] = set()
+        for listener in listeners:
+            try:
+                listener_pgids.add(os.getpgid(listener))
+            except (OSError, ProcessLookupError):
+                continue
+        stale_pids = [pid for pid in self._find_orphan_pids() if pid in listener_pgids]
 
         if not stale_pids:
             raise RuntimeError(
@@ -403,8 +413,8 @@ class VllmServerManager(_VllmCommandMixin):
 
     def _stop_orphans(
         self, orphans: list[int], killed: set[int], timeout: float
-    ) -> tuple[set[int], dict[str, int]]:
-        new_survivors: dict[str, int] = {}
+    ) -> tuple[set[int], set[int]]:
+        new_survivors: set[int] = set()
         for pid in orphans:
             if pid in killed or not is_process_running(pid):
                 continue
@@ -412,10 +422,12 @@ class VllmServerManager(_VllmCommandMixin):
             if stopped or not is_process_running(pid):
                 killed.add(pid)
             else:
-                new_survivors[f"orphan-{pid}"] = pid
+                new_survivors.add(pid)
         return killed, new_survivors
 
-    def stop_all(self, timeout: float = 10.0, skip_vllm: bool = False) -> None:
+    def stop_all(
+        self, timeout: float = 10.0, skip_vllm: bool = False
+    ) -> tuple[set[int], set[int]]:
         """Stop all running vLLM server processes.
 
         Sends SIGTERM to the process group, waits for graceful shutdown,
@@ -427,13 +439,19 @@ class VllmServerManager(_VllmCommandMixin):
             skip_vllm: If True, clear PID tracking without killing the
                 vLLM processes. The processes will keep running as orphans.
                 Useful for rapid API restarts without model reload.
+
+        Returns:
+            ``(killed, survivors)`` PID sets so callers can report what
+            actually happened instead of assuming success.
         """
         if skip_vllm:
             logger.info("Skipping vLLM shutdown — processes will keep running")
             self._clear_pids()
-            return
+            return set(), set()
 
-        killed_pids, survivors = self._stop_tracked_pids(timeout)
+        killed_pids, tracked_survivors = self._stop_tracked_pids(timeout)
+        # Survivor PIDs from both phases, as a plain set.
+        survivors: set[int] = set(tracked_survivors.values())
 
         # Phase 2: Scan for orphaned vLLM processes not in the PID file
         orphans = self._find_orphan_pids()
@@ -449,9 +467,12 @@ class VllmServerManager(_VllmCommandMixin):
             survivors.update(orphan_survivors)
 
         if survivors:
-            self._pids = survivors
+            # Preserve survivors in the PID file (keyed by role/orphan id)
+            # so a retry can target them again.
+            self._pids = {f"survivor-{pid}": pid for pid in survivors}
             self._save_pids()
             logger.warning(f"Some vLLM processes survived shutdown: {survivors}")
         else:
             self._clear_pids()
             logger.info("All vLLM server instances stopped.")
+        return killed_pids, survivors

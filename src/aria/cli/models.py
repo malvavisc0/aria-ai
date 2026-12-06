@@ -95,10 +95,11 @@ def _resolve_model_config(alias: str) -> tuple[str, str]:
             f"{env_var} is not set. Please configure it in your .env file."
         )
 
-    # Get the raw value (HF repo ID) from the env var
-    from os import getenv
-
-    repo_id = getenv(env_var, "")
+    # The env var may hold either an HF repo ID or an absolute local path
+    # (both documented); only a repo ID is meaningful for a download.
+    repo_id = model_path
+    if Path(repo_id).is_absolute():
+        repo_id = ""
 
     return repo_id, model_path
 
@@ -145,6 +146,15 @@ def download_command(
         repo_id, local_dir = _resolve_model_config(model)
     except typer.BadParameter as e:
         error_console.print(f"[red]Error: {e}[/red]")
+        raise typer.Exit(1)
+
+    if not repo_id:
+        error_console.print(
+            f"[red]Error: {model} model is configured as a local path "
+            f"({local_dir}) — nothing to download. Point "
+            f"{'CHAT_MODEL_PATH' if model == 'chat' else 'EMBED_MODEL_PATH'} "
+            "at a HuggingFace repo ID to download.[/red]"
+        )
         raise typer.Exit(1)
 
     resolved_token = token or HuggingFace.token

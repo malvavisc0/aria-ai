@@ -2,7 +2,7 @@
 
 import json
 import os
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import httpx
 
@@ -14,6 +14,26 @@ from aria.tools.search.tests._download_helpers import (
 )
 
 
+def _streaming_client(mock_client_class, body: bytes, content_type: str) -> MagicMock:
+    """Build an ``httpx.Client`` mock speaking the streaming API."""
+    mock_response = MagicMock()
+    mock_response.headers = {"content-type": content_type}
+    mock_response.encoding = None
+    mock_response.raise_for_status = Mock()
+    mock_response.iter_bytes.return_value = [body]
+
+    stream_cm = MagicMock()
+    stream_cm.__enter__.return_value = mock_response
+    stream_cm.__exit__.return_value = False
+
+    mock_client = MagicMock()
+    mock_client.stream.return_value = stream_cm
+    mock_client.__enter__.return_value = mock_client
+    mock_client.__exit__.return_value = False
+    mock_client_class.return_value = mock_client
+    return mock_client
+
+
 class TestGetFileFromURL:
     """Test the main download function."""
 
@@ -21,17 +41,11 @@ class TestGetFileFromURL:
     @patch("aria.tools.search._download_internals.httpx.Client")
     def test_download_html_success(self, mock_client):
         """Test successful HTML download."""
-        # Mock HTTP response
-        mock_response = Mock()
-        mock_response.text = "<html><body>Test</body></html>"
-        mock_response.headers = {"content-type": "text/html"}
-        mock_response.raise_for_status = Mock()
-
-        mock_client_instance = Mock()
-        mock_client_instance.get.return_value = mock_response
-        mock_client_instance.__enter__ = Mock(return_value=mock_client_instance)
-        mock_client_instance.__exit__ = Mock(return_value=False)
-        mock_client.return_value = mock_client_instance
+        _streaming_client(
+            mock_client,
+            b"<html><body>Test</body></html>",
+            "text/html",
+        )
 
         # Download file
         result_json = download("Testing file download", "https://example.com")
@@ -83,16 +97,11 @@ class TestGetFileFromURL:
     @patch("aria.tools.search._download_internals.httpx.Client")
     def test_download_with_different_formats(self, mock_client):
         """Test download with different output formats."""
-        mock_response = Mock()
-        mock_response.text = "<html><body>Test</body></html>"
-        mock_response.headers = {"content-type": "text/html"}
-        mock_response.raise_for_status = Mock()
-
-        mock_client_instance = Mock()
-        mock_client_instance.get.return_value = mock_response
-        mock_client_instance.__enter__ = Mock(return_value=mock_client_instance)
-        mock_client_instance.__exit__ = Mock(return_value=False)
-        mock_client.return_value = mock_client_instance
+        _streaming_client(
+            mock_client,
+            b"<html><body>Test</body></html>",
+            "text/html",
+        )
 
         for fmt in ["auto", "text", "html"]:
             result_json = download(

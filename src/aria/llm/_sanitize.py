@@ -179,49 +179,47 @@ def _ensure_ak_copy(
 
 def _sanitize_choice_delta_tool_call(
     tc: Any,
-    raw_tool_calls: list,
     new_tool_calls: list,
     ak: dict[str, Any],
+    ak_copy: dict[str, Any] | None,
 ) -> tuple[Any, dict[str, Any] | None, bool]:
     if not (hasattr(tc, "function") and hasattr(tc.function, "arguments")):
-        return tc, None, False
+        return tc, ak_copy, False
     raw_args = tc.function.arguments
     fixed = _sanitize_tool_call_arguments_json(raw_args)
     if fixed == raw_args:
-        return tc, None, False
+        return tc, ak_copy, False
     logger.debug(
         "Sanitized additional_kwargs tool_call args: {} → {}",
         repr(raw_args)[:120],
         repr(fixed)[:120],
     )
-    ak_copy = _ensure_ak_copy(ak, None)
-    raw_tool_calls = ak_copy["tool_calls"]
-    tc = raw_tool_calls[len(new_tool_calls)]
-    tc.function.arguments = fixed
-    return tc, ak_copy, True
+    ak_copy = _ensure_ak_copy(ak, ak_copy)
+    copied = ak_copy["tool_calls"][len(new_tool_calls)]
+    copied.function.arguments = fixed
+    return copied, ak_copy, True
 
 
 def _sanitize_dict_tool_call(
     tc: Any,
-    raw_tool_calls: list,
     new_tool_calls: list,
     ak: dict[str, Any],
+    ak_copy: dict[str, Any] | None,
 ) -> tuple[Any, dict[str, Any] | None, bool]:
     if not isinstance(tc, dict):
-        return tc, None, False
+        return tc, ak_copy, False
     func = tc.get("function", {})
     if "arguments" not in func:
-        return tc, None, False
+        return tc, ak_copy, False
     raw_args = func["arguments"]
     fixed = _sanitize_tool_call_arguments_json(raw_args)
     if fixed == raw_args:
-        return tc, None, False
-    ak_copy = _ensure_ak_copy(ak, None)
-    raw_tool_calls = ak_copy["tool_calls"]
-    tc = raw_tool_calls[len(new_tool_calls)]
-    func = tc.get("function", {})
-    func["arguments"] = fixed
-    return tc, ak_copy, True
+        return tc, ak_copy, False
+    ak_copy = _ensure_ak_copy(ak, ak_copy)
+    copied = ak_copy["tool_calls"][len(new_tool_calls)]
+    copied_func = copied.get("function", {})
+    copied_func["arguments"] = fixed
+    return copied, ak_copy, True
 
 
 def _sanitize_additional_kwargs_tool_calls(
@@ -231,21 +229,22 @@ def _sanitize_additional_kwargs_tool_calls(
     if "tool_calls" not in ak:
         return None, False
     raw_tool_calls = ak["tool_calls"]
+    if not isinstance(raw_tool_calls, list):
+        return None, False
     new_tool_calls = []
     ak_copy: dict[str, Any] | None = None
     changed = False
     for tc in raw_tool_calls:
         tc, ak_copy, did_change = _sanitize_choice_delta_tool_call(
-            tc, raw_tool_calls, new_tool_calls, ak
+            tc, new_tool_calls, ak, ak_copy
         )
         if did_change:
             changed = True
-        tc, ak_copy_2, did_change = _sanitize_dict_tool_call(
-            tc, raw_tool_calls, new_tool_calls, ak
+        tc, ak_copy, did_change = _sanitize_dict_tool_call(
+            tc, new_tool_calls, ak, ak_copy
         )
         if did_change:
             changed = True
-            ak_copy = ak_copy or ak_copy_2
         new_tool_calls.append(tc)
     return ak_copy if changed else None, changed
 

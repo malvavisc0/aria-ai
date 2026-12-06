@@ -34,17 +34,19 @@ def _head_tail_preview(text: str) -> str:
         text: Full text to preview.
 
     Returns:
-        Short head/tail preview string.
+        Short head/tail preview string with an explicit omission marker
+        whenever any character is left out.
     """
-    if not text:
-        return ""
+    if len(text) <= _HEAD_TAIL_PREVIEW:
+        return text
     head = text[:_HEAD_TAIL_PREVIEW]
-    tail_start = max(0, len(text) - _HEAD_TAIL_PREVIEW)
-    tail = text[tail_start:]
-    preview = head
-    if len(text) > _HEAD_TAIL_PREVIEW * 2:
-        preview = f"{head}...[{len(text) - _HEAD_TAIL_PREVIEW * 2} chars omitted]{tail}"
-    return preview
+    # Too short for a disjoint head AND tail — keep the head and mark the
+    # dropped remainder; the full output stays available via stdout_file.
+    if len(text) <= _HEAD_TAIL_PREVIEW * 2:
+        return f"{head}...[{len(text) - _HEAD_TAIL_PREVIEW} chars omitted]"
+    tail = text[-_HEAD_TAIL_PREVIEW:]
+    omitted = len(text) - _HEAD_TAIL_PREVIEW * 2
+    return f"{head}...[{omitted} chars omitted]{tail}"
 
 
 def _build_response(
@@ -154,13 +156,20 @@ def _execute_command_internal(
             execution_time=elapsed,
         )
 
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         elapsed = time.time() - start_time
         logger.warning(f"Command timed out after {timeout}s")
+        # TimeoutExpired carries whatever the process printed before the
+        # deadline; keep it so a long-running command's partial output is
+        # not silently discarded.
+        partial_stdout = exc.stdout if isinstance(exc.stdout, str) else ""
+        partial_stderr = exc.stderr if isinstance(exc.stderr, str) else ""
         return _build_response(
             operation,
             display_command,
             working_dir_str,
+            stdout=partial_stdout,
+            stderr=partial_stderr,
             execution_time=elapsed,
             timed_out=True,
         )

@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import Engine, create_engine, event, select
+from sqlalchemy import Engine, and_, create_engine, event, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from aria.config.database import SQLite
@@ -329,6 +330,11 @@ class ConversationStore:
     ) -> UserRecord:
         """Return the user with *identifier*, creating it when absent.
 
+        Two concurrent first requests for a new user can both pass the
+        existence check and race the INSERT; the loser's IntegrityError
+        means the winner already created the row, so re-read instead of
+        failing the request.
+
         Args:
             identifier: Account identifier; defaults to the CLI's ``local``.
             display_name: Used only when creating; ignored otherwise.
@@ -339,7 +345,10 @@ class ConversationStore:
         existing = self.get_user(identifier)
         if existing is not None:
             return existing
-        return self.create_user(identifier, display_name=display_name)
+        try:
+            return self.create_user(identifier, display_name=display_name)
+        except IntegrityError:
+            return self.get_user(identifier)  # type: ignore[return-value]
 
     def list_users(self) -> list[UserRecord]:
         """Return all users ordered by creation time, oldest first."""
@@ -587,6 +596,10 @@ class ConversationStore:
         """Delete *message_id* and every later message in the conversation.
 
         Used by edit-and-rerun. Returns the number of deleted messages.
+        Matching uses the same ``(created_at, id)`` ordering the reads
+        use, so equal timestamps (or a clock step between appends) delete
+        exactly the suffix the user sees — and the conversation is marked
+        updated so the thread re-sorts in listings.
         """
         with Session(self.engine) as session:
             target = session.get(Message, message_id)
@@ -595,11 +608,23 @@ class ConversationStore:
             stmt = (
                 select(Message)
                 .where(Message.conversation_id == conversation_id)
-                .where(Message.created_at >= target.created_at)
+                .where(
+                    or_(
+                        Message.created_at > target.created_at,
+                        and_(
+                            Message.created_at == target.created_at,
+                            Message.id >= target.id,
+                        ),
+                    )
+                )
             )
             messages = session.scalars(stmt).all()
             for msg in messages:
                 session.delete(msg)
+            if messages:
+                conversation = session.get(Conversation, conversation_id)
+                if conversation is not None:
+                    conversation.updated_at = _utcnow()
             session.commit()
             return len(messages)
 

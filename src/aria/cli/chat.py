@@ -159,18 +159,22 @@ class _Renderer:
                 sources = event.answer_text.rsplit("**Sources:**", 1)[1].strip()
                 status_console.print(f"[dim]Sources: {sources}[/dim]")
             if self.show_thread:
-                status_console.print(f"[dim]thread {event.thread_id}[/dim]")
+                status_console.print(f"[dim]thread: {event.thread_id}[/dim]")
             if event.tools_called:
-                status_console.print(f"[dim]{len(event.tools_called)} step(s)[/dim]")
+                status_console.print(
+                    f"[dim]{len(event.tools_called)} tool step(s) completed[/dim]"
+                )
             return
 
         if isinstance(event, TurnFailed):
             self.failed = True
             if self.answer_started:
                 console.print()
-            error_console.print(f"✗ {event.error}")
+            error_console.print(f"✗ Turn failed: {event.error}")
             if not event.cancelled:
-                error_console.print("[dim]partial answer saved[/dim]")
+                error_console.print(
+                    "[dim]Your partial answer was saved to the thread.[/dim]"
+                )
 
 
 def _resolve_user(store: ConversationStore, user_id: str) -> UserRecord:
@@ -186,7 +190,11 @@ def _resolve_conversation(
 ) -> ConversationRecord:
     if thread_id:
         conversation = store.get_conversation(thread_id)
-        if conversation is None:
+        # Enforce ownership exactly like the HTTP API does: a --user that
+        # does not own the thread must not read or append to it.
+        if conversation is None or (
+            conversation.user_id is not None and conversation.user_id != user.id
+        ):
             raise typer.BadParameter(f"Thread not found: {thread_id}")
         return conversation
     if continue_:
@@ -288,14 +296,16 @@ def ask(
 def _print_thread_list(store: ConversationStore, user: UserRecord) -> None:
     conversations = store.list_conversations(user.id, limit=30)
     if not conversations:
-        console.print("[dim]No threads yet.[/dim]")
+        console.print("[dim]No threads yet — /new starts one.[/dim]")
         return
     table = Table(title="Threads", show_lines=False)
     table.add_column("ID", style="cyan", no_wrap=True)
     table.add_column("Title")
     table.add_column("Updated", style="dim")
     for conversation in conversations:
-        table.add_row(conversation.id[:8], conversation.title, conversation.updated_at)
+        # Full id: /resume needs the exact key, so a truncated display
+        # would force the user to re-list threads to recover it.
+        table.add_row(conversation.id, conversation.title, conversation.updated_at)
     console.print(table)
 
 
@@ -304,7 +314,7 @@ def _print_jobs() -> None:
 
     jobs = list_jobs()
     if not jobs:
-        console.print("[dim]No background jobs.[/dim]")
+        console.print("[dim]No background jobs running.[/dim]")
         return
     for job in jobs:
         state = "[cyan]running[/cyan]" if job.running else "[dim]exited[/dim]"
@@ -316,15 +326,15 @@ def _print_jobs() -> None:
 def _chat_help() -> None:
     console.print(
         "[bold]Commands[/bold]\n"
-        "  /new              start a new thread\n"
-        "  /resume <id>      switch to a thread\n"
-        "  /threads          list threads\n"
-        "  /attach <path>    attach a file to the next turn\n"
-        "  /knowledge        ground the next turn in the knowledge hub\n"
-        "  /enhance          enhance the next prompt\n"
-        "  /jobs             list background jobs\n"
-        "  /quit             exit\n"
-        "  /help             show this help"
+        "  /new                start a new thread\n"
+        "  /resume <id>        switch to a thread (full id from /threads)\n"
+        "  /threads            list threads\n"
+        "  /attach <path>      attach a file to the next turn\n"
+        "  /knowledge          ground the next turn in the knowledge hub\n"
+        "  /enhance            enhance the next prompt\n"
+        "  /jobs               list background jobs\n"
+        "  /quit               exit\n"
+        "  /help               show this help"
     )
 
 
@@ -404,7 +414,10 @@ async def _chat_loop(
                     conversation = await asyncio.to_thread(
                         store.create_conversation, user.id
                     )
-                    console.print(f"[dim]new thread {conversation.id[:8]}[/dim]")
+                    console.print(
+                        f"[dim]started new thread {conversation.id[:8]} · "
+                        "untitled[/dim]"
+                    )
                     continue
                 if command == "/threads":
                     await asyncio.to_thread(_print_thread_list, store, user)
@@ -414,13 +427,14 @@ async def _chat_loop(
                         console.print("[red]usage: /resume <thread id>[/red]")
                         continue
                     found = await asyncio.to_thread(store.get_conversation, arg)
-                    if found is None:
+                    if found is None or (
+                        found.user_id is not None and found.user_id != user.id
+                    ):
                         console.print(f"[red]thread not found: {arg}[/red]")
                         continue
                     conversation = found
                     console.print(
-                        f"[dim]thread {conversation.id[:8]} · "
-                        f"{conversation.title}[/dim]"
+                        f"[dim]thread {conversation.id} · {conversation.title}[/dim]"
                     )
                     continue
                 if command == "/attach":
@@ -428,15 +442,19 @@ async def _chat_loop(
                         console.print("[red]usage: /attach <path>[/red]")
                         continue
                     attachments.append(arg)
-                    console.print(f"[dim]attached {arg}[/dim]")
+                    console.print(f"[dim]attached {arg} to the next turn[/dim]")
                     continue
                 if command == "/knowledge":
                     knowledge_next = True
-                    console.print("[dim]knowledge grounding on for next turn[/dim]")
+                    console.print(
+                        "[dim]knowledge hub grounding enabled for the next turn[/dim]"
+                    )
                     continue
                 if command == "/enhance":
                     enhance_next = True
-                    console.print("[dim]prompt enhancement on for next turn[/dim]")
+                    console.print(
+                        "[dim]prompt enhancement enabled for the next turn[/dim]"
+                    )
                     continue
                 if command == "/jobs":
                     await asyncio.to_thread(_print_jobs)

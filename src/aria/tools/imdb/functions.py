@@ -132,7 +132,7 @@ def _imdb_tool(error_not_found_msg_template: str, *, id_param: str = "imdb_id"):
 
             if not isinstance(raw_id, str) or not raw_id.strip():
                 return tool_error_response(
-                    get_function_name(),
+                    func.__name__,
                     reason,
                     ValueError(ERROR_EMPTY_IMDB_ID),
                 )
@@ -146,16 +146,16 @@ def _imdb_tool(error_not_found_msg_template: str, *, id_param: str = "imdb_id"):
                 expected_not_found = _format_not_found_msg(normalized_id)
                 if "not found" in str(e).lower() or expected_not_found in str(e):
                     return tool_error_response(
-                        get_function_name(),
+                        func.__name__,
                         reason,
                         ValueError(expected_not_found),
                     )
-                logger.error(f"{get_function_name()} validation error: {e}")
-                return tool_error_response(get_function_name(), reason, e)
+                logger.error(f"{func.__name__} validation error: {e}")
+                return tool_error_response(func.__name__, reason, e)
             except Exception as e:
                 logger.error(f"{func.__name__} failed: {e}")
                 return tool_error_response(
-                    get_function_name(),
+                    func.__name__,
                     reason,
                     RuntimeError(_classify_error(e)),
                 )
@@ -166,8 +166,9 @@ def _imdb_tool(error_not_found_msg_template: str, *, id_param: str = "imdb_id"):
 
 
 def _no_results(reason: str, query: str) -> str:
+    # depth=2: the caller is the tool function that hit the empty result.
     return tool_error_response(
-        get_function_name(),
+        get_function_name(depth=2),
         reason,
         ValueError(ERROR_NO_RESULTS.format(query=query)),
     )
@@ -311,7 +312,9 @@ def get_movie_details(reason: Reason, imdb_id: str) -> str:
         "title": movie.title,
         "year": movie.year,
         "kind": movie.kind,
-        "duration": movie.duration,
+        # MovieDetail.duration is minutes; episodes report seconds — the
+        # unit is part of the key so consumers cannot mix them up.
+        "duration_minutes": movie.duration,
         "rating": movie.rating,
         "votes": movie.votes,
         "metacritic_rating": movie.metacritic_rating,
@@ -456,7 +459,9 @@ def get_all_series_episodes(reason: Reason, imdb_id: str) -> str:
             "votes": ep.votes,
             "plot": ep.plot,
             "release_date": ep.release_date,
-            "duration": ep.duration,
+            # BulkedEpisode.duration is seconds; movie details report
+            # minutes — label the unit so consumers cannot mix them up.
+            "duration_seconds": ep.duration,
             "genres": ep.genres or [],
         }
         for ep in episodes

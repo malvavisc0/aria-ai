@@ -5,10 +5,25 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+# Values are everything after `=` up to an optional `#` comment that is
+# preceded by whitespace. A bare `#` (e.g. inside `sk-abc#secret`) is part
+# of the value — shell-style .env files have no quoting to disambiguate,
+# so python-dotenv's semantics are mirrored. A quoted value may contain
+# ` # ` (it is taken whole up to the closing quote), which is why the
+# quoted form is matched before the comment split can consume it.
 _LINE_RE = re.compile(
-    r"^(?P<key>[A-Z_][A-Z0-9_]*)\s*=\s*(?P<value>[^#]*?)"
-    r"(?:\s*#\s*(?P<comment>.*))?$"
+    r"^(?:export\s+)?(?P<key>[A-Z_][A-Z0-9_]*)\s*=\s*"
+    r"(?:(?P<quoted>\"[^\"]*\"|'[^']*')"
+    r"|(?P<value>.*?))(?:\s+#\s*(?P<comment>.*))?$"
 )
+
+
+def _unquote(value: str) -> str:
+    """Strip matching surrounding quotes from a .env value."""
+    stripped = value.strip()
+    if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in ("'", '"'):
+        return stripped[1:-1]
+    return stripped
 
 
 def parse_dotenv(path: Path) -> tuple[dict[str, str], list[str]]:
@@ -24,17 +39,31 @@ def parse_dotenv(path: Path) -> tuple[dict[str, str], list[str]]:
 
     for line in path.read_text(encoding="utf-8").splitlines():
         raw_lines.append(line)
-        match = _LINE_RE.match(line)
+        match = _LINE_RE.match(line.strip())
         if match:
-            values[match.group("key")] = match.group("value").strip()
+            values[match.group("key")] = _unquote(
+                match.group("quoted") or match.group("value")
+            )
 
     return values, raw_lines
 
 
+def _format_value(value: str) -> str:
+    """Quote a value that would not round-trip bare.
+
+    A value containing `` #`` would be read back as a comment, and one
+    with outer whitespace would be trimmed away — double quotes preserve
+    both, matching what python-dotenv writes.
+    """
+    if " #" in value or value != value.strip():
+        return f'"{value}"'
+    return value
+
+
 def _format_existing_line(key: str, new_value: str, comment: str | None) -> str:
     if comment:
-        return f"{key} = {new_value}  # {comment}"
-    return f"{key} = {new_value}"
+        return f"{key} = {_format_value(new_value)}  # {comment}"
+    return f"{key} = {_format_value(new_value)}"
 
 
 def _replace_known_keys(
@@ -62,7 +91,7 @@ def _append_missing_keys(
     if out and out[-1].strip():
         out.append("")
     for key in missing:
-        out.append(f"{key} = {values[key]}")
+        out.append(f"{key} = {_format_value(values[key])}")
     return out
 
 

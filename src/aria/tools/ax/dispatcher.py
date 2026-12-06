@@ -551,10 +551,19 @@ async def _dispatch_ax(
     if isinstance(fn, str):
         return fn, [], None
 
+    # reason/agent_id (and action for injected families) are runtime-owned:
+    # the model supplies call_args, so stripping them before the merge keeps
+    # the dispatcher-provided reason and prevents args={"agent_id": ...}
+    # from forging another user's tool-state namespace. The hidden set
+    # mirrors the one _accepted_args reports.
+    hidden = {"reason", "agent_id"} | ({"action"} if inject_action else set())
+    forged = sorted(hidden & set(call_args))
+    call_args = {k: v for k, v in call_args.items() if k not in hidden}
     kwargs: dict[str, Any] = {"reason": reason, **call_args}
     if inject_action:
         kwargs["action"] = command
     kwargs, ignored = _split_kwargs(fn, kwargs, family, command)
+    ignored = sorted(set(ignored) | set(forged))
     accepted = _accepted_args(fn, inject_action)
 
     response = await _invoke_target(fn, kwargs, reason, family, command, accepted)

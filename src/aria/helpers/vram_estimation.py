@@ -217,26 +217,45 @@ def _clamp_to_free_vram(
     ``--gpu-memory-utilization`` is applied to total VRAM, not free. If
     utilization × total > free, vLLM OOMs. Returns a clamped value (or the
     original if no other processes are detected).
+
+    The floor is a lower bound only when it is itself safe: with little
+    free VRAM, ``min_util × total`` can still exceed what is free, and
+    returning it would guarantee the OOM the clamp exists to prevent —
+    in that case the safe bound wins, however small.
     """
     if free_vram_mb <= 0:
         return utilization
 
     cuda_margin_mb = 256
-    max_safe_util = max(min_util, (free_vram_mb - cuda_margin_mb) / total_vram_mb)
-    if utilization <= max_safe_util:
+    safe_util = (free_vram_mb - cuda_margin_mb) / total_vram_mb
+    if utilization <= safe_util:
         return utilization
 
-    clamped = round(max_safe_util, 2)
-    logger.info(
-        "Clamping gpu_memory_utilization from {orig:.2f} to "
-        "{clamped:.2f} — other CUDA processes using "
-        "{used_mb} MiB VRAM (free: {free} MiB, total: {total} MiB)",
-        orig=utilization,
-        clamped=clamped,
-        used_mb=total_vram_mb - free_vram_mb,
-        free=free_vram_mb,
-        total=total_vram_mb,
-    )
+    # The floor only raises the result when it is itself safe; below the
+    # safe bound the clamp wins, however small (never negative).
+    clamped = max(0.0, round(safe_util, 2))
+    if clamped < min_util:
+        logger.warning(
+            "Free VRAM ({free} MiB) is below the {min_util:.0%} floor; "
+            "using the safe utilization {clamped:.2f} instead — other CUDA "
+            "processes hold {used_mb} MiB of {total} MiB total.",
+            free=free_vram_mb,
+            min_util=min_util,
+            clamped=clamped,
+            used_mb=total_vram_mb - free_vram_mb,
+            total=total_vram_mb,
+        )
+    else:
+        logger.info(
+            "Clamping gpu_memory_utilization from {orig:.2f} to "
+            "{clamped:.2f} — other CUDA processes using "
+            "{used_mb} MiB VRAM (free: {free} MiB, total: {total} MiB)",
+            orig=utilization,
+            clamped=clamped,
+            used_mb=total_vram_mb - free_vram_mb,
+            free=free_vram_mb,
+            total=total_vram_mb,
+        )
     return clamped
 
 

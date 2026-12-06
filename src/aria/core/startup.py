@@ -76,6 +76,10 @@ def cleanup_orphaned_collections() -> None:
         return
 
     try:
+        # Lazy import: pulls the heavy chromadb/llama-index stack only when
+        # a cleanup actually runs, and keeps the collection name single-sourced.
+        from aria.server.knowledge_hub import KNOWLEDGE_COLLECTION
+
         collections = _state.vector_db.list_collections()
         if not collections:
             return
@@ -84,6 +88,9 @@ def cleanup_orphaned_collections() -> None:
             result = conn.execute(text("SELECT id FROM conversations"))
             active_ids = {row[0] for row in result}
 
+        # The knowledge hub shares the Chroma client under a fixed,
+        # non-conversation name; it must survive conversation cleanup.
+        active_ids.add(KNOWLEDGE_COLLECTION)
         orphaned = [c.name for c in collections if c.name not in active_ids]
         for name in orphaned:
             _state.vector_db.delete_collection(name)

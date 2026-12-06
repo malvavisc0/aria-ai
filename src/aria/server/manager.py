@@ -12,6 +12,8 @@ from datetime import datetime
 from urllib.error import URLError
 from urllib.request import urlopen
 
+from loguru import logger
+
 from aria.config.folders import Data as DataConfig
 from aria.config.folders import Debug as DebugConfig
 from aria.config.service import Server
@@ -124,17 +126,20 @@ class ServerManager:
             return f"{phase} startup failed: {error}"
         return content
 
-    def __init__(self, host: str = Server.host, port: int = Server.port):
+    def __init__(self, host: str | None = None, port: int | None = None):
         """Initialize the ServerManager.
 
         Args:
-            host: Host address to bind the server to. Defaults to Server.host.
-            port: Port number to listen on. Defaults to Server.port.
+            host: Host address to bind the server to. Defaults to the
+                configured ``Server.host`` resolved at call time (so a
+                ``reload_env`` is honored, unlike an import-time default).
+            port: Port number to listen on. Defaults to ``Server.port``
+                at call time.
 
         Loads any existing process state from the PID file.
         """
-        self._host = host
-        self._port = port
+        self._host = host if host is not None else Server.host
+        self._port = port if port is not None else Server.port
         self._process: subprocess.Popen | None = None
         self._started_at: datetime | None = None
 
@@ -274,6 +279,11 @@ class ServerManager:
 
         This method blocks until the server is stopped (Ctrl+C).
         Does nothing if the server is already running.
+
+        The child is spawned with ``Popen`` (not ``subprocess.run``) so the
+        live PID is persisted in ``server.json`` for the whole foreground
+        session — ``aria server status``/``stop`` then see it from other
+        processes instead of reporting it stopped.
         """
         if self.is_running():
             return
@@ -284,28 +294,30 @@ class ServerManager:
         cmd = self._build_command()
         log_path = DebugConfig.logs_path
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        self._started_at = datetime.now()
-        self._save_state()
         log_file = open(log_path, "a")  # noqa: WPS515 — kept open for subprocess lifetime
         try:
             from aria.config.folders import get_augmented_env
 
             env = get_augmented_env()
             env["DEBUG"] = "false"
-            result = subprocess.run(
+            self._process = subprocess.Popen(
                 cmd,
                 env=env,
                 stdout=log_file,
                 stderr=log_file,
                 cwd=aria_home,
             )
-            if result.returncode != 0:
+            self._started_at = datetime.now()
+            self._save_state()
+            return_code = self._process.wait()
+            if return_code != 0:
                 startup_error = self.get_startup_error()
                 if startup_error:
                     raise RuntimeError(startup_error)
-                raise RuntimeError(f"Web UI exited with status {result.returncode}")
+                raise RuntimeError(f"Web UI exited with status {return_code}")
         finally:
             log_file.close()
+            self._process = None
             self._clear_state()
 
     def stop(self, timeout: float = 10.0) -> bool:
@@ -318,8 +330,9 @@ class ServerManager:
             timeout: Maximum seconds to wait for graceful shutdown.
 
         Returns:
-            True if the server was stopped successfully,
-            False if the server was not running.
+            True if the server was stopped successfully, False if it was
+            not running — or did not die, in which case the PID file is
+            kept so the stop can be retried.
         """
         if not self.is_running():
             return False
@@ -338,7 +351,13 @@ class ServerManager:
                 self._process.wait()
         else:
             # Otherwise, kill by PID using shared utility
-            stop_process(pid, timeout)
+            if not stop_process(pid, timeout):
+                if is_process_running(pid):
+                    logger.error(
+                        f"Server PID {pid} survived SIGTERM+SIGKILL; "
+                        "state kept for a retry"
+                    )
+                    return False
 
         self._clear_state()
         return True

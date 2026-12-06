@@ -75,8 +75,8 @@ _STARTERS = (
 )
 _COMPACT_WIDTH = 110
 _NARROW_WIDTH = 72
-_IDLE_PLACEHOLDER = "Ask Aria…   @path attaches a file"
-_NARROW_PLACEHOLDER = "Ask Aria…"
+_IDLE_PLACEHOLDER = "Ask anything…   @path attaches a file"
+_NARROW_PLACEHOLDER = "Ask anything…"
 
 
 class PromptInput(Input):
@@ -414,7 +414,10 @@ class AriaTUI(App[None]):
         ]
         welcome = Vertical(
             Label("What are we working on?", id="welcome-title"),
-            Label("Ask a question or start from a template.", id="welcome-description"),
+            Label(
+                "Ask a question, or pick a template to get started.",
+                id="welcome-description",
+            ),
             Horizontal(*starters[:2], classes="starter-group"),
             Horizontal(*starters[2:], classes="starter-group -second"),
             id="welcome",
@@ -535,7 +538,7 @@ class AriaTUI(App[None]):
     def _confirm_delete(self, thread_id: str | None = None) -> None:
         self._pending_delete = thread_id
         note = self._notebook.query_one("#thread-note", Label)
-        note.update("Delete again to confirm")
+        note.update("Press delete again to confirm")
         note.display = thread_id is not None
 
     @property
@@ -682,8 +685,8 @@ class AriaTUI(App[None]):
         running = {job.name for job in jobs if job.running}
         for name in sorted(self._running_jobs - running):
             self.notify(
-                f"{name} finished. Ask Aria to read its output.",
-                title="Background job",
+                f"“{name}” finished. Ask Aria to read its output when you need it.",
+                title="Background job done",
                 timeout=8,
             )
         self._running_jobs = running

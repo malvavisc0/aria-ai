@@ -138,7 +138,24 @@ def _require_auth(request: Request) -> None:
 
 def _user_id(request: Request) -> str:
     raw = request.headers.get("x-aria-user", "api").strip() or "api"
-    return raw[:100]
+    if len(raw) > 100:
+        # Distinct identifiers sharing a 100-char prefix would collapse
+        # into one account (and see each other's threads) — reject instead.
+        raise ApiError(
+            status_code=400,
+            code="invalid_user",
+            message="x-aria-user must be at most 100 characters.",
+        )
+    if "::" in raw:
+        # "::" separates the tool-state namespace from the user id in
+        # effective_agent_id(); accepting it here would let a caller
+        # collide with (or exactly forge) another user's namespace.
+        raise ApiError(
+            status_code=400,
+            code="invalid_user",
+            message="x-aria-user must not contain '::'.",
+        )
+    return raw
 
 
 def _store() -> ConversationStore:

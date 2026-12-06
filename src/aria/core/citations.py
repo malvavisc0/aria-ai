@@ -27,7 +27,7 @@ _MAX_REDIRECTS = 5
 _DEADLINE = 10.0
 _TIMEOUT = httpx.Timeout(8.0, connect=3.0)
 _HEADERS = {"User-Agent": "aria-ai/1.0 (citation fetch)"}
-_CHARSET_RE = re.compile(r"charset=([\w.-]+)", re.IGNORECASE)
+_CHARSET_RE = re.compile(r'charset="?([\w.-]+)"?', re.IGNORECASE)
 _NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
 
 

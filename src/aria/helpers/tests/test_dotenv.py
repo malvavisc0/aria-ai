@@ -64,3 +64,37 @@ def test_parse_dotenv_missing_file_returns_empty(tmp_path: Path) -> None:
 
     assert values == {}
     assert raw_lines == []
+
+
+def test_parse_dotenv_value_with_spaces_before_comment(tmp_path: Path) -> None:
+    """A quoted value may contain `` #``; the comment split must not eat it."""
+    env_path = tmp_path / ".env"
+    env_path.write_text('SECRET = "sk-abc #not-a-comment"\n', encoding="utf-8")
+
+    values, _ = parse_dotenv(env_path)
+
+    assert values == {"SECRET": "sk-abc #not-a-comment"}
+
+
+def test_write_dotenv_quotes_value_with_spaces_before_comment(
+    tmp_path: Path,
+) -> None:
+    """A written `` #`` value round-trips instead of becoming a comment."""
+    env_path = tmp_path / ".env"
+    env_path.write_text("SECRET = old\n", encoding="utf-8")
+
+    _, raw_lines = parse_dotenv(env_path)
+    write_dotenv(env_path, values={"SECRET": "sk-abc #keep"}, raw_lines=raw_lines)
+
+    values, _ = parse_dotenv(env_path)
+    assert values == {"SECRET": "sk-abc #keep"}
+
+
+def test_write_dotenv_quotes_value_with_outer_whitespace(tmp_path: Path) -> None:
+    """Leading/trailing whitespace survives a write/read round-trip."""
+    env_path = tmp_path / ".env"
+
+    write_dotenv(env_path, values={"TOKEN": " padded "}, raw_lines=[])
+
+    values, _ = parse_dotenv(env_path)
+    assert values == {"TOKEN": " padded "}
