@@ -57,6 +57,7 @@ from aria.core.store.store import (
     UserRecord,
 )
 from aria.tui.capabilities import CapabilitiesScreen
+from aria.tui.knowledge import KnowledgeScreen
 from aria.tui.overlays import HelpScreen, ThemePicker
 from aria.tui.session import (
     SessionPanel,
@@ -159,6 +160,7 @@ class AriaTUI(App[None]):
         Binding("ctrl+t", "choose_theme", "Theme", key_display="^T"),
         Binding("f1", "help", "Help", key_display="?"),
         Binding("f2", "capabilities", "Capabilities", show=False),
+        Binding("f3", "knowledge", "Knowledge", key_display="F3"),
         Binding("ctrl+q", "quit", "Quit", show=False),
         Binding("ctrl+w", "show_jobs", "Jobs", show=False),
         Binding("ctrl+c", "cancel_turn", "Cancel", key_display="^C", priority=True),
@@ -208,6 +210,7 @@ class AriaTUI(App[None]):
         self._speed_seconds: float | None = None
         self._ui_state = "idle"
         self._hint_timer: Timer | None = None
+        self._knowledge_next_turn = False
 
     @property
     def _notebook(self) -> Screen:
@@ -322,7 +325,10 @@ class AriaTUI(App[None]):
         Modal screens (evidence, capabilities) keep Textual's default
         commands so palette entries cannot reach behind the dialog.
         """
-        yield from super().get_system_commands(screen)
+        for command in super().get_system_commands(screen):
+            # Aria provides its own Keyboard shortcuts and Theme commands.
+            if command.title not in {"Keys", "Theme"}:
+                yield command
         if screen is not self._notebook:
             return
         yield SystemCommand(
@@ -345,7 +351,21 @@ class AriaTUI(App[None]):
         yield SystemCommand(
             "Theme", "Preview and choose a color theme", self.action_choose_theme
         )
-        yield SystemCommand("Keys", "Show the keyboard reference", self.action_help)
+        yield SystemCommand(
+            "Knowledge",
+            "Manage indexed documents and reindex",
+            self.action_knowledge,
+        )
+        yield SystemCommand(
+            "Knowledge for next turn",
+            "Ground the next reply in indexed documents",
+            self.action_toggle_knowledge,
+        )
+        yield SystemCommand(
+            "Keyboard shortcuts",
+            "Show Aria's keyboard reference",
+            self.action_help,
+        )
         yield SystemCommand(
             "Background jobs",
             "See what Aria left running",
@@ -597,6 +617,7 @@ class AriaTUI(App[None]):
             (
                 (6, "new_thread", 64),
                 (7, "choose_theme", 72),
+                (8, "knowledge", 72),
             )
         )
 
@@ -620,6 +641,7 @@ class AriaTUI(App[None]):
             "toggle_activity",
             "new_thread",
             "choose_theme",
+            "knowledge",
             "help",
         )
         content: list[tuple[str, str] | str] = []
@@ -979,6 +1001,17 @@ class AriaTUI(App[None]):
         if command in {"/keys", "/shortcuts"}:
             self.action_help()
             return
+        if command == "/knowledge":
+            argument = text.partition(" ")[2].strip().lower()
+            if argument in {"on", "use"}:
+                self._knowledge_next_turn = True
+                self._set_status("Knowledge grounding on for next turn")
+            elif argument == "off":
+                self._knowledge_next_turn = False
+                self._set_status("Knowledge grounding off")
+            else:
+                self.action_knowledge()
+            return
         self._set_status(f"unknown command: {command}")
 
     async def _run_turn(self, text: str, answer: TurnAnswer) -> None:
@@ -988,10 +1021,13 @@ class AriaTUI(App[None]):
             processed, images = await asyncio.to_thread(
                 process_attachments, tuple(attachments), thread_id
             )
+            command = "knowledge" if self._knowledge_next_turn else None
+            self._knowledge_next_turn = False
             request = TurnRequest(
                 thread_id=thread_id,
                 user_id=self.user.identifier,
                 text=text,
+                command=command,
                 attachment_paths=tuple(processed),
                 image_data=tuple(images),
             )
@@ -1176,6 +1212,15 @@ class AriaTUI(App[None]):
     def action_help(self) -> None:
         if self.screen is self._notebook:
             self.push_screen(HelpScreen())
+
+    def action_knowledge(self) -> None:
+        if self.screen is self._notebook:
+            self.push_screen(KnowledgeScreen())
+
+    def action_toggle_knowledge(self) -> None:
+        self._knowledge_next_turn = not self._knowledge_next_turn
+        state = "on" if self._knowledge_next_turn else "off"
+        self._set_status(f"Knowledge grounding {state} for next turn")
 
     async def on_key(self, event: events.Key) -> None:
         if event.character == "?" and not isinstance(self.focused, Input):

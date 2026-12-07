@@ -898,7 +898,7 @@ The `aria` CLI mirrors several `ax` families as `aria web ...` subcommands:
 | Get movie reviews | `ax imdb reviews` |
 | Get movie trivia | `ax imdb trivia` |
 | Persistent memory | `ax memory <action>` |
-| Reindex knowledge hub | `ax knowledge reindex` |
+| Reindex knowledge hub | `aria knowledge reindex` or `ax knowledge reindex` |
 | Discover extra CLI tools | `ax check extras` |
 | Convert office/PDF to markdown | `ax documents convert` |
 | OCR an image to text | `ax documents extract` |

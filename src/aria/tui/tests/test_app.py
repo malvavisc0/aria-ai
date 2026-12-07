@@ -1403,3 +1403,97 @@ async def test_streamed_numeric_table_aligns_new_rows() -> None:
         await pilot.pause()
         second_row = list(table.query(".row2.cell"))
         assert second_row[1].styles.text_align == "right"
+
+
+async def test_knowledge_screen_lists_and_adds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aria.tui.knowledge import KnowledgeScreen
+
+    async def fake_list() -> list[dict[str, object]]:
+        return [
+            {
+                "path": "guide.pdf",
+                "size": 10,
+                "state": "indexed",
+                "reason": None,
+            }
+        ]
+
+    async def fake_add(path: str) -> dict[str, object]:
+        assert path == "/tmp/report.pdf"
+        return {"added": "report.pdf", "reindex": {"indexed": 2}}
+
+    monkeypatch.setattr("aria.tui.knowledge.list_documents", fake_list)
+    monkeypatch.setattr("aria.tui.knowledge.add_document", fake_add)
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await pilot.press("f3")
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert isinstance(app.screen, KnowledgeScreen)
+        summary = app.screen.query_one("#knowledge-summary", Label)
+        assert "1 doc" in str(summary.content)
+        assert "guide.pdf" in str(
+            app.screen.query_one("#knowledge-list", OptionList).get_option_at_index(0)
+        )
+
+        path_input = app.screen.query_one("#knowledge-path", Input)
+        path_input.value = "/tmp/report.pdf"
+        path_input.focus()
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        status = app.screen.query_one("#knowledge-status", Label)
+        assert "2 chunks indexed" in str(status.content)
+        assert path_input.value == ""
+
+
+async def test_command_palette_has_knowledge_and_unique_keys() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        titles = [command.title for command in app.get_system_commands(app.screen)]
+        assert "Knowledge" in titles
+        assert "Keyboard shortcuts" in titles
+        assert len(titles) == len(set(titles))
+
+
+async def test_knowledge_toggle_grounds_next_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    captured: dict[str, object] = {}
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        captured["command"] = request.command
+        yield AnswerDelta("Done.")
+        yield TurnFinished(request.thread_id, "assistant", "Done.")
+
+    engine.run_turn = fake_turn  # type: ignore[method-assign]
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        app.action_toggle_knowledge()
+        assert app._knowledge_next_turn is True
+
+        app.query_one(Input).value = "hello"
+        await pilot.press("enter")
+        await pilot.pause()
+        if app._turn_task is not None:
+            await app._turn_task
+        await pilot.pause()
+
+        assert captured["command"] == "knowledge"
+        assert app._knowledge_next_turn is False
+
+        await app._handle_command("/knowledge off")

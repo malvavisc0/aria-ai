@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -113,6 +114,67 @@ def _fts_search(query: str, limit: int) -> list[dict[str, str]]:
             {"query": terms, "limit": limit},
         ).all()
     return [{"id": row[0], "source": row[1], "text": row[2]} for row in rows]
+
+
+async def list_documents() -> list[dict[str, Any]]:
+    """Return knowledge files with their last index state."""
+    root = Path(KnowledgeHub.dir)
+    if not root.is_dir():
+        return []
+    files = await asyncio.to_thread(_walk_files, root)
+    states = await asyncio.to_thread(_load_state_cache)
+    docs: list[dict[str, Any]] = []
+    for fp in files:
+        rel = str(fp.relative_to(root))
+        state = states.get(rel)
+        docs.append(
+            {
+                "path": rel,
+                "size": fp.stat().st_size,
+                "state": state.state if state else "pending",
+                "reason": state.skip_reason if state else None,
+            }
+        )
+    return sorted(docs, key=lambda item: str(item["path"]).lower())
+
+
+async def add_document(source: str | Path) -> dict[str, Any]:
+    """Copy one file into the knowledge directory and reindex."""
+    if not KnowledgeHub.enabled:
+        return {"error": "Knowledge hub is disabled (ARIA_KNOWLEDGE_ENABLED != 'true')"}
+    root = Path(KnowledgeHub.dir).expanduser().resolve()
+    source_path = Path(source).expanduser().resolve()
+    if not source_path.is_file():
+        return {"error": f"Not a file: {source_path}"}
+    if source_path.is_relative_to(root):
+        return {"error": "File is already inside the knowledge directory"}
+    target = root / source_path.name
+    if target.exists():
+        return {"error": f"A file named {source_path.name!r} already exists"}
+    root.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(shutil.copy2, source_path, target)
+    result = await KnowledgeHubIndexer().reindex()
+    return {"added": target.name, "reindex": result}
+
+
+async def remove_document(relative_path: str) -> dict[str, Any]:
+    """Delete one knowledge file and purge its indexed chunks."""
+    if not KnowledgeHub.enabled:
+        return {"error": "Knowledge hub is disabled (ARIA_KNOWLEDGE_ENABLED != 'true')"}
+    root = Path(KnowledgeHub.dir).expanduser().resolve()
+    target = (root / relative_path).resolve()
+    if not target.is_relative_to(root):
+        return {"error": "Path is outside the knowledge directory"}
+    if not target.is_file():
+        return {"error": f"Not a file: {relative_path}"}
+    await asyncio.to_thread(target.unlink)
+    result = await KnowledgeHubIndexer().reindex()
+    return {"removed": relative_path, "reindex": result}
+
+
+async def reindex_knowledge(force: bool = False) -> dict[str, Any]:
+    """Run the knowledge indexer."""
+    return await KnowledgeHubIndexer().reindex(force=force)
 
 
 class KnowledgeHubIndexer:

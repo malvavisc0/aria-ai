@@ -15,6 +15,7 @@ Sub-commands:
     server: Webserver management (run, start, stop, status)
     system: Hardware inspection and process management
     tools: Tool state maintenance (cleanup-sessions)
+    knowledge: Knowledge hub status/reindex
 
 Example:
     ```bash
@@ -37,6 +38,7 @@ from rich.panel import Panel
 from aria.cli import (
     config,
     init,
+    knowledge,
     lightpanda,
     mcp,
     models,
@@ -77,6 +79,7 @@ app.add_typer(config.app, name="config")
 app.add_typer(server.app, name="server")
 app.add_typer(system.app, name="system")
 app.add_typer(tools_cli.app, name="tools")
+app.add_typer(knowledge.app, name="knowledge")
 app.add_typer(storage.app, name="storage")
 app.add_typer(mcp.app, name="mcp")
 app.add_typer(init.app, name="init")
@@ -162,6 +165,7 @@ COMMAND_GROUPS = [
             ("docling", "Install and manage Granite-Docling worker"),
             ("lightpanda", "Download and manage Lightpanda browser"),
             ("voice", "Download and manage voice assistant"),
+            ("knowledge", "Index and inspect local documents"),
             ("server", "Start or stop the API service"),
             ("system", "Inspect hardware and GPU"),
         ],

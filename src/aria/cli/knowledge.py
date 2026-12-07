@@ -6,14 +6,24 @@ Wraps the documents knowledge hub (mini-RAG) as CLI sub-commands.
 from __future__ import annotations
 
 import json
+from typing import Annotated, TypedDict, cast
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
-app = typer.Typer(help="Knowledge hub (mini-RAG) — index status.")
+app = typer.Typer(help="Knowledge hub (mini-RAG) — status and reindex.")
 
 console = Console()
+
+
+class ReindexResult(TypedDict, total=False):
+    """Structured result returned by the indexer."""
+
+    indexed: int
+    skipped: list[dict[str, object]]
+    forced: bool
+    error: str
 
 
 def _extract_data(payload: str) -> dict | None:
@@ -64,7 +74,7 @@ def _render_status(payload: str) -> None:
 
 
 @app.command("status")
-def status_cmd():
+def status_cmd() -> None:
     """Show knowledge hub index status."""
     import asyncio
 
@@ -72,3 +82,64 @@ def status_cmd():
 
     payload = asyncio.run(knowledge_status(reason="CLI knowledge status"))
     _render_status(payload)
+
+
+def _reindex_sync(force: bool) -> ReindexResult:
+    """Initialize the CLI-side index dependencies and run a reindex."""
+    import asyncio
+
+    from aria.config.api import KnowledgeHub
+
+    if not KnowledgeHub.enabled:
+        return {"error": "Knowledge hub is disabled (ARIA_KNOWLEDGE_ENABLED != 'true')"}
+
+    async def run() -> ReindexResult:
+        from aria.core.startup import init_vector_db, load_embeddings_sync
+        from aria.core.state import _state
+        from aria.server.knowledge_hub import KnowledgeHubIndexer
+        from aria.tools.database import get_tools_database
+
+        get_tools_database().create_tables()
+        if _state.vector_db is None:
+            init_vector_db()
+        if _state.embeddings is None:
+            await asyncio.to_thread(load_embeddings_sync)
+        return cast(ReindexResult, await KnowledgeHubIndexer().reindex(force=force))
+
+    try:
+        return asyncio.run(run())
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
+@app.command("reindex")
+def reindex_cmd(
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            "-f",
+            help="Re-embed every file even when its mtime/size is unchanged.",
+        ),
+    ] = False,
+) -> None:
+    """Index new/changed documents under ARIA_KNOWLEDGE_DIR."""
+    result = _reindex_sync(force)
+    error = result.get("error")
+    if error:
+        console.print(f"[red]✗[/red] {error}")
+        raise typer.Exit(1)
+
+    skipped = result.get("skipped") or []
+    table = Table(show_header=True, header_style="bold cyan")
+    table.add_column("Property", style="cyan")
+    table.add_column("Value")
+    table.add_row("Indexed chunks", str(result.get("indexed", 0)))
+    table.add_row("Skipped files", str(len(skipped)))
+    table.add_row("Forced", "yes" if result.get("forced") else "no")
+    console.print(table)
+    for item in skipped:
+        console.print(
+            f"  [yellow]skip[/yellow] {item.get('path', '')} "
+            f"[dim]({item.get('reason', '')})[/dim]"
+        )

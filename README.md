@@ -280,7 +280,9 @@ ax memory store "key" "v"     # Store a fact
 ax memory recall "key"        # Retrieve a fact
 
 # Knowledge hub
-ax knowledge status           # Index status
+aria knowledge status         # Index status
+aria knowledge reindex        # Index new/changed documents
+aria knowledge reindex --force
 
 # Development
 ax dev run "code"             # Execute Python code
@@ -316,7 +318,10 @@ when they apply. On narrow terminals, the Threads drawer opens over the
 transcript, the wordmark hides, and the model block compacts to **N fixes**.
 Press `F2` or choose **Capabilities** from `Ctrl+K` to see which tools and
 integrations are loaded, disabled, or not yet checked. The inspector does not
-start services or run health checks.
+start services or run health checks. Press `F3` or choose **Knowledge** to
+manage indexed documents: add a path, remove a file, reindex, or force a
+full reindex. Use `/knowledge on` or **Knowledge for next turn** from `Ctrl+K`
+to ground the next reply in indexed documents.
 
 ## 🌐 Headless API
 

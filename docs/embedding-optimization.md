@@ -29,6 +29,8 @@ Appendix E is the verification log.
   prefix.
 - **R5 implemented.** SQLite FTS5 is indexed alongside Chroma and fused
   with dense results via RRF (`ARIA_KNOWLEDGE_HYBRID=true`).
+- **I13 implemented.** `aria knowledge reindex [--force]` is available,
+  alongside the existing agent tool.
 - **R6–R8 remain proposals.** R9 is partially implemented: ONNX artifacts
   are cached/downloaded through `aria models download`, but Hub revision
   pinning remains.
@@ -233,7 +235,7 @@ Installed versions matching the benchmark environment:
 | I10 | No model revision pinning | both `snapshot_download` calls omit `revision` | A Hub update can silently change vectors |
 | I11 | Prefix-caching flag cannot disable caching | `services.py:118-120` only *adds* `--enable-prefix-caching` when true (`vllm_command.py:172`); vLLM 0.28 defaults `enable_prefix_caching=True` (verified in `vllm/config/cache.py` v0.28.0) | Users cannot turn APC off; the "off" default is illusory; the `--max-num-batched-tokens 4096` guard (`vllm_command.py:182-184`) only runs when the env flag is set even though APC is already on |
 | I12 | Chroma default L2 space | `knowledge_hub.py:307`; `_factory.py:146` | Correct while embeddings are normalized; fragile otherwise |
-| I13 | No `aria knowledge reindex` CLI | `cli/knowledge.py` exposes only `status`; reindex exists only as the in-chat `ax knowledge reindex` tool | Migration instructions cannot tell a user to run a recovery command from the shell |
+| I13 | `aria knowledge reindex` CLI | **Resolved 2026-12-07:** `aria knowledge reindex [--force]` is available; the in-chat `ax knowledge reindex` tool remains | Migration instructions can now use a shell command |
 | I14 | Fingerprint-in-Chroma would be self-destructing | `cleanup_orphaned_collections` (`startup.py:80-100`) deletes every collection except conversation IDs and `aria_knowledge`; corruption recovery wipes the whole Chroma dir | A fingerprint stored in a Chroma collection can be deleted or wiped exactly when it is needed |
 
 ---
@@ -668,11 +670,9 @@ at the same dimensionality.
 
 **Implementation notes.**
 
-- The recovery command must be runnable from the shell (I13). Add
-  `aria knowledge reindex [--force]` to `cli/knowledge.py` (currently only
-  `status` exists) and/or `aria embeddings status|rebuild`. The in-chat
-  tool `ax knowledge reindex {force: true}` already exists — its arg is a
-  JSON `force` flag, not a `--force` CLI switch.
+- The recovery command is runnable from the shell (I13):
+  `aria knowledge reindex [--force]`. The in-chat tool
+  `ax knowledge reindex {force: true}` remains available.
 - The SQL chat store is the source of truth for conversation history. If
   archived turns are retained, a rebuild command can re-embed them into
   fresh per-thread collections; otherwise delete the stale collections.
@@ -988,10 +988,9 @@ This changes the vector space. Same dimensions do not make it safe.
 
 1. Set the new model, query instruction, dtype, and backend.
 2. Let the fingerprint guard detect the change.
-3. Force a knowledge reindex — from the shell via the new
-   `aria knowledge reindex --force` (to be added in R2), or from chat via
-   `ax knowledge reindex {force: true}` (the ax tool takes a JSON `force`
-   flag; there is no `--force` switch on `ax` today).
+3. Force a knowledge reindex — from the shell via
+   `aria knowledge reindex --force`, or from chat via
+   `ax knowledge reindex {force: true}`.
 4. Rebuild thread memory:
    - Preferred: re-embed archived SQL history into fresh per-thread
      collections.
@@ -1234,8 +1233,8 @@ Checked directly; corrections relative to the first draft are marked.
 - Dependency sizes re-measured: torch 776M, transformers 67M,
   sentence-transformers 5.8M, onnxruntime 74M — confirmed. Versions
   confirmed. fastembed not installed.
-- `aria knowledge` CLI has only `status`; reindex exists only as the ax
-  tool (`dispatcher.py:61,177`). Preflight is `aria check preflight`
+- `aria knowledge` now exposes `status` and `reindex`; the ax tool remains
+  available (`dispatcher.py:61,177`). Preflight is `aria check preflight`
   (`cli/check.py:146`) — command corrections (I13).
 - `pyproject.toml` confirms CPU-only torch index and isolated vLLM/Docling
   venvs.

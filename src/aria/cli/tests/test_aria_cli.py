@@ -28,6 +28,7 @@ class TestAriaCliRegistration:
             "config",
             "system",
             "lightpanda",
+            "knowledge",
         ):
             assert cmd in result.output
 
@@ -38,7 +39,6 @@ class TestAriaCliRegistration:
         for cmd in (
             "web",
             "memory",
-            "knowledge",
             "dev",
             "processes",
             "check",

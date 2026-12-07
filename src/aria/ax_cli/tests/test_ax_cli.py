@@ -65,6 +65,12 @@ class TestAxCliRegistration:
         result = runner.invoke(app, ["knowledge", "--help"])
         assert result.exit_code == 0
 
+    def test_knowledge_reindex_registered(self):
+        """The knowledge reindex command should be registered."""
+        result = runner.invoke(app, ["knowledge", "reindex", "--help"])
+        assert result.exit_code == 0
+        assert "force" in result.output.lower()
+
     def test_dev_subcommand_registered(self):
         """The dev subcommand should be registered."""
         result = runner.invoke(app, ["dev", "--help"])

@@ -85,6 +85,7 @@ class HelpScreen(ModalScreen[None]):
                 ("^O", "Expand tool steps"),
                 ("^W", "Show background jobs"),
                 ("F2", "Open capabilities"),
+                ("F3", "Manage knowledge documents"),
                 ("Del Del", "Delete selected thread"),
             ),
         ),
