@@ -1497,3 +1497,55 @@ async def test_knowledge_toggle_grounds_next_turn(
         assert app._knowledge_next_turn is False
 
         await app._handle_command("/knowledge off")
+
+
+async def test_rename_thread_updates_title_and_sidebar() -> None:
+    from aria.tui.overlays import RenameThreadScreen
+
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await pilot.press("ctrl+r")
+        await pilot.pause()
+        assert isinstance(app.screen, RenameThreadScreen)
+
+        field = app.screen.query_one("#rename-input", Input)
+        field.value = "Battery Review"
+        await pilot.press("enter")
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert app.conversation.title == "Battery Review"
+        assert str(app.query_one("#thread-title", Label).content) == "Battery Review"
+        renamed = store.get_conversation(conversation.id)
+        assert renamed is not None
+        assert renamed.title == "Battery Review"
+        assert app._turn_task is None
+
+
+async def test_rename_rejects_empty_title() -> None:
+    from aria.tui.overlays import RenameThreadScreen
+
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await pilot.press("ctrl+r")
+        await pilot.pause()
+        assert isinstance(app.screen, RenameThreadScreen)
+
+        app.screen.query_one("#rename-input", Input).value = "   "
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert isinstance(app.screen, RenameThreadScreen)
+        assert app.screen.query_one("#rename-error", Label).display
+        assert app.conversation.title == conversation.title
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen is app._notebook

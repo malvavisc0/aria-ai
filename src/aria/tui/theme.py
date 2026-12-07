@@ -597,6 +597,19 @@ ThemePicker, HelpScreen { align: center middle; background: $background 65%; }
 .help-key { width: 16; color: $primary; }
 .help-desc { width: 1fr; height: auto; color: $text-muted; }
 
+RenameThreadScreen { align: center middle; background: $background 65%; }
+#rename-dialog {
+    width: 54;
+    max-width: 94%;
+    height: auto;
+    background: $panel;
+    border: round $border-blurred;
+    padding: 1 2;
+}
+#rename-title { height: 1; color: $foreground; text-style: bold; }
+#rename-input { width: 100%; margin-bottom: 1; }
+#rename-error { height: 1; color: $error; display: none; }
+
 KnowledgeScreen { align: center middle; background: $background 65%; }
 #knowledge-dialog {
     width: 82;

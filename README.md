@@ -309,8 +309,8 @@ aria chat --continue   # resume the most recent thread
 Use `Ctrl+K` for commands and starter prompts, `Ctrl+B` for threads, `Ctrl+N`
 for a new thread, `Ctrl+O` for activity, and `Ctrl+J` to inspect an answer's
 sources and files. `Ctrl+T` previews the Aria Ink, Paper, Sage, and Mono
-themes, including system light/dark detection. Press `?` or `F1` for the full
-keyboard reference. While a turn runs, the primary button becomes **Stop**
+themes, including system light/dark detection; `^R` renames the current
+thread. Press `?` or `F1` for the full keyboard reference. While a turn runs, the primary button becomes **Stop**
 (`Ctrl+C` also cancels). The session panel shows context as a charge gauge
 (`◈ 18k/128k  █▏░░░░░░░░ 14%`) and shows the last turn's approximate decode
 speed (`◷ 43 tok/s`). It keeps failures visible while folding healthy tools

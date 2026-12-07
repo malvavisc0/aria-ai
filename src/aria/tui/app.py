@@ -58,7 +58,7 @@ from aria.core.store.store import (
 )
 from aria.tui.capabilities import CapabilitiesScreen
 from aria.tui.knowledge import KnowledgeScreen
-from aria.tui.overlays import HelpScreen, ThemePicker
+from aria.tui.overlays import HelpScreen, RenameThreadScreen, ThemePicker
 from aria.tui.session import (
     SessionPanel,
     attention_count,
@@ -158,6 +158,7 @@ class AriaTUI(App[None]):
         Binding("ctrl+o", "toggle_activity", "Activity", key_display="^O"),
         Binding("ctrl+n", "new_thread", "New", key_display="^N"),
         Binding("ctrl+t", "choose_theme", "Theme", key_display="^T"),
+        Binding("ctrl+r", "rename_thread", "Rename thread", show=False),
         Binding("f1", "help", "Help", key_display="?"),
         Binding("f2", "capabilities", "Capabilities", show=False),
         Binding("f3", "knowledge", "Knowledge", key_display="F3"),
@@ -360,6 +361,11 @@ class AriaTUI(App[None]):
             "Knowledge for next turn",
             "Ground the next reply in indexed documents",
             self.action_toggle_knowledge,
+        )
+        yield SystemCommand(
+            "Rename thread",
+            "Give the current thread a manual name",
+            self.action_rename_thread,
         )
         yield SystemCommand(
             "Keyboard shortcuts",
@@ -656,8 +662,7 @@ class AriaTUI(App[None]):
             key, label = parts
             content.extend(
                 (
-                    (key, "$primary"),
-                    (" ", "$text-muted"),
+                    (f"{key} ", "$primary"),
                     (label, "$text-muted"),
                 )
             )
@@ -1221,6 +1226,45 @@ class AriaTUI(App[None]):
         self._knowledge_next_turn = not self._knowledge_next_turn
         state = "on" if self._knowledge_next_turn else "off"
         self._set_status(f"Knowledge grounding {state} for next turn")
+
+    def action_rename_thread(self) -> None:
+        if self.screen is not self._notebook:
+            return
+        if self._turn_active:
+            self._set_status("Wait for the current turn before renaming the thread.")
+            return
+        self.push_screen(
+            RenameThreadScreen(self.conversation.title),
+            self._rename_closed,
+        )
+
+    def _rename_closed(self, title: str | None) -> None:
+        if title is None or title == self.conversation.title:
+            return
+        self.run_worker(self._rename_thread(title), group="thread", exclusive=True)
+
+    async def _rename_thread(self, title: str) -> None:
+        conversation_id = self.conversation.id
+        try:
+            renamed = await asyncio.to_thread(
+                self.store.rename_conversation, conversation_id, title
+            )
+            if not renamed:
+                self._set_status("Could not rename this thread.", error=True)
+                return
+            updated = await asyncio.to_thread(
+                self.store.get_conversation, conversation_id
+            )
+            if updated is not None:
+                self.conversation = updated
+            self._update_title(title)
+            await self._refresh_threads()
+            self._set_status(f"Renamed thread to '{title}'")
+        except Exception:
+            logger.bind(thread_id=conversation_id).opt(exception=True).error(
+                "thread rename failed"
+            )
+            self._set_status("Could not rename this thread.", error=True)
 
     async def on_key(self, event: events.Key) -> None:
         if event.character == "?" and not isinstance(self.focused, Input):

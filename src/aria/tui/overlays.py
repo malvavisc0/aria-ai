@@ -1,4 +1,4 @@
-"""Keyboard reference and live theme picker overlays."""
+"""Keyboard reference, theme picker, and thread rename overlays."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.screen import ModalScreen
-from textual.widgets import Label, OptionList, Static
+from textual.widgets import Input, Label, OptionList, Static
 from textual.widgets.option_list import Option
 
 from aria.tui.theme import DEFAULT_THEME, THEME_CHOICES, THEMES, resolve_theme
@@ -60,6 +60,48 @@ class ThemePicker(ModalScreen[str | None]):
         self.dismiss(None)
 
 
+class RenameThreadScreen(ModalScreen[str | None]):
+    """Rename the current thread."""
+
+    BINDINGS = [Binding("escape", "cancel", "Cancel", priority=True)]
+
+    def __init__(self, current: str) -> None:
+        super().__init__()
+        self._current = current
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="rename-dialog"):
+            yield Label(
+                Content.assemble(("◆  ", "$primary"), ("Rename thread", "$foreground")),
+                id="rename-title",
+            )
+            yield Label(
+                "Use a short, descriptive name.",
+                classes="dialog-caption",
+            )
+            yield Input(value=self._current, id="rename-input")
+            yield Label("", id="rename-error")
+            yield Label("Enter  Save     Esc  Cancel", classes="dialog-keys")
+
+    def on_mount(self) -> None:
+        prompt = self.query_one("#rename-input", Input)
+        prompt.focus()
+        prompt.cursor_position = len(prompt.value)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        title = event.value.strip()
+        if not title:
+            error = self.query_one("#rename-error", Label)
+            error.update("Title cannot be empty.")
+            error.display = True
+            return
+        self.dismiss(title)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class HelpScreen(ModalScreen[None]):
     """The keys that are not discoverable from the prompt alone."""
 
@@ -83,6 +125,7 @@ class HelpScreen(ModalScreen[None]):
             (
                 ("^J", "Inspect evidence"),
                 ("^O", "Expand tool steps"),
+                ("^R", "Rename the current thread"),
                 ("^W", "Show background jobs"),
                 ("F2", "Open capabilities"),
                 ("F3", "Manage knowledge documents"),
