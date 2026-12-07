@@ -554,8 +554,9 @@ class TestClampToFreeVram:
     def test_floor_above_safe_bound_still_honored(self):
         from aria.helpers.vram_estimation import _clamp_to_free_vram
 
-        # free=15000 → safe≈0.60; floor 0.50 < safe, so 0.90 → 0.60.
-        assert _clamp_to_free_vram(0.90, 24576, 15000, min_util=0.50) == 0.60
+        # free=15000 minus the 256 margin over vLLM's usable total
+        # (24576 − 385) → safe≈0.61; floor 0.50 < safe, so 0.90 → 0.61.
+        assert _clamp_to_free_vram(0.90, 24576, 15000, min_util=0.50) == 0.61
 
     def test_tiny_free_vram_clamps_to_zero_not_negative(self):
         from aria.helpers.vram_estimation import _clamp_to_free_vram

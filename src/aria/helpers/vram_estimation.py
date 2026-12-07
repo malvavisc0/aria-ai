@@ -153,6 +153,95 @@ def _kv_bytes_per_elem(kv_cache_dtype: str) -> float:
 # capture, so this reserve is 0 there.
 _CUDAGRAPH_RESERVE_FRACTION = 0.114
 
+# vLLM 0.34 extensible-KV runtime reserve, calibrated 2026-12-06 against
+# the engine's own "Memory after warmup" line on a 16 GiB Ada GPU with the
+# 9B hybrid-GDN AWQ default: beyond weights the finalizer withholds the
+# activation peak (~1.8 GiB), torch reservation growth (~0.8 GiB), and
+# committed blocks/misc (~0.7 GiB) before sizing KV blocks — ~3.3 GiB at
+# a 13.9 GiB budget. Aria previously modeled only 768 MiB here and judged
+# "one max_model_len request fits" when vLLM would refuse to start.
+# Scales with the managed budget: 10% + 1920 MiB ≈ 3343 MiB at 14228 MiB.
+_KV_RUNTIME_RESERVE_FRACTION = 0.10
+_KV_RUNTIME_RESERVE_FIXED_MB = 1920
+
+# Hybrid-GDN models allocate KV in blocks whose token size is the LCM of
+# the per-group block sizes (1088 for the default Qwen3.5 stack), so a
+# full-context request needs ceil(ctx / 1088) blocks, not exactly ctx
+# tokens' worth. Slack covers the last partial block + mamba state
+# blocks. Calibrated 2026-12-06 against vLLM's own verdicts (fail at
+# 0.89 util, pass at 0.90 for the 131072-context default).
+_KV_BLOCK_TOKENS = 1088
+# Slack bridges the analytic estimate to vLLM's own "KV cache is needed"
+# figure (2057 MiB analytic vs 2160 MiB stated for 131072 tokens = 1.05).
+_KV_FLOOR_SLACK = 1.05
+
+# vLLM budgets against ITS usable total: nvidia-smi total minus the CUDA
+# context reserve (16380 MiB reported vs 15.62 GiB = 15995 MiB usable on
+# the calibration box). Utilization is applied to the usable total, and
+# its request_memory rule caps the budget at free VRAM. Comparing against
+# the nvidia-smi total makes "0.89" mean different budgets to Aria and
+# vLLM — the slippage that produced the 2026-12-06 startup crash.
+_VLLM_CUDA_CONTEXT_MB = 385
+# Weights plus non-torch allocations vLLM counts alongside them (CUDA
+# handles, NCCL, scratch). Observed as 8.66–8.68 GiB "weights + non-torch"
+# against 8603 MiB of weight files across the 2026-12-06 boots — a
+# 265–285 MiB margin; 275 sits in the middle.
+_NON_TORCH_MARGIN_MB = 275
+
+
+def vllm_usable_total_mb(total_vram_mb: int) -> int:
+    """Per-GPU VRAM vLLM actually budgets against (nvidia total − CUDA ctx)."""
+    return max(total_vram_mb - _VLLM_CUDA_CONTEXT_MB, 0)
+
+
+def effective_weights_mb(model_size_mb: int) -> int:
+    """Model weight bytes plus vLLM's non-torch allocations."""
+    return model_size_mb + _NON_TORCH_MARGIN_MB
+
+
+def kv_runtime_reserve_mb(managed_vram_mb: int) -> int:
+    """VRAM vLLM's extensible-KV finalizer withholds beyond model weights.
+
+    Covers the activation peak, torch reservation growth, and committed
+    blocks that the finalizer subtracts before fitting KV blocks. Shared
+    by the utilization calculator and the context clamp so both judge
+    "does one max_model_len request fit?" the way vLLM actually does.
+
+    Args:
+        managed_vram_mb: The GPU memory budget vLLM will manage
+            (``gpu_memory_utilization`` × per-GPU VRAM).
+
+    Returns:
+        Reserve in MiB.
+    """
+    if managed_vram_mb <= 0:
+        return _KV_RUNTIME_RESERVE_FIXED_MB
+    return int(managed_vram_mb * _KV_RUNTIME_RESERVE_FRACTION) + (
+        _KV_RUNTIME_RESERVE_FIXED_MB
+    )
+
+
+def kv_floor_mb(model_path: str, context_size: int, kv_cache_dtype: str) -> int | None:
+    """KV memory one full-length request needs, block-rounded and slacked.
+
+    vLLM refuses to start unless the GPU KV cache holds at least one
+    request at ``max_model_len``. Hybrid-GDN models allocate that cache in
+    whole blocks (``_KV_BLOCK_TOKENS`` tokens each), so the floor is the
+    analytic estimate for the rounded-up token count, plus slack.
+
+    Returns:
+        Floor in MiB, or None when the model config cannot be read.
+    """
+    if context_size <= 0:
+        return None
+    blocked_tokens = (
+        (context_size + _KV_BLOCK_TOKENS - 1) // _KV_BLOCK_TOKENS
+    ) * _KV_BLOCK_TOKENS
+    kv_mb = _estimate_kv_cache_mb(model_path, blocked_tokens, kv_cache_dtype)
+    if kv_mb is None or kv_mb <= 0:
+        return None
+    return int(kv_mb * _KV_FLOOR_SLACK)
+
 
 def cudagraph_reserve_mb(total_vram_mb: int, enforce_eager: bool) -> int:
     """VRAM vLLM reserves for CUDA-graph capture (0 in eager mode).
@@ -206,6 +295,80 @@ def _resolve_model_size_mb(model_path: str, default_size_mb: int) -> int:
     return model_size_mb
 
 
+def _enforce_kv_floor(
+    utilization: float,
+    total_vram_mb: int,
+    free_vram_mb: int,
+    model_size_mb: int,
+    model_path: str,
+    context_size: int,
+    kv_cache_dtype: str,
+    max_util: float,
+) -> float:
+    """Raise utilization until one max-len request fits vLLM's finalizer.
+
+    The free-VRAM clamp can pull utilization below the KV floor silently;
+    vLLM then refuses to start ("KV cache smaller than one max_model_len
+    request"). Walk the utilization up toward the free-VRAM ceiling until
+    the floor is satisfied; when even the ceiling cannot fit it, keep the
+    ceiling and warn so the context clamp can shrink ``max_model_len``
+    with an accurate model instead of a startup crash.
+    """
+    floor_mb = kv_floor_mb(model_path, context_size, kv_cache_dtype)
+    if floor_mb is None or floor_mb <= 0 or total_vram_mb <= 0:
+        return utilization
+
+    # Highest utilization vLLM will accept: its request_memory rule caps
+    # the budget at currently free VRAM.
+    ceiling = max_util
+    if free_vram_mb > 0:
+        ceiling = min(ceiling, free_vram_mb / total_vram_mb)
+
+    candidate = min(round(utilization, 2), round(ceiling, 2))
+    if candidate < utilization:
+        logger.info(
+            "gpu_memory_utilization {orig:.2f} exceeds the free-VRAM "
+            "ceiling {ceil:.2f}; starting the KV-floor walk from the "
+            "ceiling (vLLM would reject the larger budget).",
+            orig=utilization,
+            ceil=ceiling,
+        )
+    best = candidate
+    while candidate <= ceiling + 1e-9:
+        managed = int(total_vram_mb * candidate)
+        available = managed - model_size_mb - kv_runtime_reserve_mb(managed)
+        best = candidate
+        if available >= floor_mb:
+            if candidate > utilization:
+                logger.info(
+                    "Raising gpu_memory_utilization {orig:.2f} → {new:.2f}: "
+                    "one request at {ctx:,} tokens needs {floor:,} MiB KV "
+                    "(block-rounded), only {avail:,} MiB fit at the lower "
+                    "value once vLLM's runtime reserve is subtracted.",
+                    orig=utilization,
+                    new=candidate,
+                    ctx=context_size,
+                    floor=floor_mb,
+                    avail=available,
+                )
+            return candidate
+        candidate = round(candidate + 0.01, 2)
+
+    managed = int(total_vram_mb * best)
+    available = managed - model_size_mb - kv_runtime_reserve_mb(managed)
+    logger.warning(
+        "KV floor for {ctx:,} tokens ({floor:,} MiB) does not fit even at "
+        "gpu_memory_utilization={best:.2f} (best available {avail:,} MiB "
+        "after vLLM's runtime reserve). max_model_len will be clamped "
+        "instead — close other GPU applications to regain full context.",
+        ctx=context_size,
+        floor=floor_mb,
+        best=best,
+        avail=available,
+    )
+    return best
+
+
 def _clamp_to_free_vram(
     utilization: float,
     total_vram_mb: int,
@@ -227,7 +390,11 @@ def _clamp_to_free_vram(
         return utilization
 
     cuda_margin_mb = 256
-    safe_util = (free_vram_mb - cuda_margin_mb) / total_vram_mb
+    # Convert to vLLM's side: it budgets against the usable total, and its
+    # startup free VRAM runs ~133 MiB under the nvidia-smi figure (the
+    # 256 MiB margin covers the gap).
+    vllm_free_mb = max(free_vram_mb - cuda_margin_mb, 0)
+    safe_util = (vllm_free_mb) / vllm_usable_total_mb(total_vram_mb)
     if utilization <= safe_util:
         return utilization
 
@@ -467,7 +634,24 @@ def calculate_gpu_memory_utilization(
         min(MAX_UTILIZATION, round(utilization, 2)),
     )
     utilization = _clamp_to_free_vram(
-        utilization, total_vram_mb, free_vram_mb, MIN_UTILIZATION
+        utilization,
+        total_vram_mb,
+        free_vram_mb,
+        MIN_UTILIZATION,
+    )
+    # Convert to vLLM's accounting before the floor check: utilization is
+    # applied to its usable total and the budget must fit its free VRAM.
+    usable_total_mb = vllm_usable_total_mb(total_vram_mb)
+    vllm_free_mb = max(free_vram_mb - 256, 0)
+    utilization = _enforce_kv_floor(
+        utilization,
+        usable_total_mb,
+        vllm_free_mb,
+        effective_weights_mb(model_size_mb),
+        model_path,
+        context_size,
+        kv_cache_dtype,
+        MAX_UTILIZATION,
     )
 
     logger.info(

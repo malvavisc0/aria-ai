@@ -49,6 +49,7 @@ class _VllmCommandMixin(_VllmContextMixin):
         dtype: str = "auto",
         chat_template_file: str | None = None,
         kv_cache_dtype: str = "auto",
+        kv_cache_memory_mb: int | None = None,
         api_key: str = "sk-aria",
         served_model_name: str | None = None,
         tool_call_parser: str | None = None,
@@ -133,6 +134,11 @@ class _VllmCommandMixin(_VllmContextMixin):
             ),
             ("--max-model-len", max_model_len, bool(max_model_len)),
             ("--max-num-seqs", max_num_seqs, bool(max_num_seqs)),
+            (
+                "--kv-cache-memory",
+                kv_cache_memory_mb * 1024 * 1024 if kv_cache_memory_mb else None,
+                bool(kv_cache_memory_mb),
+            ),
             (
                 "--gpu-memory-utilization",
                 gpu_memory_utilization,
@@ -236,6 +242,46 @@ class _VllmCommandMixin(_VllmContextMixin):
         )
         return new_cmd
 
+    @staticmethod
+    def _kv_cache_memory_override(
+        model_path: str,
+        context_size: int,
+        kv_cache_dtype: str,
+        gpu_mem: float,
+    ) -> int | None:
+        """Explicit ``--kv-cache-memory`` (MiB) so one max-len request fits.
+
+        vLLM 0.34's extensible-KV finalizer withholds a large "torch may
+        reserve" allowance before sizing blocks and then refuses to start
+        ("KV cache smaller than one max_model_len request") even though
+        the memory is physically available. An explicit ``--kv-cache-memory``
+        bypasses that shrink (verified 2026-12-07: full 131072 context on a
+        16 GiB card with vision enabled). Returns None when the floor does
+        not physically fit — the caller then clamps ``max_model_len``.
+        """
+        from aria.helpers.memory import get_model_file_size
+        from aria.helpers.nvidia import get_per_gpu_vram_mb
+        from aria.helpers.vram_estimation import (
+            effective_weights_mb,
+            kv_floor_mb,
+            vllm_usable_total_mb,
+        )
+
+        floor_mb = kv_floor_mb(model_path, context_size, kv_cache_dtype)
+        if floor_mb is None or floor_mb <= 0:
+            return None
+        usable = vllm_usable_total_mb(get_per_gpu_vram_mb())
+        managed = int(usable * gpu_mem)
+        weights = effective_weights_mb(get_model_file_size(Path(model_path)))
+        # Real consumption is weights + activation peak + torch growth
+        # (~15% of the budget at this class) — far below the finalizer's
+        # reserve, which is exactly why the override helps.
+        physical = managed - weights - int(0.15 * managed)
+        needed = int(floor_mb * 1.03)
+        if needed > physical:
+            return None
+        return needed
+
     def _prepare_chat_cmd(self) -> list[str]:
         """Resolve hardware/context/KV-offload values and build the chat cmd."""
         from aria.config.api import Vllm as VllmConfig
@@ -264,17 +310,26 @@ class _VllmCommandMixin(_VllmContextMixin):
         gpu_mem = self._resolve_gpu_mem(max_model_len)
 
         requested_context = max_model_len
-        # Clamp max_model_len to GPU KV cache capacity. vLLM requires the GPU
-        # KV cache to hold at least one request at max_model_len; RAM offload
-        # helps concurrency but cannot extend the per-request maximum.
-        max_model_len = self._clamp_context_to_gpu_kv(
-            model_path=Chat.model_path,
-            requested_context=max_model_len,
-            gpu_memory_utilization=gpu_mem,
-            kv_cache_dtype=VllmConfig.kv_cache_dtype,
-            tensor_parallel_size=VllmConfig.tensor_parallel_size,
-            enforce_eager=VllmConfig.enforce_eager,
+        # Prefer an explicit KV size sized for one full-context request;
+        # only clamp max_model_len when that does not physically fit.
+        kv_memory_mb = self._kv_cache_memory_override(
+            Chat.model_path,
+            max_model_len,
+            VllmConfig.kv_cache_dtype,
+            gpu_mem,
         )
+        if kv_memory_mb is None:
+            # Clamp max_model_len to GPU KV cache capacity. vLLM requires the GPU
+            # KV cache to hold at least one request at max_model_len; RAM offload
+            # helps concurrency but cannot extend the per-request maximum.
+            max_model_len = self._clamp_context_to_gpu_kv(
+                model_path=Chat.model_path,
+                requested_context=max_model_len,
+                gpu_memory_utilization=gpu_mem,
+                kv_cache_dtype=VllmConfig.kv_cache_dtype,
+                tensor_parallel_size=VllmConfig.tensor_parallel_size,
+                enforce_eager=VllmConfig.enforce_eager,
+            )
 
         kv_offload_size = self._resolve_kv_offload_size(
             requested_context, max_model_len, gpu_mem
@@ -295,6 +350,7 @@ class _VllmCommandMixin(_VllmContextMixin):
                 else None
             ),
             kv_cache_dtype=VllmConfig.kv_cache_dtype,
+            kv_cache_memory_mb=kv_memory_mb,
             api_key=VllmConfig.api_key,
             served_model_name=Chat.model,
             tool_call_parser=VllmConfig.tool_call_parser,

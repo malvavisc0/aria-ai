@@ -7,9 +7,14 @@ from loguru import logger
 
 from aria.helpers.nvidia import get_free_vram_per_gpu, get_per_gpu_vram_mb
 from aria.helpers.vram_estimation import (
+    _KV_BLOCK_TOKENS,
+    _KV_FLOOR_SLACK,
     _estimate_kv_cache_mb,
     cudagraph_reserve_mb,
+    effective_weights_mb,
     estimate_per_gpu_memory_mb,
+    kv_runtime_reserve_mb,
+    vllm_usable_total_mb,
 )
 from aria.server.vllm_flags import _KvBreakdown
 
@@ -92,32 +97,39 @@ class _VllmContextMixin:
         # total would overestimate the KV budget and let vLLM OOM at startup.
         free_vram_list = get_free_vram_per_gpu()
         free_vram_mb = min(free_vram_list) if free_vram_list else total_vram_mb
-        managed_vram_mb = int(free_vram_mb * gpu_memory_utilization)
+        # Coerce: config values may arrive as strings from the env layer.
+        gpu_memory_utilization = float(gpu_memory_utilization)
+        # vLLM budgets against its usable total (nvidia total − CUDA ctx)
+        # and refuses to start when the budget exceeds its free VRAM.
+        usable_total_mb = vllm_usable_total_mb(total_vram_mb)
+        vllm_free_mb = max(free_vram_mb - 256, 0)
+        managed_vram_mb = int(
+            min(
+                usable_total_mb * gpu_memory_utilization,
+                max(vllm_free_mb - 256, 0),
+            )
+        )
 
-        # vLLM overhead: activation/scratch buffers and CUDA context.
-        # Eager mode (--enforce-eager) skips graph capture entirely, so
-        # its overhead is lower.  Keep in sync with
-        # calculate_gpu_memory_utilization()'s defaults.
-        overhead_mb = 768 if enforce_eager else 1536
-        # vLLM v0.21+ CUDA-graph profiling reserve (0 in eager mode) —
-        # subtract it or the KV budget is overestimated and vLLM fails
-        # to start with "KV cache smaller than one max_model_len request".
+        # Runtime reserve: activation peak, torch reservation growth, and
+        # committed blocks the extensible-KV finalizer withholds before it
+        # sizes KV blocks (calibrated against vLLM 0.34 output — see
+        # helpers.vram_estimation). Plus the CUDA-graph profiling reserve
+        # (0 in eager mode). Both are shared with
+        # calculate_gpu_memory_utilization() so the two layers agree.
+        overhead_mb = kv_runtime_reserve_mb(managed_vram_mb)
         overhead_mb += cudagraph_reserve_mb(total_vram_mb, enforce_eager)
         tp = max(1, tensor_parallel_size)
 
         per_gpu_model_mb, _, _ = estimate_per_gpu_memory_mb(
-            model_weights_mb=model_size_mb,
+            model_weights_mb=effective_weights_mb(model_size_mb),
             kv_cache_mb=0,
             tensor_parallel_size=tp,
             overhead_mb=overhead_mb,
         )
         available_kv_mb = managed_vram_mb - per_gpu_model_mb - overhead_mb
-        # vLLM's own KV accounting (block alignment, non-uniform layer
-        # metadata, activation scratch) is a few percent tighter than the
-        # architecture estimate. Shave a safety margin so the clamped
-        # context lands *under* vLLM's real ceiling — an overestimate here
-        # is exactly the "KV cache smaller than one request" startup crash.
-        available_kv_mb *= 0.97
+        # The need side already carries the calibrated block/mamba slack
+        # (_KV_FLOOR_SLACK via _max_context_for_kv); do not shave here too
+        # or the clamp becomes doubly conservative.
         if available_kv_mb <= 0:
             return None
 
@@ -149,10 +161,15 @@ class _VllmContextMixin:
 
         kv_ref_per_gpu_mb = kv_ref_mb / tp
         bytes_per_token_per_gpu = (kv_ref_per_gpu_mb * 1024 * 1024) / reference_ctx
-        max_context = int((available_kv_mb * 1024 * 1024) / bytes_per_token_per_gpu)
+        # Invert the same floor the utilization calculator enforces: the
+        # block-rounded estimate carries slack, so only the un-slacked
+        # budget may be spent on tokens.
+        spendable_mb = available_kv_mb / _KV_FLOOR_SLACK
+        max_context = int((spendable_mb * 1024 * 1024) / bytes_per_token_per_gpu)
 
-        # Align down to 256 (vLLM's KV cache block size) for clean allocation
-        return (max_context // 256) * 256
+        # Align down to the hybrid-GDN KV block size (1088 tokens) so the
+        # clamped max_model_len always fits whole allocation blocks.
+        return (max_context // _KV_BLOCK_TOKENS) * _KV_BLOCK_TOKENS
 
     @staticmethod
     def _clamp_context_to_gpu_kv(
