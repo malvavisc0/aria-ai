@@ -90,7 +90,7 @@ into derived facts; the original text is what is retrieved.
 
 > ⚠️ **Do not lower `CHAT_HISTORY_TOKEN_RATIO` below ~0.50.** A
 > smaller buffer drives the waterfall to flush on every turn, paying
-> ~18s/batch on the UI critical path. Keep `--chat_history_token_ratio`
+> a CPU embedding batch on the UI critical path. Keep `--chat_history_token_ratio`
 > at 0.50 or higher and rely on the vector block for older context.
 > (A startup warning is logged when the ratio is set below 0.30.)
 
@@ -115,7 +115,7 @@ CHAT_HISTORY_TOKEN_RATIO=0.50  # 50% of token_limit → ~8-10 interactions
 
 - **Lower ratio** (e.g., 0.30) → Fewer recent interactions as text —
   more frequent flushes of older messages to the vector block
-  (**avoid** — each flush costs ~18s of CPU embedding on the UI
+  (**avoid** — each flush costs a CPU embedding batch on the UI
   thread)
 - **Higher ratio** (e.g., 0.70) → More recent interactions in raw text
   — less scratchpad room but more immediate context

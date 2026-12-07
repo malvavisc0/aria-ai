@@ -221,7 +221,7 @@ aria server status    # Check status
 
 # Inference engine
 aria vllm install         # Build isolated vLLM venv + install pinned wheel
-aria vllm install --version 0.24.0  # Install a specific pinned release
+aria vllm install --version 0.34.0  # Install a specific pinned release
 aria vllm update          # Recreate the isolated venv at the latest PyPI release
 aria vllm status          # Check installation status, version, and venv path
 aria vllm info            # Show vLLM configuration details
@@ -279,7 +279,8 @@ ax web weather "city"         # Weather forecast
 ax memory store "key" "v"     # Store a fact
 ax memory recall "key"        # Retrieve a fact
 
-# Knowledge hub
+# Knowledge hub — enable with ARIA_KNOWLEDGE_ENABLED=true
+# Add files under ~/.aria/knowledge (or ARIA_KNOWLEDGE_DIR)
 aria knowledge status         # Index status
 aria knowledge reindex        # Index new/changed documents
 aria knowledge reindex --force
@@ -403,18 +404,20 @@ CHAT_MODEL = Qwen3.8-4B-gptq-int4
 CHAT_MODEL_PATH = malvavisc0/Qwen3.8-4B-gptq-int4
 CHAT_CONTEXT_SIZE = 65536
 
-# Embeddings model (loaded in-process on CPU)
+# Embeddings model (CPU ONNX int8 by default; torch is the rollback)
 EMBEDDINGS_MODEL = bge-small-en-v1.5
 EMBED_MODEL_PATH = BAAI/bge-small-en-v1.5
+ARIA_EMBEDDINGS_BACKEND = onnx
 ARIA_EMBEDDINGS_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 ARIA_EMBEDDINGS_DTYPE = float32
+EMBEDDINGS_CONTEXT_SIZE = 8192
 
 # vLLM engine (blank values are auto-calculated at launch)
 ARIA_VLLM_QUANT = gptq
 ARIA_VLLM_GPU_MEMORY_UTILIZATION =
 
 # vLLM isolated venv (advanced overrides)
-#ARIA_VLLM_VERSION = 0.24.0          # pinned PyPI release tag (v0.24.0 → 0.24.0)
+#ARIA_VLLM_VERSION = 0.34.0          # pinned PyPI release tag
 #ARIA_VLLM_VENV = /opt/vllm          # use a pre-existing venv (Aria won't create/delete it)
 #ARIA_VLLM_REMOTE = true            # skip local process mgmt (external server)
 ```

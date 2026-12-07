@@ -164,7 +164,9 @@ in the same heavy stack as vLLM (`torch`, `transformers`, `docling`), it is
 installed into an **isolated venv** at `~/.aria/venvs/docling/` and invoked
 as a subprocess — Aria's own dependency tree never imports it. The worker
 maps the configured model ID to the matching Docling preset; Docling
-2.156+ and Transformers 5.23+ are required for the V2 models.
+2.156+ and Transformers 5.23+ are required for the V2 models. On the
+RTX 2000 Ada, V2 500M converted the benchmark 8-page PDF in 70.5 s warm
+versus 83.8 s for 258M; the first V2 run also downloads/loads the model.
 
 Install:
 
