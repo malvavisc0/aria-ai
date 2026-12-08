@@ -3,13 +3,13 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Aria is an open-source, local-first AI assistant with an answer-first terminal notebook, web research, and a headless API.">
+    <meta name="description" content="Aria is an open-source, local-first AI assistant: an answer-first terminal notebook with cited deep research, personal memory, and a document knowledge hub — plus a headless API.">
     <title>Aria | Your local AI assistant</title>
     <link rel="canonical" href="https://malvavisc0.github.io/aria-ai/">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Aria">
     <meta property="og:title" content="Aria | Your local AI assistant">
-    <meta property="og:description" content="Aria is an open-source, local-first AI assistant with an answer-first terminal notebook, web research, and a headless API.">
+    <meta property="og:description" content="Aria is an open-source, local-first AI assistant: an answer-first terminal notebook with cited deep research, personal memory, and a document knowledge hub — plus a headless API.">
     <meta property="og:url" content="https://malvavisc0.github.io/aria-ai/">
     <meta property="og:image" content="https://malvavisc0.github.io/aria-ai/og.png">
     <meta property="og:image:type" content="image/png">
@@ -19,7 +19,7 @@
     <meta property="og:locale" content="en_US">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Aria | Your local AI assistant">
-    <meta name="twitter:description" content="Aria is an open-source, local-first AI assistant with an answer-first terminal notebook, web research, and a headless API.">
+    <meta name="twitter:description" content="Aria is an open-source, local-first AI assistant: an answer-first terminal notebook with cited deep research, personal memory, and a document knowledge hub — plus a headless API.">
     <meta name="twitter:image" content="https://malvavisc0.github.io/aria-ai/og.png">
     <meta name="twitter:image:alt" content="Aria terminal notebook showing an answer with sources and a session panel">
     <link rel="icon" href="https://raw.githubusercontent.com/malvavisc0/aria-ai/refs/heads/master/src/aria/public/favicon.png" type="image/png">
@@ -86,7 +86,7 @@
                     <div class="hero-content">
                         <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span> Open-source AI assistant</p>
                         <h1 id="hero-title">Your AI. <span>Your machine.</span></h1>
-                        <p class="hero-description">Aria researches the web, works with your files, and shows its sources. Run it on your own hardware, right from your terminal.</p>
+                        <p class="hero-description">Aria researches the web, remembers what matters, answers from your documents, and shows its sources. Run it on your own hardware, right from your terminal.</p>
                         <div class="hero-actions">
                             <a class="button button-primary" href="#quickstart">Get started <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
                             <a class="button" href="https://github.com/malvavisc0/aria-ai" target="_blank" rel="noopener">
@@ -202,11 +202,11 @@
                 <ul class="feature-grid">
                     <li class="feature">
                         <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></div>
-                        <h3>Private by default</h3><p>Use local inference with no cloud service required. Your workspace and conversation history stay on your machine.</p>
+                        <h3>Private by default</h3><p>Use local inference with no cloud service required. Your workspace, memory, and document index stay on your machine.</p>
                     </li>
                     <li class="feature">
                         <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg></div>
-                        <h3>Terminal first</h3><p>Work in the Textual notebook, script with the CLI, or integrate through the headless API.</p>
+                        <h3>Terminal first</h3><p>Work in the Textual notebook, or script the CLI for repeatable workflows.</p>
                     </li>
                     <li class="feature">
                         <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg></div>
@@ -214,15 +214,27 @@
                     </li>
                     <li class="feature">
                         <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg></div>
-                        <h3>Web research</h3><p>Search the web and scholarly sources, fetch pages directly, or navigate with a headless Lightpanda browser. Deep research runs the whole pipeline and writes a cited report.</p>
+                        <h3>Web research</h3><p>Search the web and scholarly sources (arXiv, PubMed), fetch pages directly, or navigate with a headless Lightpanda browser. Deep research runs the whole pipeline — quotes verified against the source — and writes a cited report.</p>
+                    </li>
+                    <li class="feature">
+                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-box"/></svg></div>
+                        <h3>Memory that persists</h3><p>Aria captures durable facts as you work, surfaces them when they matter, and lets you browse everything it remembers — stored locally.</p>
                     </li>
                     <li class="feature">
                         <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg></div>
-                        <h3>One tool registry</h3><p>The <code>ax</code> dispatcher brings web, memory, documents, finance, and more together in one interface.</p>
+                        <h3>Your documents, searchable</h3><p>Point Aria at a folder of files and ask questions. Hybrid search with reranking answers from your documents, with sources.</p>
+                    </li>
+                    <li class="feature">
+                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></div>
+                        <h3>One tool registry</h3><p>The <code>ax</code> dispatcher brings web, memory, documents, finance, and your MCP servers into one interface.</p>
                     </li>
                     <li class="feature">
                         <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg></div>
                         <h3>Background jobs</h3><p>Long crawls, downloads, batch runs, and scheduled research briefs keep going after Aria replies. Track them in the session panel.</p>
+                    </li>
+                    <li class="feature">
+                        <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-external"/></svg></div>
+                        <h3>Headless by design</h3><p>Run <code>aria server run</code> to expose the same engine over an HTTP and SSE API. Embed Aria in scripts, bots, and other agents.</p>
                     </li>
                 </ul>
             </div>
