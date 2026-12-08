@@ -77,10 +77,10 @@ class TestToolErrorResponse:
         assert parsed["status"] == "error"
         assert parsed["tool"] == "test_tool"
         assert parsed["reason"] == "test reason"
-        assert parsed["error"]["code"] == "TEST_ERROR"
-        assert parsed["error"]["message"] == "Test error message"
-        assert parsed["error"]["recoverable"] is True
-        assert parsed["error"]["how_to_fix"] == "Fix it"
+        assert parsed["data"]["error"]["code"] == "TEST_ERROR"
+        assert parsed["data"]["error"]["message"] == "Test error message"
+        assert parsed["data"]["error"]["recoverable"] is True
+        assert parsed["data"]["error"]["how_to_fix"] == "Fix it"
         assert "timestamp" in parsed
 
     def test_error_without_custom_attributes(self):
@@ -94,8 +94,8 @@ class TestToolErrorResponse:
         parsed = json.loads(result)
 
         assert parsed["status"] == "error"
-        assert parsed["error"]["code"] == "VALUEERROR"
-        assert parsed["error"]["recoverable"] is False
+        assert parsed["data"]["error"]["code"] == "VALUEERROR"
+        assert parsed["data"]["error"]["recoverable"] is False
 
 
 class TestToolResponse:
@@ -124,7 +124,7 @@ class TestToolResponse:
         parsed = json.loads(result)
 
         assert parsed["status"] == "error"
-        assert "Error occurred" in parsed["error"]["message"]
+        assert "Error occurred" in parsed["data"]["error"]["message"]
 
     def test_uses_empty_dict_when_data_none(self):
         """Should use empty dict for data when None is provided."""

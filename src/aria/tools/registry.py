@@ -5,7 +5,7 @@ Categories:
 - files_lite: ``read_file``, ``write_file``, ``edit_file``, ``list_files``,
   ``search_files``
 - ax: the unified dispatcher (web, knowledge, finance, imdb, http, dev,
-  processes, documents, check, voice, mcp, memory)
+  processes, documents, check, mcp, memory)
 
 Each tool gets a short, plain description written for the model. LlamaIndex
 would otherwise prepend the Python signature to the docstring, which costs

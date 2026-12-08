@@ -32,7 +32,7 @@ def _response_data(raw: str) -> dict:
 
 def _response_error(raw: str) -> str:
     payload = json.loads(raw)
-    return payload["error"]["message"]
+    return payload["data"]["error"]["message"]
 
 
 def _response_context(raw: str) -> dict:

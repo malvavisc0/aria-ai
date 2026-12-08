@@ -29,7 +29,7 @@ import subprocess
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol, cast
+from typing import cast
 
 from loguru import logger
 from playwright.async_api import Browser, Page, Playwright, async_playwright
@@ -44,6 +44,7 @@ from aria.tools.browser.constants import (
 )
 from aria.tools.browser.content import get_text_content, is_navigation_failed
 from aria.tools.browser.runtime import get_browser_manager, set_browser_manager
+from aria.tools.errors import ToolError
 
 __all__ = [
     "LightpandaManager",
@@ -52,9 +53,12 @@ __all__ = [
 ]
 
 
-class _RecoverableException(Protocol):
-    recoverable: bool
-    how_to_fix: str
+class BrowserError(ToolError):
+    """Browser operation failure with agent-facing recovery guidance."""
+
+    code = "BROWSER_ERROR"
+    recoverable = True
+    how_to_fix = "Use `ax web fetch` as a fallback, or retry the action."
 
 
 def _build_content_filepath(url: str, action: str) -> Path:
@@ -216,8 +220,8 @@ class LightpandaManager:
                 )
                 logger.debug("CDP endpoint is ready")
                 return True
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug(f"CDP readiness probe failed: {exc}")
             await asyncio.sleep(0.3)
 
         return False
@@ -258,7 +262,8 @@ class LightpandaManager:
         """Check if the page is still valid and not closed."""
         try:
             return self._page is not None and not self._page.is_closed()
-        except Exception:
+        except Exception as exc:
+            logger.debug(f"page validity check failed: {exc}")
             return False
 
     # ------------------------------------------------------------------
@@ -274,15 +279,17 @@ class LightpandaManager:
         message: str,
         *,
         recovery: bool = False,
+        how_to_fix: str | None = None,
         tool: str = "",
         reason: str = "",
     ) -> str:
         """Create a Standard Envelope error JSON response."""
-        exc = RuntimeError(message)
-        if recovery:
-            recoverable_exc = cast(_RecoverableException, exc)
-            recoverable_exc.recoverable = True
-            recoverable_exc.how_to_fix = "Browser crashed. Restarted. Retry."
+        exc = BrowserError(message)
+        exc.recoverable = recovery
+        if how_to_fix is not None:
+            exc.how_to_fix = how_to_fix
+        elif recovery:
+            exc.how_to_fix = "Browser crashed and was restarted. Retry the action."
         return tool_error_response(tool=tool, reason=reason, exc=exc)
 
     def _persist_content(self, content: str, url: str, action: str) -> Path:
@@ -305,8 +312,8 @@ class LightpandaManager:
         try:
             if self._is_page_valid():
                 return await cast(Page, self._page).title()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(f"page title fetch failed: {exc}")
         return "Unknown"
 
     def _content_response(
@@ -380,7 +387,15 @@ class LightpandaManager:
         """
         async with self._page_lock:
             if not await self._ensure_page():
-                return self._error("Browser not available", tool=tool, reason=reason)
+                return self._error(
+                    "Browser not available",
+                    tool=tool,
+                    reason=reason,
+                    how_to_fix=(
+                        "Install Lightpanda with 'aria lightpanda download' "
+                        "and restart the app."
+                    ),
+                )
 
             try:
                 return await fn(cast(Page, self._page))
@@ -395,9 +410,10 @@ class LightpandaManager:
                             str(e), recovery=True, tool=tool, reason=reason
                         )
                 return self._error(
-                    f"{e} — Use `ax web fetch` as a fallback.",
+                    str(e),
                     tool=tool,
                     reason=reason,
+                    how_to_fix="Use `ax web fetch` as a fallback.",
                 )
 
     # ------------------------------------------------------------------
@@ -444,7 +460,12 @@ class LightpandaManager:
             if is_navigation_failed(content, page.url):
                 fail_reason = content if content else "Navigation failed"
                 logger.error(f"Navigation failed: {fail_reason}")
-                return self._error(fail_reason, tool=tool, reason=reason)
+                return self._error(
+                    fail_reason,
+                    tool=tool,
+                    reason=reason,
+                    how_to_fix="Use `ax web fetch` as a fallback, or retry.",
+                )
 
             content_path = self._persist_content(content, page.url, "visit")
             title = await self._safe_title()

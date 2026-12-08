@@ -1,7 +1,7 @@
 """Runtime startup and shutdown for CLI, TUI, and API frontends.
 
 This module owns logging/tracing, the native store, embeddings, vLLM, the
-agent workflow, and the optional browser/voice servers.
+agent workflow, and the optional browser server.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ import asyncio
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any, Protocol
 
 from loguru import logger
@@ -214,13 +213,6 @@ async def _safe_init_browser() -> None:
         logger.warning(f"Browser failed to start: {exc}.")
 
 
-async def _safe_init_voice() -> None:
-    try:
-        await _init_voice()
-    except Exception as exc:
-        logger.warning(f"Voice failed to start: {exc}.")
-
-
 async def _init_browser() -> None:
     """Start the Lightpanda browser if available."""
     # Lazy: config classes re-evaluate env on import; defer to call time.
@@ -244,136 +236,6 @@ async def _init_browser() -> None:
         logger.info("Lightpanda not installed — browser tools disabled")
 
 
-async def _init_voice() -> None:
-    """Start the configured STT backend and TTS profile if available."""
-    # Lazy: config classes re-evaluate env on import; defer to call time.
-    from aria.config.api import Voice
-
-    if not Voice.is_available():
-        logger.info("Voice STT not installed — voice features disabled")
-        return
-
-    from aria.server.voice import (
-        KokoroManager,
-        ParakeetManager,
-        PiperManager,
-        WhisperCppManager,
-        set_stt_manager,
-        set_tts_manager,
-    )
-
-    backend = Voice.resolve_stt_backend()
-    stt = None
-    if backend == "parakeet":
-        binary = Voice.get_parakeet_binary_path()
-        if binary is not None:
-            stt = ParakeetManager(
-                binary,
-                Voice.get_parakeet_model_path(),
-                Voice.whisper_threads,
-            )
-    elif backend == "whisper-server":
-        binary = Voice.get_whisper_binary_path()
-        if binary is not None:
-            stt = WhisperCppManager(
-                binary,
-                Voice.get_whisper_model_path(),
-                Voice.whisper_port,
-                Voice.whisper_threads,
-            )
-    if stt is not None and await stt.start():
-        _state.voice_manager = stt
-        set_stt_manager(stt)
-        logger.info(f"{backend} STT started")
-    elif backend == "parakeet" and Voice.get_whisper_binary_path() is not None:
-        # Keep voice usable if the Parakeet model/CLI is broken unexpectedly.
-        logger.warning("Parakeet failed to start — falling back to whisper.cpp")
-        fallback_binary = Voice.get_whisper_binary_path()
-        if fallback_binary is None:
-            logger.warning("whisper.cpp binary is missing — voice disabled")
-            return
-        fallback = WhisperCppManager(
-            fallback_binary,
-            Voice.get_whisper_model_path(),
-            Voice.whisper_port,
-            Voice.whisper_threads,
-        )
-        if await fallback.start():
-            _state.voice_manager = fallback
-            set_stt_manager(fallback)
-            logger.info("whisper-server STT started (fallback)")
-        else:
-            logger.warning("whisper.cpp failed to start — voice disabled")
-            return
-    else:
-        logger.warning(f"{backend or 'STT'} failed to start — voice disabled")
-        return
-
-    engine = Voice.resolve_tts_engine()
-    if engine == "piper":
-        python_exe = Voice.get_piper_python()
-        if python_exe is None:
-            logger.info("piper-tts interpreter missing — TTS disabled")
-            return
-        piper = PiperManager(
-            python_exe,
-            Voice.get_piper_model_path(),
-            Voice.get_piper_config_path(),
-        )
-        if await piper.start():
-            set_tts_manager(piper)
-            logger.info("piper TTS ready")
-        else:
-            logger.warning("Piper TTS failed to start — TTS disabled")
-        return
-
-    python_exe = Voice.get_kokoro_python()
-    if engine != "kokoro" or python_exe is None or not Voice.is_kokoro_available():
-        logger.info("kokoro-tts not installed — TTS disabled (STT-only mode)")
-        return
-
-    from aria import scripts as scripts_pkg
-
-    server_script = Path(scripts_pkg.__file__).parent / "kokoro_server.py"
-    kokoro = KokoroManager(
-        server_script=server_script,
-        model_path=Voice.get_kokoro_model_path(),
-        voices_path=Voice.get_kokoro_voices_path(),
-        python_exe=python_exe,
-        port=Voice.kokoro_port,
-        voice=Voice.kokoro_voice,
-        lang=Voice.kokoro_lang,
-    )
-    if await kokoro.start():
-        set_tts_manager(kokoro)
-        logger.info("kokoro TTS ready")
-    else:
-        logger.warning("kokoro TTS failed to start — TTS disabled (STT-only mode)")
-
-
-async def _stop_voice() -> None:
-    from aria.server.voice import get_tts_manager, set_stt_manager, set_tts_manager
-
-    tts = get_tts_manager()
-    if tts is not None:
-        try:
-            await tts.stop()
-        except Exception as exc:
-            logger.error(f"Error stopping TTS backend: {exc}")
-        finally:
-            set_tts_manager(None)
-
-    if _state.voice_manager:
-        try:
-            await _state.voice_manager.stop()
-            logger.info("STT backend stopped")
-        except Exception as exc:
-            logger.error(f"Error stopping STT backend: {exc}")
-        finally:
-            set_stt_manager(None)
-            _state.voice_manager = None
-
-
 class _Stoppable(Protocol):
     async def stop(self) -> None: ...
 
@@ -386,26 +248,10 @@ async def _stop_safely(manager: _Stoppable) -> None:
         logger.warning(f"Failed to stop {type(manager).__name__}: {exc}")
 
 
-async def _stop_voice_safely() -> None:
-    from aria.server.voice import get_tts_manager, set_stt_manager, set_tts_manager
-
-    tts = get_tts_manager()
-    if tts is not None:
-        await _stop_safely(tts)
-        set_tts_manager(None)
-    if _state.voice_manager:
-        await _stop_safely(_state.voice_manager)
-        set_stt_manager(None)
-        _state.voice_manager = None
-
-
 async def _cleanup_on_failure() -> None:
     if _state.browser_manager:
         await _stop_safely(_state.browser_manager)
         _state.browser_manager = None
-    if _state.voice_manager:
-        await _stop_voice_safely()
-        _state.voice_manager = None
     if _state.vllm_manager:
         try:
             await asyncio.to_thread(_state.vllm_manager.stop_all)
@@ -462,9 +308,10 @@ async def _reset_app_state() -> None:
     _state.vector_db = None
     _state.agents_workflow = None
     _state.prompt_enhancer = None
-    _state.voice_manager = None
     _state.vllm_adopted = False
     _state.digest_task = None
+    _state.knowledge_watch_task = None
+    _state.schedule_task = None
     _state.startup_complete = False
     _state.startup_event.clear()
     if _state.store is not None:
@@ -473,6 +320,16 @@ async def _reset_app_state() -> None:
     if _state.db_engine:
         await asyncio.to_thread(_state.db_engine.dispose)
         _state.db_engine = None
+
+
+async def _cancel_task(task: asyncio.Task | None, name: str) -> None:
+    """Cancel one background task and wait briefly for it to stop."""
+    if task is None or task.done():
+        return
+    task.cancel()
+    done, _ = await asyncio.wait([task], timeout=20)
+    if not done:
+        logger.warning(f"{name} did not stop within 20s")
 
 
 async def _cancel_digest_task() -> None:
@@ -492,6 +349,7 @@ async def startup(
     *,
     console_logs: bool = False,
     progress: ProgressFn | None = None,
+    start_background: bool = False,
 ) -> None:
     """Initialize the runtime once. Safe to call from any frontend.
 
@@ -510,6 +368,22 @@ async def startup(
                 await _abort_startup(exc, "critical")
 
         warn_low_history_ratio()
+
+        with _startup_step(progress, "Checking local models"):
+            from aria.server.knowledge_hub import preload_reranker_sync
+            from aria.server.lifecycle import ensure_models_downloaded
+
+            loop = asyncio.get_running_loop()
+
+            def _model_progress(message: str) -> None:
+                if progress is not None:
+                    loop.call_soon_threadsafe(progress, message)
+
+            await asyncio.to_thread(
+                ensure_models_downloaded,
+                _model_progress if progress is not None else None,
+            )
+            await asyncio.to_thread(preload_reranker_sync)
 
         logger.info("Loading embeddings model (concurrent with vLLM)...")
         embed_started = time.monotonic()
@@ -557,8 +431,6 @@ async def startup(
 
         with _startup_step(progress, "Starting browser"):
             await _safe_init_browser()
-        with _startup_step(progress, "Starting voice"):
-            await _safe_init_voice()
 
         if KnowledgeHub.enabled:
             # Lazy: chromadb-backed indexer only loads when the hub is enabled.
@@ -575,6 +447,12 @@ async def startup(
             task = asyncio.create_task(KnowledgeHubIndexer().reindex())
             task.add_done_callback(_log_reindex_result)
             _state.digest_task = task
+            if KnowledgeHub.watch:
+                from aria.server.knowledge_watch import watch_loop
+
+                _state.knowledge_watch_task = asyncio.create_task(
+                    watch_loop(KnowledgeHub.watch_interval)
+                )
         else:
             logger.info(
                 "Knowledge hub disabled — set ARIA_KNOWLEDGE_ENABLED=true to "
@@ -582,6 +460,11 @@ async def startup(
             )
             if progress is not None:
                 progress("Knowledge hub disabled")
+
+        if start_background:
+            from aria.tools.research.scheduler import schedule_loop
+
+            _state.schedule_task = asyncio.create_task(schedule_loop())
 
         _state.startup_complete = True
         _state.startup_event.set()
@@ -596,9 +479,10 @@ async def shutdown() -> None:
     if _state.store is None and not _state.startup_complete:
         return
     logger.info("Shutting down Aria runtime...")
+    await _cancel_task(_state.schedule_task, "Research scheduler")
+    await _cancel_task(_state.knowledge_watch_task, "Knowledge watcher")
     await _cancel_digest_task()
     await _stop_browser()
-    await _stop_voice()
     await asyncio.to_thread(_stop_vllm_servers, _resolve_vllm_shutdown_skip())
     await _reset_app_state()
     logger.info("Aria runtime shutdown complete")

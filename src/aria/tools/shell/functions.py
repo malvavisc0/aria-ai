@@ -10,9 +10,10 @@ from typing import Any
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from aria.tools import get_function_name, tool_response
+from aria.tools import err, get_function_name, tool_response
 from aria.tools.constants import DEFAULT_TIMEOUT, MAX_TIMEOUT
 from aria.tools.decorators import log_tool_call
+from aria.tools.shell.exceptions import ShellExecutionError
 from aria.tools.shell.execution import _execute_command_internal
 from aria.tools.shell.validation import (
     _validate_command,
@@ -180,15 +181,26 @@ def _single_command_response(
             reason=reason,
             data=result["data"],
         )
-    except Exception as e:
-        return tool_response(
+    except ShellExecutionError as e:
+        return err(
             tool=tool_name,
             reason=reason,
-            data={
-                "command": cmd_str.strip(),
-                "error": str(e),
-                "return_code": 1,
-            },
+            code=e.code,
+            message=str(e),
+            how_to_fix=e.how_to_fix,
+            command=cmd_str.strip(),
+            return_code=1,
+        )
+    except Exception as e:
+        logger.exception("shell: unexpected error running command")
+        return err(
+            tool=tool_name,
+            reason=reason,
+            code="execution_error",
+            message=str(e),
+            how_to_fix="Check the command arguments and try again.",
+            command=cmd_str.strip(),
+            return_code=1,
         )
 
 
@@ -226,12 +238,27 @@ def _run_batch_commands(
             ):
                 stopped_early = True
                 break
+        except ShellExecutionError as e:
+            entry: dict[str, Any] = {
+                "command": cmd_str.strip(),
+                "error": str(e),
+                "return_code": 1,
+                "code": e.code,
+            }
+            if e.how_to_fix:
+                entry["how_to_fix"] = e.how_to_fix
+            results.append(entry)
+            if _should_stop(continue_on_error, stop_on_error):
+                stopped_early = True
+                break
         except Exception as e:
+            logger.exception("shell: unexpected error running batch command")
             results.append(
                 {
                     "command": cmd_str.strip(),
                     "error": str(e),
                     "return_code": 1,
+                    "code": "execution_error",
                 }
             )
             if _should_stop(continue_on_error, stop_on_error):
@@ -256,21 +283,33 @@ def shell(
 ) -> str:
     """Execute shell commands with timeout and security constraints.
 
-    ``commands`` accepts a string, a list of strings, a JSON-array string, or a
-    list of dicts (per-command keys: command, timeout, working_dir, env,
-    continue_on_error). A single command returns a flat response; a batch
-    returns a ``results`` array.
+    Args:
+        reason: Required. Brief explanation of why you are running these
+            commands.
+        commands: A string, a list of strings, a JSON-array string, or a
+            list of dicts (per-command keys: command, timeout,
+            working_dir, env, continue_on_error). A single command returns
+            a flat response; a batch returns a ``results`` array.
+        stop_on_error: Stop the batch after the first failing command.
+        timeout: Per-command timeout in seconds (default 30, max 300).
+        working_dir: Working directory for the commands.
+        env: Extra environment variables for the commands.
 
     Returns:
-        JSON with command output (stdout, stderr, return_code, execution_time).
+        JSON with command, return_code, execution_time, and output as
+        ``stdout_file``/``stdout_head_tail`` and
+        ``stderr_file``/``stderr_head_tail`` (full output is persisted to
+        files for chunked reading).
     """
     normalized = _normalize_commands(commands)
 
     if not normalized:
-        return tool_response(
+        return err(
             tool=get_function_name(),
             reason=reason,
-            data={"error": "No commands provided"},
+            code="missing_commands",
+            message="No commands provided",
+            how_to_fix="Pass one or more commands as a string or list.",
         )
 
     if len(normalized) == 1:

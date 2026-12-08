@@ -351,9 +351,14 @@ async def extract(reason: Reason, action: str, file_name: str | list[str]) -> st
 async def status(reason: Reason, action: str) -> str:
     """Report the Granite-Docling worker state.
 
-    Returns: installed (bool, cheap FS check), model_cached (bool, FS
-    snapshot check — no torch load), device (resolved auto→cuda|cpu),
-    venv + shim paths.
+    Args:
+        reason: Required. Brief explanation of why you need the status.
+        action: Must be ``"status"``.
+
+    Returns:
+        JSON with ``installed`` (bool, cheap FS check), ``model_cached``
+        (bool, FS snapshot check — no torch load), ``device`` (resolved
+        auto→cuda|cpu), and venv + shim paths.
     """
     data = await asyncio.to_thread(_status_data)
     return _ok(reason, data)

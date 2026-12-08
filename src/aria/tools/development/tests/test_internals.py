@@ -45,14 +45,6 @@ class TestBuildResponse:
         assert parsed["data"]["result"]["data"] == "value"
         assert "timestamp" in parsed["context"]
 
-    def test_build_response_with_error(self):
-        """Test building error response"""
-        result = _build_response("test_op", error="Something went wrong")
-        parsed = json.loads(result)
-        assert parsed["status"] == "error"
-        assert parsed["data"]["error"] == "Something went wrong"
-        assert parsed["context"]["error"] == "Something went wrong"
-
     def test_build_response_with_metadata(self):
         """Test building response with additional metadata"""
         result = _build_response(
@@ -71,10 +63,10 @@ class TestErrorResponse:
         result = _error_response("test_op", "test_code", exc, "testing reason")
         parsed = json.loads(result)
         assert parsed["status"] == "error"
-        assert parsed["error"]["type"] == "PythonSecurityError"
-        assert "Security violation" in parsed["error"]["message"]
-        assert parsed["error"]["recoverable"] is False
-        assert "how_to_fix" in parsed["error"]
+        assert parsed["data"]["error"]["type"] == "PythonSecurityError"
+        assert "Security violation" in parsed["data"]["error"]["message"]
+        assert parsed["data"]["error"]["recoverable"] is False
+        assert "how_to_fix" in parsed["data"]["error"]
 
     def test_error_response_syntax_error(self):
         """Test error response for PythonSyntaxValidationError"""
@@ -82,11 +74,11 @@ class TestErrorResponse:
         result = _error_response("test_op", "test_code", exc, "testing reason")
         parsed = json.loads(result)
         assert parsed["status"] == "error"
-        error_type = parsed["error"]["type"]
+        error_type = parsed["data"]["error"]["type"]
         assert error_type == "PythonSyntaxValidationError"
         # The message now contains the original exception message
-        assert "Invalid syntax" in parsed["error"]["message"]
-        assert parsed["error"]["recoverable"] is True
+        assert "Invalid syntax" in parsed["data"]["error"]["message"]
+        assert parsed["data"]["error"]["recoverable"] is True
 
     def test_error_response_timeout_error(self):
         """Test error response for PythonExecutionTimeoutError"""
@@ -94,9 +86,9 @@ class TestErrorResponse:
         result = _error_response("test_op", "test_code", exc)
         parsed = json.loads(result)
         assert parsed["status"] == "error"
-        assert parsed["error"]["type"] == "PythonExecutionTimeoutError"
+        assert parsed["data"]["error"]["type"] == "PythonExecutionTimeoutError"
         # The message now contains the original exception message
-        assert "Execution timed out" in parsed["error"]["message"]
+        assert "Execution timed out" in parsed["data"]["error"]["message"]
 
     def test_error_response_execution_error(self):
         """Test error response for PythonExecutionError"""
@@ -104,8 +96,8 @@ class TestErrorResponse:
         result = _error_response("test_op", "test_code", exc)
         parsed = json.loads(result)
         assert parsed["status"] == "error"
-        assert parsed["error"]["type"] == "PythonExecutionError"
-        assert "Execution failed" in parsed["error"]["message"]
+        assert parsed["data"]["error"]["type"] == "PythonExecutionError"
+        assert "Execution failed" in parsed["data"]["error"]["message"]
 
     def test_error_response_runner_error(self):
         """Test error response for PythonRunnerError"""
@@ -113,8 +105,8 @@ class TestErrorResponse:
         result = _error_response("test_op", "test_code", exc)
         parsed = json.loads(result)
         assert parsed["status"] == "error"
-        assert parsed["error"]["type"] == "PythonRunnerError"
-        assert "Runner error" in parsed["error"]["message"]
+        assert parsed["data"]["error"]["type"] == "PythonRunnerError"
+        assert "Runner error" in parsed["data"]["error"]["message"]
 
     def test_error_response_file_not_found(self):
         """Test error response for FileNotFoundError"""
@@ -122,9 +114,9 @@ class TestErrorResponse:
         result = _error_response("test_op", "test_code", exc)
         parsed = json.loads(result)
         assert parsed["status"] == "error"
-        assert parsed["error"]["type"] == "FileNotFoundError"
+        assert parsed["data"]["error"]["type"] == "FileNotFoundError"
         # The message now contains the original exception message
-        assert "File not found" in parsed["error"]["message"]
+        assert "File not found" in parsed["data"]["error"]["message"]
 
     def test_error_response_permission_error(self):
         """Test error response for PermissionError"""
@@ -132,9 +124,9 @@ class TestErrorResponse:
         result = _error_response("test_op", "test_code", exc)
         parsed = json.loads(result)
         assert parsed["status"] == "error"
-        assert parsed["error"]["type"] == "PermissionError"
+        assert parsed["data"]["error"]["type"] == "PermissionError"
         # The message now contains the original exception message
-        assert "Permission denied" in parsed["error"]["message"]
+        assert "Permission denied" in parsed["data"]["error"]["message"]
 
     def test_error_response_os_error(self):
         """Test error response for OSError"""
@@ -142,8 +134,8 @@ class TestErrorResponse:
         result = _error_response("test_op", "test_code", exc)
         parsed = json.loads(result)
         assert parsed["status"] == "error"
-        assert parsed["error"]["type"] == "OSError"
-        assert "OS error" in parsed["error"]["message"]
+        assert parsed["data"]["error"]["type"] == "OSError"
+        assert "OS error" in parsed["data"]["error"]["message"]
 
     def test_error_response_value_error(self):
         """Test error response for ValueError"""
@@ -151,8 +143,8 @@ class TestErrorResponse:
         result = _error_response("test_op", "test_code", exc)
         parsed = json.loads(result)
         assert parsed["status"] == "error"
-        assert parsed["error"]["type"] == "ValueError"
-        assert "Invalid value" in parsed["error"]["message"]
+        assert parsed["data"]["error"]["type"] == "ValueError"
+        assert "Invalid value" in parsed["data"]["error"]["message"]
 
     def test_error_response_unexpected_error(self):
         """Test error response for unexpected exception"""
@@ -160,8 +152,8 @@ class TestErrorResponse:
         result = _error_response("test_op", "test_code", exc)
         parsed = json.loads(result)
         assert parsed["status"] == "error"
-        assert parsed["error"]["type"] == "RuntimeError"
-        assert "Unexpected error" in parsed["error"]["message"]
+        assert parsed["data"]["error"]["type"] == "RuntimeError"
+        assert "Unexpected error" in parsed["data"]["error"]["message"]
 
 
 class TestValidateInputs:

@@ -36,7 +36,6 @@ def test_marker_records_tier(monkeypatch, tmp_path: Path) -> None:
         chat_model="org/model",
         quant="gptq",
         context_size=131072,
-        voice_allowed=True,
     )
     write_init_completed_marker("local", tier)
     data = json.loads(marker_path().read_text())

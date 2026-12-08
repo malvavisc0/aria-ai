@@ -1,7 +1,7 @@
 """Feature gating for ``aria init`` — the single decision table.
 
 Chat mode and GPU are independent axes (see the plan's feature matrix).
-``FeatureChoices`` carries the user's opt-ins (vision/voice); the matrix
+``FeatureChoices`` carries the user's opt-ins (vision); the matrix
 keyed on ``(chat_mode, has_gpu)`` decides the rest. The ``.env`` writer
 never overwrites a user-set value — init is re-runnable.
 
@@ -38,15 +38,11 @@ class FeatureChoices:
             "not asked / default off". Forced ``false`` only when neither a
             local GPU nor a multimodal remote endpoint can serve it (the
             caller decides; this struct records the user's stated choice).
-        voice: User choice for ``ARIA_VOICE_ENABLED``. Forced ``false`` with
-            no GPU regardless of the user's choice (decided: CPU voice too
-            slow); the interactive prompt is skipped in that case.
         remote_url / remote_api_key / remote_model: Remote endpoint fields
             written in remote mode (empty in local mode).
     """
 
     vision: bool | None = None
-    voice: bool | None = None
     remote_url: str = ""
     remote_api_key: str = ""
     remote_model: str = ""
@@ -74,24 +70,6 @@ def _resolve_vision_value(current: str, choices: FeatureChoices) -> str | None:
     if choices.vision is None:
         return None
     return "true" if choices.vision else "false"
-
-
-def _resolve_voice_value(
-    current: str, hardware: HardwareProfile, choices: FeatureChoices
-) -> str | None:
-    """Resolve the ``ARIA_VOICE_ENABLED`` value, or None to skip.
-
-    Forced ``false`` with no NVIDIA GPU (decided: CPU voice too slow) —
-    even if the user opted in, the value is pinned to ``false``. With a
-    GPU, the user's choice is written only when the value is unset.
-    """
-    if not hardware.has_nvidia_gpu:
-        return "false"  # decided: no CPU voice
-    if current.strip().lower() in ("true", "false"):
-        return None  # user already decided
-    if choices.voice is None:
-        return None
-    return "true" if choices.voice else "false"
 
 
 def _apply_remote_env(values: dict[str, str], choices: FeatureChoices, set_fn) -> None:
@@ -140,7 +118,7 @@ def apply_mode_to_env(
     (``CHAT_MODEL_PATH`` / ``CHAT_MODEL`` / ``CHAT_CONTEXT_SIZE`` /
     ``ARIA_VLLM_QUANT``) are written only when the current value is the
     stock template default or unset. Docling device is mode-independent
-    (``auto`` → cuda when a GPU is present, else ``cpu``). Voice is forced
+    (``auto`` → cuda when a GPU is present, else ``cpu``).
     ``false`` without a GPU. Returns the list of changed keys for the
     summary report.
 
@@ -148,7 +126,7 @@ def apply_mode_to_env(
         env_path: Path to the ``.env`` file (must exist).
         chat_mode: ``"local"`` or ``"remote"``.
         hardware: Detected hardware profile.
-        choices: User opt-ins (vision/voice/remote endpoint).
+        choices: User opt-ins (vision/remote endpoint).
         tier: Resolved tier defaults; auto-resolved from *hardware* when
             omitted (required for local mode).
 
@@ -186,13 +164,6 @@ def apply_mode_to_env(
     if vision_value is not None:
         _set("ARIA_VLLM_VISION_ENABLED", vision_value)
 
-    # --- Voice: forced false without a GPU, else user choice ---
-    voice_value = _resolve_voice_value(
-        values.get("ARIA_VOICE_ENABLED", ""), hardware, choices
-    )
-    if voice_value is not None:
-        _set("ARIA_VOICE_ENABLED", voice_value)
-
     write_dotenv(env_path, values, raw_lines)
     return changed
 
@@ -213,23 +184,14 @@ def vision_enabled_for_config(
     return True
 
 
-def small_gpu_warning(hardware: HardwareProfile, voice_enabled: bool) -> str | None:
-    """Return the VRAM-contention advisory text, or None when not applicable.
-
-    Decided: warn only (no serialization). Emitted when total VRAM < 12 GB
-    and voice or docling CUDA is enabled — the shared VRAM budget can OOM
-    when both run concurrently on small cards.
-    """
+def small_gpu_warning(hardware: HardwareProfile) -> str | None:
+    """Return the VRAM-contention advisory for small GPUs, or None."""
     if not hardware.has_nvidia_gpu or hardware.vram_mb >= 12288:
-        return None
-    docling_cuda = hardware.has_nvidia_gpu  # auto → cuda
-    if not (voice_enabled or docling_cuda):
         return None
     gb = hardware.vram_mb / 1024
     return (
-        f"Small GPU detected ({gb:.0f} GB VRAM). Local chat + CUDA docling"
-        + (" + CUDA whisper" if voice_enabled else "")
-        + " share the VRAM budget and may OOM when used concurrently. "
+        f"Small GPU detected ({gb:.0f} GB VRAM). Local chat + CUDA docling "
+        "share the VRAM budget and may OOM when used concurrently. "
         "Context size was tuned for this card; see `aria config optimize` "
         "for KV-offload tuning."
     )

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from aria.tools import Reason, tool_response
 from aria.tools.ax.exceptions import AxDispatchError
 from aria.tools.ax.target_factories import (
+    _academic_search,
     _browser_click,
     _browser_close,
     _documents_convert,
@@ -36,12 +37,18 @@ from aria.tools.ax.target_factories import (
     _imdb_search,
     _imdb_trivia,
     _knowledge_reindex,
+    _knowledge_search,
     _knowledge_status,
     _memory,
     _process,
     _python,
+    _research_run,
+    _research_schedule_add,
+    _research_schedule_list,
+    _research_schedule_pause,
+    _research_schedule_remove,
+    _research_schedule_resume,
     _visit_url,
-    _voice_transcribe,
     _weather,
     _web_search,
     _youtube,
@@ -56,16 +63,16 @@ from aria.tools.decorators import log_tool_call
 
 AX_DESCRIPTION = """\
 Run a domain command: ax(family, command, args). Most-used calls:
-- web search {query, max_results?} | fetch {url} (static page or file) | visit {url} (JS-rendered page) | click {selector} | close | weather {location} | youtube {url}
-- documents convert {file_name} (PDF/Office/HTML/image to markdown) | extract {file_name} | status
-- knowledge status | reindex {force?}
+- web search {query, max_results?} | academic {query, sources?, max_results?} (arXiv/PubMed/Semantic Scholar) | fetch {url} (static page or file) | visit {url} (JS-rendered page) | click {selector} | close | weather {location} | youtube {url}
+- documents convert {file_name} (PDF/Office/HTML to markdown) | extract {file_name} (text from PDF/Office/image) | status
+- knowledge status | search {query, top_k?} | reindex {force?}
+- research run {question, max_sources?, depth?} (deep research → cited report) | schedule_add {name, question, interval_minutes?} | schedule_list | schedule_remove {schedule_id} | schedule_pause {schedule_id} | schedule_resume {schedule_id}
 - memory store {key, value, tags?} | recall {key} | search {query} | list {tags?} | update {entry_id, value} | delete {entry_id}
 - processes start {name, command, use_shell?, working_dir?, timeout?} | status {name} | logs {name} | stop {name} | list | restart {name} | signal {name, signal_name}
 - dev run {code} or {file} (sandboxed Python)
 - http request {method, url, headers?, body?}
 - finance stock {ticker} | company {ticker} | news {ticker}
 - imdb search {query} | movie {imdb_id} | person {person_id} | filmography {person_id} | episodes {imdb_id} | reviews {imdb_id} | trivia {imdb_id}
-- voice transcribe {file}
 - mcp list {server?} | call {server, tool, arguments}
 - check extras
 Details for any family: family='help', command='lookup', args={'topic': '<family>'}."""
@@ -79,8 +86,8 @@ class AxSchema(BaseModel):
     )
     family: str = Field(
         description=(
-            "Tool family: web, documents, knowledge, memory, processes, dev, "
-            "http, finance, imdb, voice, mcp, check."
+            "Tool family: web, documents, knowledge, research, memory, processes, dev, "
+            "http, finance, imdb, mcp, check."
         )
     )
     command: str = Field(
@@ -123,11 +130,11 @@ def _mcp_list():
 
     async def _list(reason: Reason, server: str = "") -> str:
         if not server:
-            return await list_servers()
+            return await list_servers(reason)
         client = resolve_session(server)
         if client is None:
             return _no_mcp_session_error(reason, server)
-        return await list_tools(server, client)
+        return await list_tools(server, client, reason)
 
     return _list
 
@@ -144,7 +151,7 @@ def _mcp_call():
         client = resolve_session(server)
         if client is None:
             return _no_mcp_session_error(reason, server)
-        return await call_tool(server, client, tool, arguments or {})
+        return await call_tool(server, client, tool, arguments or {}, reason)
 
     return _call
 
@@ -157,6 +164,7 @@ def _mcp_call():
 _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
     "web": {
         "search": (_web_search, False),
+        "academic": (_academic_search, False),
         "fetch": (_download, False),
         "visit": (_visit_url, False),
         "click": (_browser_click, False),
@@ -174,7 +182,16 @@ _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
     },
     "knowledge": {
         "status": (_knowledge_status, False),
+        "search": (_knowledge_search, False),
         "reindex": (_knowledge_reindex, False),
+    },
+    "research": {
+        "run": (_research_run, False),
+        "schedule_add": (_research_schedule_add, False),
+        "schedule_list": (_research_schedule_list, False),
+        "schedule_remove": (_research_schedule_remove, False),
+        "schedule_pause": (_research_schedule_pause, False),
+        "schedule_resume": (_research_schedule_resume, False),
     },
     "finance": {
         "stock": (_finance_stock, False),
@@ -216,9 +233,6 @@ _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
     "mcp": {
         "list": (_mcp_list, False),
         "call": (_mcp_call, False),
-    },
-    "voice": {
-        "transcribe": (_voice_transcribe, False),
     },
 }
 

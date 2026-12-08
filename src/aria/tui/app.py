@@ -58,6 +58,7 @@ from aria.core.store.store import (
 )
 from aria.tui.capabilities import CapabilitiesScreen
 from aria.tui.knowledge import KnowledgeScreen
+from aria.tui.memory import MemoryScreen
 from aria.tui.overlays import HelpScreen, RenameThreadScreen, ThemePicker
 from aria.tui.session import (
     SessionPanel,
@@ -162,6 +163,7 @@ class AriaTUI(App[None]):
         Binding("f1", "help", "Help", key_display="?"),
         Binding("f2", "capabilities", "Capabilities", show=False),
         Binding("f3", "knowledge", "Knowledge", key_display="F3"),
+        Binding("f4", "memory", "Memory", key_display="F4"),
         Binding("ctrl+q", "quit", "Quit", show=False),
         Binding("ctrl+w", "show_jobs", "Jobs", show=False),
         Binding("ctrl+c", "cancel_turn", "Cancel", key_display="^C", priority=True),
@@ -361,6 +363,11 @@ class AriaTUI(App[None]):
             "Knowledge for next turn",
             "Ground the next reply in indexed documents",
             self.action_toggle_knowledge,
+        )
+        yield SystemCommand(
+            "Memory",
+            "Browse and delete what Aria remembers",
+            self.action_memory,
         )
         yield SystemCommand(
             "Rename thread",
@@ -624,6 +631,7 @@ class AriaTUI(App[None]):
                 (6, "new_thread", 64),
                 (7, "choose_theme", 72),
                 (8, "knowledge", 72),
+                (9, "memory", 72),
             )
         )
 
@@ -648,6 +656,7 @@ class AriaTUI(App[None]):
             "new_thread",
             "choose_theme",
             "knowledge",
+            "memory",
             "help",
         )
         content: list[tuple[str, str] | str] = []
@@ -925,13 +934,16 @@ class AriaTUI(App[None]):
             await self._handle_command(text)
             return
 
+        await self._start_turn(text)
+
+    async def _start_turn(self, text: str, command: str | None = None) -> None:
         await self._notebook.query("#welcome").remove()
         self._notebook.query_one("#chat", VerticalScroll).anchor()
         await self._add_prompt(text)
         answer = TurnAnswer(self._turn_heading(show_timestamp=False), live=True)
         await self._notebook.query_one("#transcript", Vertical).mount(answer)
         self._active_answer = answer
-        self._turn_task = asyncio.create_task(self._run_turn(text, answer))
+        self._turn_task = asyncio.create_task(self._run_turn(text, answer, command))
         self._set_status("Starting turn · Ctrl+C to cancel")
         self._update_send_button()
         self._update_hints()
@@ -1017,16 +1029,29 @@ class AriaTUI(App[None]):
             else:
                 self.action_knowledge()
             return
+        if command == "/research":
+            argument = text.partition(" ")[2].strip()
+            if not argument:
+                self._set_status("Usage: /research <question>")
+                return
+            await self._start_turn(argument, command="research")
+            return
+        if command == "/memory":
+            self.action_memory()
+            return
         self._set_status(f"unknown command: {command}")
 
-    async def _run_turn(self, text: str, answer: TurnAnswer) -> None:
+    async def _run_turn(
+        self, text: str, answer: TurnAnswer, command: str | None = None
+    ) -> None:
         thread_id = self.conversation.id
         try:
             attachments = await asyncio.to_thread(_attachments_from_text, text)
             processed, images = await asyncio.to_thread(
                 process_attachments, tuple(attachments), thread_id
             )
-            command = "knowledge" if self._knowledge_next_turn else None
+            if command is None:
+                command = "knowledge" if self._knowledge_next_turn else None
             self._knowledge_next_turn = False
             request = TurnRequest(
                 thread_id=thread_id,
@@ -1221,6 +1246,10 @@ class AriaTUI(App[None]):
     def action_knowledge(self) -> None:
         if self.screen is self._notebook:
             self.push_screen(KnowledgeScreen())
+
+    def action_memory(self) -> None:
+        if self.screen is self._notebook:
+            self.push_screen(MemoryScreen(self.user.identifier))
 
     def action_toggle_knowledge(self) -> None:
         self._knowledge_next_turn = not self._knowledge_next_turn

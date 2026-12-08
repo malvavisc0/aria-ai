@@ -93,7 +93,7 @@ class _VllmContextMixin:
             return None
 
         # Clamp against *free* VRAM, not total: another process (a second
-        # vLLM, whisper.cpp on GPU, a game) may already hold memory. Using
+        # vLLM, another GPU workload, a game) may already hold memory. Using
         # total would overestimate the KV budget and let vLLM OOM at startup.
         free_vram_list = get_free_vram_per_gpu()
         free_vram_mb = min(free_vram_list) if free_vram_list else total_vram_mb

@@ -74,7 +74,13 @@ def reload_env() -> None:
         "Models": Models,
         "Venvs": Venvs,
     }
-    for cls in (api.Vllm, api.KnowledgeHub, api.Lightpanda, api.Voice):
+    for cls in (
+        api.Vllm,
+        api.KnowledgeHub,
+        api.Research,
+        api.Memory,
+        api.Lightpanda,
+    ):
         namespace: dict = {}
         exec(  # noqa: S102 - re-evaluate env-derived attrs in a fresh namespace
             _ENV_CLASS_BODIES[cls.__name__],

@@ -332,6 +332,7 @@ def _chat_help() -> None:
         "  /attach <path>      attach a file to the next turn\n"
         "  /knowledge          ground the next turn in the knowledge hub\n"
         "  /enhance            enhance the next prompt\n"
+        "  /research <query>   run the deep-research pipeline\n"
         "  /jobs               list background jobs\n"
         "  /quit               exit\n"
         "  /help               show this help"
@@ -345,7 +346,7 @@ async def _chat_loop(
     user_id: str,
     show_thinking: bool,
 ) -> None:
-    await startup(console_logs=False, progress=_startup_progress)
+    await startup(console_logs=False, progress=_startup_progress, start_background=True)
     store = get_state().store
     assert store is not None
     engine = ConversationEngine(store)
@@ -381,6 +382,7 @@ async def _chat_loop(
     attachments: list[str] = []
     knowledge_next = False
     enhance_next = False
+    research_next = False
     turn_task: asyncio.Task[None] | None = None
 
     try:
@@ -459,15 +461,29 @@ async def _chat_loop(
                 if command == "/jobs":
                     await asyncio.to_thread(_print_jobs)
                     continue
-                console.print(f"[red]unknown command: {command}[/red]")
-                continue
+                if command == "/research":
+                    if not arg:
+                        console.print("[red]usage: /research <question>[/red]")
+                        continue
+                    text = arg
+                    research_next = True
+                else:
+                    console.print(f"[red]unknown command: {command}[/red]")
+                    continue
 
             processed, images = await asyncio.to_thread(
                 process_attachments, tuple(attachments), conversation.id
             )
             command = (
-                "knowledge" if knowledge_next else "enhance" if enhance_next else None
+                "research"
+                if research_next
+                else "knowledge"
+                if knowledge_next
+                else "enhance"
+                if enhance_next
+                else None
             )
+            research_next = False
             request = TurnRequest(
                 thread_id=conversation.id,
                 user_id=user.identifier,
@@ -507,7 +523,7 @@ async def _tui_loop(
     # dependency-direction carve-out in docs/coding-standards.md §5).
     from aria.tui import run_tui
 
-    await startup(console_logs=False, progress=_startup_progress)
+    await startup(console_logs=False, progress=_startup_progress, start_background=True)
     store = get_state().store
     assert store is not None
     engine = ConversationEngine(store)

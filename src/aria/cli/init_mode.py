@@ -98,24 +98,6 @@ def _resolve_mode_non_interactive(hw: HardwareProfile) -> tuple[str, FeatureChoi
     return CHAT_MODE_LOCAL, FeatureChoices()
 
 
-def _resolve_voice_choice(
-    no_voice: bool, with_voice: bool, hw: HardwareProfile
-) -> bool | None:
-    """Resolve the voice opt-in from flags / env, honoring the no-GPU rule."""
-    if not hw.has_nvidia_gpu:
-        return False  # decided: no CPU voice
-    if with_voice:
-        return True
-    if no_voice:
-        return False
-    current = os.environ.get("ARIA_VOICE_ENABLED", "").strip().lower()
-    if current == "true":
-        return True
-    if current == "false":
-        return False
-    return None  # not set → interactive prompt (or default off)
-
-
 def _resolve_vision_choice(no_vision: bool, with_vision: bool) -> bool | None:
     if with_vision:
         return True
@@ -239,8 +221,6 @@ def _build_choices(
     remote_url: str | None,
     api_key: str | None,
     model: str | None,
-    with_voice: bool,
-    no_voice: bool,
     with_vision: bool,
     no_vision: bool,
 ) -> FeatureChoices:
@@ -251,15 +231,11 @@ def _build_choices(
             remote_url, api_key, model
         )
 
-    voice = _default_none_to_false(
-        non_interactive, _resolve_voice_choice(no_voice, with_voice, hw)
-    )
     vision = _default_none_to_false(
         non_interactive, _resolve_vision_choice(no_vision, with_vision)
     )
     return FeatureChoices(
         vision=vision,
-        voice=voice,
         remote_url=remote_url_v,
         remote_api_key=remote_key_v,
         remote_model=remote_model_v,

@@ -170,7 +170,7 @@ class TestSearchImdbTitles:
         result = _response_data(search_imdb_titles("Search for Matrix", "Matrix"))
         assert "titles" in result
         assert len(result["titles"]) == 1
-        assert result["titles"][0]["imdbId"] == "tt0133093"
+        assert result["titles"][0]["imdb_id"] == "tt0133093"
         assert result["titles"][0]["title"] == "The Matrix"
 
     @patch("aria.tools.imdb.functions.search_title")

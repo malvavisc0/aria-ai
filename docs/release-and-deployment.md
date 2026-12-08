@@ -11,8 +11,7 @@ When a version tag (e.g. `v0.1.0`) is pushed to GitHub, a GitHub Actions workflo
 1. **Validates** that the tag version matches `__version__` in `src/aria/__init__.py`
 2. **Publishes** the Python package to [PyPI](https://pypi.org/project/aria-ai/) using trusted publishing (OIDC)
 3. **Builds** two Docker image variants and pushes them to GitHub Container Registry (`ghcr.io`)
-4. **Builds** a static CUDA `whisper-server` tarball
-5. **Creates** a GitHub Release attaching the whisper artifact
+4. **Creates** a GitHub Release
 
 ---
 
@@ -89,17 +88,14 @@ The push of `vX.Y.Z` triggers `.github/workflows/release.yml`. You can monitor p
         ┌─────────┴──────────┐
         ▼                    ▼
 ┌───────────────┐    ┌───────────────┐
-│ build-whisper │    │ publish pypi  │
-│   (static)    │    └───────┬───────┘
-└───────────────┘    ┌───────────────┐
-        │            │  build-docker │
-        │            │     (×2)      │
-        │            └───────────────┘
+│ publish pypi  │    │  build-docker │
+│   (static)    │    │     (×2)      │
+└───────────────┘    └───────────────┘
         │                    │
         └─────────┬──────────┘
                   ▼
       ┌───────────────┐
-      │    release    │ ← needs whisper + pypi + docker
+      │    release    │ ← needs version validation + lint
       └───────────────┘
 ```
 
@@ -108,18 +104,16 @@ The push of `vX.Y.Z` triggers `.github/workflows/release.yml`. You can monitor p
 | Job | Runner | Description |
 |-----|--------|-------------|
 | `validate-version` | ubuntu-latest | Compares tag version against `__version__` |
-| `build-whisper-cuda` | ubuntu-latest | Static CUDA `whisper-server` build → `whisper-server-cuda-12.6-x86_64.tar.gz` (attached to the release) |
 | `publish-pypi` | ubuntu-latest | `uv build` → `pypa/gh-action-pypi-publish` |
 | `build-docker` | ubuntu-latest | Docker matrix (×2) → GHCR: CUDA/CPU + ARM64 |
-| `release` | ubuntu-latest | Creates GitHub Release, attaches the whisper tarball |
+| `release` | ubuntu-latest | Creates GitHub Release |
 
 The standalone desktop GUI has been removed. Aria is terminal-first (Textual TUI + CLI) with an optional headless API.
 
 All build and publish jobs depend on `validate-version` succeeding.
-`build-whisper-cuda` and `publish-pypi` need only `validate-version` and run in
+`publish-pypi` needs only `validate-version` and runs in
 parallel. `build-docker` depends on `publish-pypi` (so the image gets the
-freshly published package). The `release` job depends on `build-whisper-cuda`,
-`publish-pypi`, and `build-docker`, and attaches the whisper tarball.
+freshly published package). The `release` job depends on `validate-version` and `lint`.
 
 ---
 

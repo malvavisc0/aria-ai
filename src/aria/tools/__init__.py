@@ -27,9 +27,13 @@ Reason = Annotated[
 ]
 
 
-def ok(*, tool: str, reason: str, data: dict[str, Any]) -> str:
-    """Build a success response for *tool*."""
-    return tool_response(tool=tool, reason=reason, data=data)
+def ok(*, tool: str, reason: str, data: dict[str, Any], **context: Any) -> str:
+    """Build a success response for *tool*.
+
+    ``**context`` describes the call and goes to the envelope-level
+    ``context``.
+    """
+    return tool_response(tool=tool, reason=reason, data=data, **context)
 
 
 def err(
@@ -39,14 +43,24 @@ def err(
     code: str,
     message: str,
     how_to_fix: str | None = None,
-    **extra: Any,
+    recoverable: bool = True,
+    **context: Any,
 ) -> str:
-    """Build a structured error response for *tool*."""
-    e: dict[str, Any] = {"code": code, "message": message, "recoverable": True}
+    """Build a structured error response for *tool*.
+
+    The error block lives at ``data.error`` with a stable ``code``, human
+    ``message``, ``recoverable`` flag, and ``how_to_fix`` when actionable.
+    ``**context`` describes the failed call and goes to the envelope-level
+    ``context``, matching ``tool_error_response``.
+    """
+    e: dict[str, Any] = {
+        "code": code,
+        "message": message,
+        "recoverable": recoverable,
+    }
     if how_to_fix:
         e["how_to_fix"] = how_to_fix
-    e.update(extra)
-    return tool_response(tool=tool, reason=reason, data={"error": e})
+    return tool_response(tool=tool, reason=reason, data={"error": e}, **context)
 
 
 __all__: list[str] = [

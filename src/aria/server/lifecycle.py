@@ -207,9 +207,10 @@ def download_model_snapshot(
 def ensure_models_downloaded(progress: ProgressFn | None = None) -> None:
     """Auto-download configured chat/embeddings models if they are missing.
 
-    Only HuggingFace repo IDs are downloaded (absolute local paths are
-    skipped). In remote mode the chat model is excluded — the remote
-    endpoint serves it.
+    Used by both ``aria init`` and runtime startup, so ``aria chat`` self-
+    heals missing models. Only HuggingFace repo IDs are downloaded (absolute
+    local paths are skipped). In remote mode the chat model is excluded —
+    the remote endpoint serves it.
     """
     from os import getenv
 
@@ -376,16 +377,14 @@ def stop_server(
         if survived and progress:
             progress(f"Warning: {len(survived)} vLLM process(es) survived shutdown")
 
-    # Detached child servers (voice, browser) can outlive the API's own
+    # Detached child servers (browser) can outlive the API's own
     # teardown, so stop them here as an external safety net — but only when
     # this call actually stopped a running API: with the web already dead,
     # the ports may belong to unrelated processes (e.g. Chrome's CDP port).
     if web_stopped:
         from aria.config.api import Lightpanda
         from aria.server.process_utils import stop_port_listeners
-        from aria.server.voice import stop_voice_servers
 
-        stop_voice_servers(progress)
         stop_port_listeners(Lightpanda.port, "Lightpanda", progress=progress)
 
     return StopResult(

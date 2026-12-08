@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from sqlalchemy import func, select
@@ -50,7 +51,16 @@ def _index_status() -> dict[str, Any]:
 
 @log_tool_call
 async def knowledge_status(reason: Reason) -> str:
-    """Show knowledge hub index status."""
+    """Show knowledge hub index status.
+
+    Args:
+        reason: Required. Brief explanation of why you need the status.
+
+    Returns:
+        JSON with ``enabled``, ``dir``, ``collection``,
+        ``docling_installed``, ``digesting``, ``indexed_files``,
+        ``skipped`` (per-file skip reasons), and ``last_index_at``.
+    """
     from aria.scripts.docling import is_installed
     from aria.server.digest_lease import active_digest
 
@@ -66,8 +76,88 @@ async def knowledge_status(reason: Reason) -> str:
 
 
 @log_tool_call
+async def knowledge_search(
+    reason: Reason,
+    query: str,
+    top_k: int | None = None,
+) -> str:
+    """Search the knowledge hub for chunks relevant to *query*.
+
+    This is the agent-autonomous counterpart to explicit grounding: the
+    model decides when the user's documents are worth consulting.
+
+    Args:
+        reason: Required. Brief explanation of why you are searching.
+        query: Natural-language query; matched against indexed documents.
+        top_k: Maximum chunks to return (default from config, capped at 20).
+
+    Returns:
+        JSON with ``results`` (``content``, ``source``, ``score``), the
+        resolved ``query``/``top_k``, and a ``hint``. Errors use stable
+        codes (``hub_disabled``, ``missing_query``, ``retrieval_timeout``).
+    """
+    if not KnowledgeHub.enabled:
+        return err(
+            tool=_TOOL,
+            reason=reason,
+            code="hub_disabled",
+            message="Knowledge hub is disabled",
+            how_to_fix="Set ARIA_KNOWLEDGE_ENABLED=true and add documents.",
+        )
+    if not query.strip():
+        return err(
+            tool=_TOOL,
+            reason=reason,
+            code="missing_query",
+            message="query cannot be empty",
+            how_to_fix="Pass a non-empty natural-language query.",
+        )
+    from aria.server.knowledge_hub import KnowledgeHubIndexer
+
+    limit = top_k if top_k is not None else KnowledgeHub.top_k
+    limit = max(1, min(int(limit), 20))
+    try:
+        hits = await asyncio.wait_for(
+            KnowledgeHubIndexer().query(query, limit), timeout=30.0
+        )
+    except TimeoutError:
+        return err(
+            tool=_TOOL,
+            reason=reason,
+            code="retrieval_timeout",
+            message="Knowledge retrieval timed out after 30s",
+            how_to_fix="Retry, or run knowledge status to check the indexer.",
+        )
+    return ok(
+        tool=_TOOL,
+        reason=reason,
+        data={
+            "query": query,
+            "count": len(hits),
+            "top_k": limit,
+            "results": hits,
+            "hint": (
+                "Cite the source field when using these excerpts."
+                if hits
+                else "No matching chunks. The hub may be empty or still indexing."
+            ),
+        },
+    )
+
+
+@log_tool_call
 async def knowledge_reindex(reason: Reason, force: bool = False) -> str:
-    """Trigger a re-index of the knowledge hub documents directory."""
+    """Trigger a re-index of the knowledge hub documents directory.
+
+    Args:
+        reason: Required. Brief explanation of why you are re-indexing.
+        force: Re-index files even when unchanged since the last run.
+
+    Returns:
+        JSON with ``indexed`` (file count) and ``skipped`` (per-file skip
+        reasons). Errors use stable codes (``hub_disabled``,
+        ``reindex_failed``).
+    """
     from aria.server.knowledge_hub import KnowledgeHubIndexer
 
     if not KnowledgeHub.enabled:
@@ -78,4 +168,16 @@ async def knowledge_reindex(reason: Reason, force: bool = False) -> str:
             message="Knowledge hub is disabled",
         )
     result = await KnowledgeHubIndexer().reindex(force=force)
+    failure = result.get("error")
+    if failure:
+        return err(
+            tool=_TOOL,
+            reason=reason,
+            code="reindex_failed",
+            message=str(failure),
+            how_to_fix=(
+                "Check the knowledge hub settings and that the embedding "
+                "service is running, then retry."
+            ),
+        )
     return ok(tool=_TOOL, reason=reason, data=result)

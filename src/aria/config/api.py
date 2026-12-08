@@ -11,15 +11,17 @@ from aria.config.services import (
     _ENV_CLASS_BODIES,
     KnowledgeHub,
     Lightpanda,
+    Memory,
+    Research,
     Vllm,
-    Voice,
 )
 
 __all__ = [
     "KnowledgeHub",
     "Lightpanda",
+    "Memory",
     "Path",
+    "Research",
     "Vllm",
-    "Voice",
     "_ENV_CLASS_BODIES",
 ]

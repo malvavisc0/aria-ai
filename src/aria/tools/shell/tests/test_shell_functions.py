@@ -104,8 +104,9 @@ class TestShellSingleCommand:
         )
         data = json.loads(result)
 
-        assert data["data"]["return_code"] == 1
-        assert "blocked" in data["data"]["error"].lower()
+        assert data["context"]["return_code"] == 1
+        assert data["data"]["error"]["code"] == "COMMAND_BLOCKED"
+        assert "blocked" in data["data"]["error"]["message"].lower()
 
     def test_response_has_timestamp(self):
         """Test that response includes timestamp at top level."""

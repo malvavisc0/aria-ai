@@ -10,6 +10,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from aria.config.folders import Workspace
 from aria.tools import safe_json, utc_timestamp
 from aria.tools.constants import BASE_DIR, MAX_FILE_SIZE
 from aria.tools.files.constants import (
@@ -19,6 +20,7 @@ from aria.tools.files.constants import (
     MAX_LINE_LENGTH,
 )
 from aria.tools.files.exceptions import FileOperationError, FileSecurityError
+from aria.tools.identity import get_current_user, storage_key
 
 
 def _error_response(
@@ -156,6 +158,29 @@ def _check_blocked_extension(file_path: Path) -> None:
         raise FileSecurityError(f"File type not allowed: {file_path.suffix}")
 
 
+def _enforce_report_owner(path: Path) -> None:
+    """Keep research reports private to their owning user."""
+    reports_root = (Workspace.path / "reports").resolve()
+    try:
+        relative = path.resolve().relative_to(reports_root)
+    except ValueError:
+        return
+    if not relative.parts or relative.parts[0] != storage_key(get_current_user()):
+        raise FileSecurityError("Research reports are private to their owner")
+
+
+def _default_dir(path: str | None) -> str:
+    """Map the omitted or ``"."`` directory default to the workspace root.
+
+    ``list_files``/``search_files`` document ``path`` as an absolute
+    directory whose default is the current workspace; every other relative
+    path stays rejected by :func:`_secure_resolve_path`.
+    """
+    if not path or path == ".":
+        return str(BASE_DIR)
+    return path
+
+
 def _secure_resolve_path(
     file_name: str, check_exists: bool = True, enforce_base_dir: bool = False
 ) -> Path:
@@ -185,6 +210,7 @@ def _secure_resolve_path(
             raise FileSecurityError("Symlinks not allowed")
         file_path = file_path.resolve()
         _enforce_base_dir(file_path, base_dir_resolved, enforce_base_dir)
+        _enforce_report_owner(file_path)
         if file_path.is_dir():
             raise FileOperationError(f"Path is a directory, not a file: {file_name}")
         _check_blocked_extension(file_path)
@@ -230,6 +256,7 @@ def _secure_resolve_dir(
 
         # Resolve the path
         dir_path = dir_path.resolve()
+        _enforce_report_owner(dir_path)
 
         # Check for path traversal attacks - path must be within BASE_DIR
         if enforce_base_dir and not str(dir_path).startswith(str(base_dir_resolved)):

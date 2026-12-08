@@ -15,8 +15,11 @@ class TestHttpRequest:
         """Test that invalid HTTP method is rejected."""
         result = http_request("Test", method="INVALID", url="http://example.com")
         data = json.loads(result)
-        assert "error" in data["data"]
-        assert "not allowed" in data["data"]["error"]
+        assert data["status"] == "error"
+        error = data["data"]["error"]
+        assert error["code"] == "invalid_method"
+        assert "not allowed" in error["message"]
+        assert "how_to_fix" in error
 
     @patch("aria.tools.http.functions.httpx.Client")
     def test_successful_get_request(self, mock_client_cls):
@@ -52,8 +55,9 @@ class TestHttpRequest:
             timeout=1,
         )
         data = json.loads(result)
-        assert "error" in data["data"]
-        assert "timed out" in data["data"]["error"].lower()
+        error = data["data"]["error"]
+        assert error["code"] == "timeout"
+        assert "timed out" in error["message"].lower()
 
     @patch("aria.tools.http.functions.httpx.Client")
     def test_connection_error(self, mock_client_cls):
@@ -62,8 +66,9 @@ class TestHttpRequest:
 
         result = http_request("Connect test", method="GET", url="http://example.com")
         data = json.loads(result)
-        assert "error" in data["data"]
-        assert "connection" in data["data"]["error"].lower()
+        error = data["data"]["error"]
+        assert error["code"] == "connection_failed"
+        assert "connection" in error["message"].lower()
 
     @patch("aria.tools.http.functions.httpx.Client")
     def test_http_error_status_returns_error_envelope(self, mock_client_cls):
@@ -86,5 +91,7 @@ class TestHttpRequest:
         data = json.loads(result)
 
         assert data["status"] == "error"
-        assert "HTTP 404" in data["error"]["message"]
+        error = data["data"]["error"]
+        assert error["code"] == "http_error"
+        assert "HTTP 404" in error["message"]
         assert data["context"]["status_code"] == 404

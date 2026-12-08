@@ -89,12 +89,19 @@ def connected_server_names() -> list[str]:
     return list(sessions.keys())
 
 
-async def list_servers() -> str:
+async def list_servers(reason: str = "mcp list") -> str:
     """Return the server index for ``ax mcp list`` (no server arg).
 
     One row per configured or connected server with connection state (and
     tool count when connected) so a small model sees the whole picture in
     one call. Connection errors are surfaced per row.
+
+    Args:
+        reason: The agent's stated reason for the call.
+
+    Returns:
+        JSON with ``servers`` rows (``server``, ``connected``, optional
+        ``tools`` count and per-row ``error``).
     """
     sessions = _connected_sessions() or {}
     registry = current_registry()
@@ -119,21 +126,24 @@ async def list_servers() -> str:
             except Exception as exc:
                 row["error"] = str(exc)
         rows.append(row)
-    return tool_response(tool="ax", reason="mcp list", data={"servers": rows})
+    return tool_response(tool="ax", reason=reason, data={"servers": rows})
 
 
-async def list_tools(server: str, client: ClientSession) -> str:
+async def list_tools(
+    server: str, client: ClientSession, reason: str = "mcp list"
+) -> str:
     """Enumerate tools on *server* for ``ax mcp list args={'server': ...}``."""
     try:
         result = await client.list_tools()
     except Exception as exc:
         return tool_response(
             tool="ax",
-            reason="mcp list",
+            reason=reason,
             data={
                 "error": {
                     "code": "mcp_call_failed",
                     "message": f"Server '{server}' error: {exc}",
+                    "how_to_fix": "Check the server status with 'mcp list', then retry.",
                 }
             },
         )
@@ -147,14 +157,14 @@ async def list_tools(server: str, client: ClientSession) -> str:
         for t in result.tools
     ]
     body = tool_response(
-        tool="ax", reason="mcp list", data={"server": server, "tools": tools}
+        tool="ax", reason=reason, data={"server": server, "tools": tools}
     )
     # Full schemas can be large (a 30-tool server is several KB) -- persist.
     if len(body) > _PERSIST_THRESHOLD:
         path = write_tool_output(tool="mcp", suffix=f"list_{server}", content=body)
         return tool_response(
             tool="ax",
-            reason="mcp list",
+            reason=reason,
             data={"server": server, "count": len(tools), "path": path},
         )
     return body
@@ -165,18 +175,33 @@ async def call_tool(
     client: ClientSession,
     name: str,
     arguments: dict[str, Any],
+    reason: str = "",
 ) -> str:
-    """Forward a raw-dict call, persisting large results to a file."""
+    """Forward a raw-dict call, persisting large results to a file.
+
+    Args:
+        server: MCP server name.
+        client: Connected session for the server.
+        name: Remote tool name to invoke.
+        arguments: Arguments for the remote tool.
+        reason: The agent's stated reason for the call.
+
+    Returns:
+        JSON with ``server``, ``name``, and either ``content`` or a
+        persisted ``path``, plus the remote ``isError`` flag. Errors use
+        the ``mcp_call_failed`` code.
+    """
     try:
         result = await client.call_tool(name, arguments)
     except Exception as exc:
         return tool_response(
             tool="ax",
-            reason=f"mcp call {server}.{name}",
+            reason=reason or f"mcp call {server}.{name}",
             data={
                 "error": {
                     "code": "mcp_call_failed",
                     "message": f"Server '{server}' error: {exc}",
+                    "how_to_fix": "Check the server status with 'mcp list', then retry.",
                 }
             },
         )
@@ -185,7 +210,7 @@ async def call_tool(
         path = write_tool_output(tool=f"mcp_{server}", suffix=name, content=text)
         return tool_response(
             tool="ax",
-            reason=f"mcp call {server}.{name}",
+            reason=reason or f"mcp call {server}.{name}",
             data={
                 "server": server,
                 "name": name,
@@ -195,7 +220,7 @@ async def call_tool(
         )
     return tool_response(
         tool="ax",
-        reason=f"mcp call {server}.{name}",
+        reason=reason or f"mcp call {server}.{name}",
         data={
             "server": server,
             "name": name,

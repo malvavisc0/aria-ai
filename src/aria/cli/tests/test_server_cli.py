@@ -106,9 +106,8 @@ def test_server_start_shows_clean_timeout_panel() -> None:
 def test_lifecycle_ensure_models_downloaded_skips_chat_in_remote_mode() -> None:
     """When ARIA_VLLM_REMOTE=true the chat model must never be downloaded.
 
-    The CLI no longer calls this helper (init owns installs/downloads now),
-    but ``lifecycle.ensure_models_downloaded`` remains the shared building
-    block and must keep the remote-skip contract.
+    Runtime startup calls this helper for self-healing, so it must keep the
+    remote-skip contract.
     """
     import os
 

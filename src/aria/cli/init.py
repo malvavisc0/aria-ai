@@ -14,6 +14,7 @@ state silently kept). Idempotent: re-runs skip already-installed pieces.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -59,9 +60,7 @@ def _print_hardware_summary(hw: HardwareProfile) -> None:
         console.print("[dim]No NVIDIA GPU detected. Remote mode required.[/dim]")
 
 
-def _install_binaries(
-    mode: str, hw: HardwareProfile, voice_enabled: bool, dry_run: bool
-) -> list[str]:
+def _install_binaries(mode: str, dry_run: bool) -> list[str]:
     """Install binaries (plan step 5). Returns the list of installed labels."""
     if dry_run:
         console.print("[dim][dry-run] would install binaries[/dim]")
@@ -99,45 +98,6 @@ def _install_binaries(
     else:
         console.print("[green]✓[/green] docling worker already installed")
 
-    if voice_enabled:
-        installed.extend(_install_voice())
-    return installed
-
-
-def _install_voice() -> list[str]:
-    """Install the configured STT bundle and TTS profile."""
-    from aria.config.api import Voice
-    from aria.scripts.voice import (
-        download_kokoro,
-        download_parakeet,
-        download_piper,
-        download_whisper_cpp,
-    )
-
-    installed: list[str] = []
-    if Voice.get_whisper_binary_path() is None:
-        console.print("[cyan]→[/cyan] Downloading whisper.cpp (CUDA build)...")
-        download_whisper_cpp()
-        installed.append("whisper.cpp")
-    else:
-        console.print("[green]✓[/green] whisper.cpp already installed")
-    if Voice.stt_backend != "whisper-server" and not Voice.is_parakeet_available():
-        console.print("[cyan]→[/cyan] Downloading Parakeet model...")
-        download_parakeet()
-        installed.append("parakeet")
-    if Voice.tts_engine == "piper":
-        if not Voice.is_piper_available() or Voice.get_piper_python() is None:
-            console.print("[cyan]→[/cyan] Downloading piper-tts...")
-            download_piper()
-            installed.append("piper-tts")
-        else:
-            console.print("[green]✓[/green] piper-tts already installed")
-    elif not Voice.is_kokoro_available() or Voice.get_kokoro_python() is None:
-        console.print("[cyan]→[/cyan] Downloading kokoro-tts...")
-        download_kokoro()
-        installed.append("kokoro-tts")
-    else:
-        console.print("[green]✓[/green] kokoro-tts already installed")
     return installed
 
 
@@ -179,7 +139,7 @@ def _download_docling_model() -> str | None:
 
 
 def _download_models(
-    mode: str, hw: HardwareProfile, voice_enabled: bool, dry_run: bool
+    mode: str, dry_run: bool, preload_reranker: bool = False
 ) -> list[str]:
     """Download models (plan step 6). Returns the list of downloaded labels."""
     if dry_run:
@@ -188,8 +148,38 @@ def _download_models(
     downloaded = _download_chat_and_embeddings(mode)
     if (label := _download_docling_model()) is not None:
         downloaded.append(label)
-    # whisper GGUF + kokoro ONNX were fetched by the voice install step.
+    if preload_reranker and (label := _download_reranker_model()) is not None:
+        downloaded.append(label)
     return downloaded
+
+
+def _download_reranker_model() -> str | None:
+    """Preload the small in-process FastEmbed reranker when enabled."""
+    from aria.config.api import KnowledgeHub
+    from aria.config.folders import Models
+
+    if not KnowledgeHub.rerank_enabled:
+        return None
+    cache_dir = (
+        Path(KnowledgeHub.rerank_cache_dir).expanduser()
+        if KnowledgeHub.rerank_cache_dir
+        else Models.path / "fastembed"
+    )
+    try:
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        console.print(
+            f"[cyan]→[/cyan] Downloading reranker ({KnowledgeHub.rerank_model})..."
+        )
+        TextCrossEncoder(model_name=KnowledgeHub.rerank_model, cache_dir=str(cache_dir))
+        return f"reranker ({KnowledgeHub.rerank_model})"
+    except Exception as exc:
+        console.print(
+            f"[yellow]⚠[/yellow] Reranker download failed (retrieval will "
+            f"fall back to fused order): {exc}"
+        )
+        return None
 
 
 def _add_tier_rows(table: Table, report) -> None:
@@ -199,11 +189,10 @@ def _add_tier_rows(table: Table, report) -> None:
         table.add_row("Tier quant", report.tier.quant or "")
 
 
-def _voice_vision_note(interactive: bool, choices: FeatureChoices) -> str | None:
-    """S5: make the off-by-default voice/vision discoverable in interactive
-    mode (re-run with the opt-in flags to enable)."""
-    if interactive and not choices.voice and not choices.vision:
-        return "off (re-run with --with-voice/--with-vision to enable)"
+def _vision_note(interactive: bool, choices: FeatureChoices) -> str | None:
+    """Make off-by-default vision discoverable in interactive mode."""
+    if interactive and not choices.vision:
+        return "off (re-run with --with-vision to enable)"
     return None
 
 
@@ -220,9 +209,9 @@ def _print_summary(
     table.add_row("Chat mode", report.chat_mode)
     table.add_row("NVIDIA GPU", "yes" if report.hardware.has_nvidia_gpu else "no")
     _add_tier_rows(table, report)
-    note = _voice_vision_note(interactive, choices)
+    note = _vision_note(interactive, choices)
     if note:
-        table.add_row("Voice/vision", note)
+        table.add_row("Vision", note)
     for label, values in (
         (".env changed", report.changed_env_keys),
         ("Installed", installed),
@@ -351,12 +340,6 @@ def init_command(
     model: Annotated[
         str | None, typer.Option("--model", help="Remote model name.")
     ] = None,
-    with_voice: Annotated[
-        bool, typer.Option("--with-voice", help="Enable voice assistant.")
-    ] = False,
-    no_voice: Annotated[
-        bool, typer.Option("--no-voice", help="Disable voice assistant.")
-    ] = False,
     with_vision: Annotated[
         bool, typer.Option("--with-vision", help="Enable vision/image uploads.")
     ] = False,
@@ -391,8 +374,6 @@ def init_command(
         prompted.remote_url or remote_url,
         prompted.remote_api_key or api_key,
         prompted.remote_model or model,
-        with_voice,
-        no_voice,
         with_vision,
         no_vision,
     )
@@ -401,9 +382,13 @@ def init_command(
     report = _apply_features(resolved_mode, hw, choices, dry_run)
 
     # Steps 5 & 6 — install binaries + download models
-    voice_enabled = bool(choices.voice) and hw.has_nvidia_gpu
-    installed = _install_binaries(resolved_mode, hw, voice_enabled, dry_run)
-    downloaded = _download_models(resolved_mode, hw, voice_enabled, dry_run)
+    installed = _install_binaries(resolved_mode, dry_run)
+    preload_reranker = (
+        sys.stdin.isatty() and not non_interactive and not dry_run and mode is None
+    )
+    downloaded = _download_models(
+        resolved_mode, dry_run, preload_reranker=preload_reranker
+    )
 
     # Step 8 — verify (preflight); hardware-fit findings are advisory only
     _verify_preflight(dry_run)

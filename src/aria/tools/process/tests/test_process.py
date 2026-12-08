@@ -80,7 +80,7 @@ class TestProcessManager:
         )
         data = json.loads(result)
         assert "error" in data["data"]
-        assert "already running" in data["data"]["error"].lower()
+        assert "already running" in data["data"]["error"]["message"].lower()
 
     def test_start_blocked_command(self):
         """Test that blocked commands are rejected."""
@@ -93,7 +93,7 @@ class TestProcessManager:
         )
         data = json.loads(result)
         assert "error" in data["data"]
-        assert "blocked" in data["data"]["error"].lower()
+        assert "blocked" in data["data"]["error"]["message"].lower()
 
     def test_start_sudo_blocked(self):
         """Test that sudo is rejected by the process tool (privilege escalation)."""
@@ -106,7 +106,7 @@ class TestProcessManager:
         )
         data = json.loads(result)
         assert "error" in data["data"]
-        assert "blocked" in data["data"]["error"].lower()
+        assert "blocked" in data["data"]["error"]["message"].lower()
 
     def test_start_doas_blocked(self):
         """Test that doas is rejected — list must stay in sync with shell tool."""
@@ -119,7 +119,7 @@ class TestProcessManager:
         )
         data = json.loads(result)
         assert "error" in data["data"]
-        assert "blocked" in data["data"]["error"].lower()
+        assert "blocked" in data["data"]["error"]["message"].lower()
 
     def test_start_missing_name(self):
         """Test start without name returns error."""
@@ -143,7 +143,7 @@ class TestProcessManager:
         )
         data = json.loads(result)
         assert "error" in data["data"]
-        assert "not found" in data["data"]["error"].lower()
+        assert "not found" in data["data"]["error"]["message"].lower()
 
     def test_stop_process(self):
         """Test stopping a running process."""
@@ -411,7 +411,7 @@ class TestProcessNewFeatures:
         )
         data = json.loads(result)
         assert "error" in data["data"]
-        assert "unknown" in data["data"]["error"].lower()
+        assert "unknown" in data["data"]["error"]["message"].lower()
 
     def test_timeout_auto_kill(self):
         """Test that timeout auto-kills the process and cleans up state."""
@@ -429,7 +429,7 @@ class TestProcessNewFeatures:
         result = process("Check status", action="status", name="timeout_test")
         data = json.loads(result)
         assert "error" in data["data"]
-        assert "not found" in data["data"]["error"].lower()
+        assert "not found" in data["data"]["error"]["message"].lower()
 
     def test_status_shows_command_and_working_dir(self):
         """Test that status includes command and working_dir."""

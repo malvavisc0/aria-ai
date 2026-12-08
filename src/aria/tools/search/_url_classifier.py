@@ -11,6 +11,7 @@ import enum
 from urllib.parse import urlparse
 
 import httpx
+from loguru import logger
 
 # Extensions that always indicate a downloadable file
 _FILE_EXTENSIONS = {
@@ -124,8 +125,8 @@ def classify_url(url: str, timeout: float = 5.0) -> URLType:
                     ("image/", "audio/", "video/", "application/")
                 ):
                     return URLType.FILE
-    except (httpx.TimeoutException, httpx.ConnectError, Exception):
-        pass  # Fall through to default
+    except httpx.HTTPError as exc:
+        logger.debug(f"url classifier: probe failed, defaulting to WEBSITE: {exc}")
 
     # Rule 3: Default to website (safer — browser can handle both)
     return URLType.WEBSITE

@@ -14,8 +14,8 @@ from loguru import logger
 
 from aria.tools import (
     Reason,
+    err,
     get_function_name,
-    tool_error_response,
     tool_success_response,
 )
 from aria.tools.decorators import log_tool_call
@@ -41,22 +41,34 @@ def web_search(
         JSON with `count` and `findings` (url, title, content, engine).
     """
     if not query:
-        return tool_error_response(
-            get_function_name(), reason, RuntimeError("query cannot be empty")
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="missing_query",
+            message="query cannot be empty",
+            how_to_fix="Pass a non-empty search query.",
         )
     if max_results < 1:
-        return tool_error_response(
-            get_function_name(),
-            reason,
-            RuntimeError("max_results must be positive"),
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="invalid_max_results",
+            message="max_results must be positive",
+            how_to_fix="Pass max_results >= 1.",
         )
 
     try:
         output = _run_webserp(query=query, max_results=max_results)
         findings = _parse_output(output)
     except Exception as exc:
-        logger.error(f"webserp failed: {exc}")
-        return tool_error_response(get_function_name(), reason, exc)
+        logger.exception("webserp search failed")
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="search_failed",
+            message=str(exc),
+            how_to_fix="Retry, or try a simpler query.",
+        )
 
     return tool_success_response(
         get_function_name(),

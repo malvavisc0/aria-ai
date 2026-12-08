@@ -96,9 +96,9 @@ should always send it — without it all callers share one namespace.
 3. Local vLLM start (or adopt an already-healthy server) / remote probe.
 4. Chat LLM client, ChromaDB, and orphaned-collection cleanup.
 5. Agent workflow and prompt enhancer.
-6. Browser, voice, and knowledge-hub services.
+6. Browser and knowledge-hub services.
 
-`shutdown()` drains memory, stops browser/voice/vLLM, disposes the store, and
+`shutdown()` drains memory, stops browser/vLLM, disposes the store, and
 removes log sinks. The CLI and API both call these functions.
 
 ## Data layout

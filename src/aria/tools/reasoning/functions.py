@@ -15,7 +15,7 @@ from typing import Any
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from aria.tools import Reason, safe_json, utc_timestamp
+from aria.tools import Reason, err, ok, utc_timestamp
 from aria.tools.decorators import log_tool_call
 from aria.tools.identity import effective_agent_id
 
@@ -67,17 +67,15 @@ def _ok(
     agent_id: str,
     session_id: str | None,
     data: dict[str, Any],
-    timestamp: str | None = None,
-) -> dict[str, Any]:
-    return {
-        "status": "success",
-        "tool": tool,
-        "reason": reason,
-        "agent_id": agent_id,
-        **({"session_id": session_id} if session_id is not None else {}),
-        "timestamp": timestamp or utc_timestamp(),
-        "data": data,
-    }
+) -> str:
+    """Build the module's success envelope via the shared ``ok`` helper."""
+    return ok(
+        tool=tool,
+        reason=reason,
+        data=data,
+        agent_id=agent_id,
+        session_id=session_id,
+    )
 
 
 def _err(
@@ -90,20 +88,18 @@ def _err(
     message: str,
     how_to_fix: str | None = None,
     recoverable: bool = False,
-    timestamp: str | None = None,
-) -> dict[str, Any]:
-    err = {"code": code, "message": message, "recoverable": recoverable}
-    if how_to_fix:
-        err["how_to_fix"] = how_to_fix
-    return {
-        "status": "error",
-        "tool": tool,
-        "reason": reason,
-        "agent_id": agent_id,
-        **({"session_id": session_id} if session_id is not None else {}),
-        "timestamp": timestamp or utc_timestamp(),
-        "error": err,
-    }
+) -> str:
+    """Build the module's error envelope via the shared ``err`` helper."""
+    return err(
+        tool=tool,
+        reason=reason,
+        code=code,
+        message=message,
+        how_to_fix=how_to_fix,
+        recoverable=recoverable,
+        agent_id=agent_id,
+        session_id=session_id,
+    )
 
 
 def _get_session(session_id: str, agent_id: str) -> ReasoningSession:
@@ -147,67 +143,80 @@ def reasoning(
         JSON string with action result and session status.
     """
     if action is None:
-        return safe_json(
-            _err(
-                tool="reasoning",
-                reason=reason,
-                agent_id=effective_agent_id(_DEFAULT_AGENT_ID),
-                session_id=None,
-                code="MISSING_ACTION",
-                message="The 'action' parameter is required.",
-                how_to_fix=(
-                    "Provide the 'action' parameter: "
-                    "start, step, reflect, evaluate, summary, end"
-                ),
-                recoverable=True,
-            )
-        )
-
-    action = action.lower().strip()
-    agent_id = effective_agent_id(_DEFAULT_AGENT_ID) if agent_id is None else agent_id
-
-    if action == "start":
-        result = _action_start(reason, agent_id)
-    elif action == "step":
-        result = _action_step(
-            reason,
-            agent_id,
-            content,
-            cognitive_mode,
-            reasoning_type,
-            evidence,
-            confidence,
-        )
-    elif action == "reflect":
-        result = _action_reflect(reason, agent_id, content, on_step)
-    elif action == "evaluate":
-        result = _action_evaluate(reason, agent_id)
-    elif action == "summary":
-        result = _action_summary(reason, agent_id)
-    elif action == "end":
-        result = _action_end(reason, agent_id)
-    else:
-        result = _err(
+        return _err(
             tool="reasoning",
             reason=reason,
-            agent_id=agent_id,
+            agent_id=effective_agent_id(_DEFAULT_AGENT_ID),
             session_id=None,
-            code="INVALID_ACTION",
-            message=(
-                f"Unknown action '{action}'. Valid actions: "
-                "start, step, reflect, evaluate, summary, end"
-            ),
+            code="MISSING_ACTION",
+            message="The 'action' parameter is required.",
             how_to_fix=(
-                "Use one of the valid actions: "
+                "Provide the 'action' parameter: "
                 "start, step, reflect, evaluate, summary, end"
             ),
             recoverable=True,
         )
 
-    return safe_json(result)
+    action = action.lower().strip()
+    agent_id = effective_agent_id(_DEFAULT_AGENT_ID) if agent_id is None else agent_id
+
+    try:
+        if action == "start":
+            result = _action_start(reason, agent_id)
+        elif action == "step":
+            result = _action_step(
+                reason,
+                agent_id,
+                content,
+                cognitive_mode,
+                reasoning_type,
+                evidence,
+                confidence,
+            )
+        elif action == "reflect":
+            result = _action_reflect(reason, agent_id, content, on_step)
+        elif action == "evaluate":
+            result = _action_evaluate(reason, agent_id)
+        elif action == "summary":
+            result = _action_summary(reason, agent_id)
+        elif action == "end":
+            result = _action_end(reason, agent_id)
+        else:
+            result = _err(
+                tool="reasoning",
+                reason=reason,
+                agent_id=agent_id,
+                session_id=None,
+                code="INVALID_ACTION",
+                message=(
+                    f"Unknown action '{action}'. Valid actions: "
+                    "start, step, reflect, evaluate, summary, end"
+                ),
+                how_to_fix=(
+                    "Use one of the valid actions: "
+                    "start, step, reflect, evaluate, summary, end"
+                ),
+                recoverable=True,
+            )
+    except Exception as exc:
+        # Expected persistence failures (locked/corrupt store) never raise
+        # out of the tool; the agent gets a structured, retryable error.
+        logger.exception(f"reasoning action '{action}' failed")
+        result = _err(
+            tool="reasoning",
+            reason=reason,
+            agent_id=agent_id,
+            session_id=None,
+            code="INTERNAL_ERROR",
+            message=str(exc),
+            how_to_fix="Retry the action; the reasoning store may be temporarily unavailable.",
+            recoverable=True,
+        )
+
+    return result
 
 
-def _action_start(reason: str, agent_id: str) -> dict[str, Any]:
+def _action_start(reason: str, agent_id: str) -> str:
     """Start a new reasoning session."""
     session_id = f"{agent_id}_session_{uuid.uuid4().hex[:12]}"
 
@@ -238,7 +247,6 @@ def _action_start(reason: str, agent_id: str) -> dict[str, Any]:
         reason=reason,
         agent_id=agent_id,
         session_id=session_id,
-        timestamp=now,
         data={
             "message": "Reasoning session started successfully",
             "action": "start",
@@ -254,7 +262,7 @@ def _action_step(
     reasoning_type: str | None,
     evidence: list[str] | None,
     confidence: float | None,
-) -> dict[str, Any]:
+) -> str:
     """Add a reasoning step."""
     if content is None:
         return _err(
@@ -296,8 +304,18 @@ def _action_step(
             reason=reason,
             agent_id=agent_id,
             session_id=session_id,
-            timestamp=step.get("timestamp"),
             data={**step, "action": "step"},
+        )
+    except ValueError as exc:
+        logger.warning(f"reasoning step rejected input: {exc}")
+        return _err(
+            tool="reasoning",
+            reason=reason,
+            agent_id=agent_id,
+            session_id=session_id,
+            code="INVALID_INPUT",
+            message=str(exc),
+            how_to_fix="Check the confidence/evidence values and retry.",
         )
     except Exception as exc:
         logger.exception("reasoning step failed")
@@ -316,7 +334,7 @@ def _action_reflect(
     agent_id: str,
     content: str | None,
     on_step: int | None,
-) -> dict[str, Any]:
+) -> str:
     """Add a reflection."""
     if content is None:
         return _err(
@@ -355,8 +373,18 @@ def _action_reflect(
             reason=reason,
             agent_id=agent_id,
             session_id=session_id,
-            timestamp=refl.get("timestamp"),
             data={**refl, "action": "reflect"},
+        )
+    except ValueError as exc:
+        logger.warning(f"reasoning reflect rejected input: {exc}")
+        return _err(
+            tool="reasoning",
+            reason=reason,
+            agent_id=agent_id,
+            session_id=session_id,
+            code="INVALID_INPUT",
+            message=str(exc),
+            how_to_fix="Pass on_step as a valid previous step number, or omit it.",
         )
     except Exception as exc:
         logger.exception("reasoning reflect failed")
@@ -370,7 +398,7 @@ def _action_reflect(
         )
 
 
-def _action_evaluate(reason: str, agent_id: str) -> dict[str, Any]:
+def _action_evaluate(reason: str, agent_id: str) -> str:
     """Evaluate reasoning quality."""
     session_id = registry.get_active_session_id(agent_id)
     if session_id is None:
@@ -392,7 +420,6 @@ def _action_evaluate(reason: str, agent_id: str) -> dict[str, Any]:
             reason=reason,
             agent_id=agent_id,
             session_id=session_id,
-            timestamp=evaluation.get("timestamp"),
             data={**evaluation, "action": "evaluate"},
         )
     except Exception as exc:
@@ -407,7 +434,7 @@ def _action_evaluate(reason: str, agent_id: str) -> dict[str, Any]:
         )
 
 
-def _action_summary(reason: str, agent_id: str) -> dict[str, Any]:
+def _action_summary(reason: str, agent_id: str) -> str:
     """Get session summary."""
     session_id = registry.get_active_session_id(agent_id)
     if session_id is None:
@@ -429,7 +456,6 @@ def _action_summary(reason: str, agent_id: str) -> dict[str, Any]:
             reason=reason,
             agent_id=agent_id,
             session_id=session_id,
-            timestamp=summary.get("timestamp"),
             data={**summary, "action": "summary"},
         )
     except Exception as exc:
@@ -444,7 +470,7 @@ def _action_summary(reason: str, agent_id: str) -> dict[str, Any]:
         )
 
 
-def _action_end(reason: str, agent_id: str) -> dict[str, Any]:
+def _action_end(reason: str, agent_id: str) -> str:
     """End the reasoning session."""
     session_id = registry.get_active_session_id(agent_id)
     if session_id is None:
@@ -480,7 +506,6 @@ def _action_end(reason: str, agent_id: str) -> dict[str, Any]:
         reason=reason,
         agent_id=agent_id,
         session_id=session_id,
-        timestamp=now,
         data={
             "message": "Reasoning session ended successfully",
             "action": "end",

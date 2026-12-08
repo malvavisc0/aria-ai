@@ -37,7 +37,7 @@ class TestGetPersonDetails:
         mock_get_name.return_value = mock_person
 
         result = _response_data(get_person_details("Get person", "nm0000206"))
-        assert result["imdbId"] == "nm0000206"
+        assert result["imdb_id"] == "nm0000206"
         assert result["name"] == "Keanu Reeves"
         assert result["birth_place"] == "Beirut, Lebanon"
 

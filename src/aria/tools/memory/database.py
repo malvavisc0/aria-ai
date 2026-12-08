@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 
 from loguru import logger
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from aria.tools.database import get_tools_database
 
@@ -90,6 +90,84 @@ class MemoryDatabase:
                 "created_at": entry.created_at.isoformat(),
                 "updated_at": entry.updated_at.isoformat(),
             }
+
+    def upsert(
+        self,
+        entry_id: str,
+        agent_id: str,
+        key: str,
+        value: str,
+        tags: list[str] | None = None,
+    ) -> str:
+        """Store a new entry or update the newest active entry with *key*.
+
+        Automatic memory uses deterministic keys (``auto:<topic>``), so a
+        later extraction of the same preference should update the existing
+        fact instead of stacking duplicates. Returns the entry id.
+        """
+        with self.get_session() as session:
+            stmt = (
+                select(MemoryEntryModel)
+                .where(
+                    MemoryEntryModel.agent_id == agent_id,
+                    MemoryEntryModel.key == key,
+                    MemoryEntryModel.is_active.is_(True),
+                )
+                .order_by(MemoryEntryModel.updated_at.desc())
+                .limit(1)
+            )
+            entry = session.execute(stmt).scalars().first()
+            if entry is not None:
+                entry.value = value
+                if tags is not None:
+                    entry.tags = json.dumps(tags)
+                entry.updated_at = datetime.now(UTC)
+                session.commit()
+                logger.debug(f"Updated memory entry {entry.id} with key '{key}'")
+                return entry.id
+        self.store(entry_id, agent_id, key, value, tags)
+        return entry_id
+
+    def search_terms(
+        self,
+        agent_id: str,
+        terms: list[str],
+        max_results: int = 5,
+    ) -> list[dict]:
+        """Search active entries matching any of *terms* (case-insensitive)."""
+        cleaned = list(
+            dict.fromkeys(term.strip() for term in terms if len(term.strip()) >= 3)
+        )
+        if not cleaned:
+            return []
+        conditions = [
+            MemoryEntryModel.key.icontains(term, autoescape=True)
+            | MemoryEntryModel.value.icontains(term, autoescape=True)
+            for term in cleaned[:8]
+        ]
+        with self.get_session() as session:
+            stmt = (
+                select(MemoryEntryModel)
+                .where(
+                    MemoryEntryModel.agent_id == agent_id,
+                    MemoryEntryModel.is_active.is_(True),
+                    or_(*conditions),
+                )
+                .order_by(MemoryEntryModel.updated_at.desc())
+                .limit(max_results)
+            )
+            entries = session.execute(stmt).scalars().all()
+            return [
+                {
+                    "id": entry.id,
+                    "key": entry.key,
+                    "value": entry.value,
+                    "tags": json.loads(entry.tags) if entry.tags else [],
+                    "created_at": entry.created_at.isoformat(),
+                    "updated_at": entry.updated_at.isoformat(),
+                }
+                for entry in entries
+            ]
 
     def search(
         self,

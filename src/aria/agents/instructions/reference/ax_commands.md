@@ -27,6 +27,7 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 | Command | Required | Optional |
 |---------|----------|----------|
 | `search` | `query` | `max_results` |
+| `academic` | `query` | `sources`, `max_results` |
 | `fetch` | `url` | `output`, `convert_to_markdown`, `custom_headers`, `max_size` |
 | `visit` | `url` | — |
 | `click` | `selector` | — |
@@ -52,7 +53,21 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 | Command | Required | Optional |
 |---------|----------|----------|
 | `status` | — | — |
+| `search` | `query` | `top_k` |
 | `reindex` | — | `force` |
+
+## research
+
+| Command | Required | Optional |
+|---------|----------|----------|
+| `run` | `question` | `max_sources`, `depth` |
+| `schedule_add` | `name`, `question` | `interval_minutes` |
+| `schedule_list` | — | — |
+| `schedule_remove` | `schedule_id` | — |
+| `schedule_pause` | `schedule_id` | — |
+| `schedule_resume` | `schedule_id` | — |
+
+> **Deep research:** `research run` plans sub-questions, searches web + arXiv/PubMed/Semantic Scholar + the knowledge hub, extracts claim/quote evidence, verifies quotes against fetched text, and writes a cited Markdown report plus an evidence JSON bundle to `workspace/reports/`. Read the report with `read_file` before answering. Schedules run while the Aria API server (or interactive TUI/REPL) is running; each run writes a new report and records its path in `schedule_list`.
 
 ## finance
 
@@ -141,10 +156,4 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 > ```
 > Use `tool`/`arguments` — not `method`, `name`, or `params`.
 
-## voice
 
-| Command | Required | Optional |
-|---------|----------|----------|
-| `transcribe` | `file` | — |
-
-> **In-process speech-to-text** via the whisper server that starts with the Aria session — no shell needed. `stt_unavailable` means voice is disabled, not installed, or failed to start; tell the user to run `aria voice status`. `.wav` files are read directly; other formats are converted in-memory via ffmpeg (`ffmpeg_missing` if the system binary is absent). Short transcripts return `text` inline; longer ones (>2000 chars) are persisted to `workspace/transcripts/` — read them with `read_file`. An empty `text` means no speech was detected.

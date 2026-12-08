@@ -2,7 +2,7 @@
 
 import pytest
 
-from aria.bootstrap.defaults import _load_tiers, resolve_defaults
+from aria.bootstrap.defaults import TierDefaults, _load_tiers, resolve_defaults
 from aria.bootstrap.detect import HardwareProfile
 
 
@@ -17,37 +17,41 @@ def _hw(vram: int) -> HardwareProfile:
 
 
 @pytest.mark.parametrize(
-    ("vram", "model", "quant", "ctx", "voice"),
+    ("vram", "model", "quant", "ctx"),
     [
-        (24576, "cyankiwi/gemma-4-12B-it-AWQ-INT4", "awq", 262144, True),
-        (49152, "cyankiwi/gemma-4-12B-it-AWQ-INT4", "awq", 262144, True),
-        (16384, "malvavisc0/Qwen3.8-9B-gptq-int4", "gptq", 204800, True),
-        (16383, "malvavisc0/Qwen3.8-4B-gptq-int4", "gptq", 131072, True),
-        (12288, "malvavisc0/Qwen3.8-4B-gptq-int4", "gptq", 131072, True),
-        (12287, "malvavisc0/Qwen3.8-4B-gptq-int4", "gptq", 65536, True),
-        (1, "malvavisc0/Qwen3.8-4B-gptq-int4", "gptq", 65536, True),
-        (8192, "malvavisc0/Qwen3.8-4B-gptq-int4", "gptq", 65536, True),
-        (0, None, None, None, False),
+        (49152, "cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit", None, 262144),
+        (32768, "cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit", None, 262144),
+        (24576, "cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit", None, 131072),
+        (16384, "OpenTensorLab/Qwen3.8-4B-Distill-W4A16-AutoRound", None, 262144),
+        (16383, "OpenTensorLab/Qwen3.8-4B-Distill-W4A16-AutoRound", None, 65536),
+        (12288, "OpenTensorLab/Qwen3.8-4B-Distill-W4A16-AutoRound", None, 65536),
+        (12287, "OpenTensorLab/Qwen3.8-4B-Distill-W4A16-AutoRound", None, 65536),
+        (8192, "OpenTensorLab/Qwen3.8-4B-Distill-W4A16-AutoRound", None, 65536),
+        (1, "malvavisc0/Qwen3.8-4B-gptq-int4", "gptq", 32768),
+        (0, None, None, None),
     ],
 )
-def test_tier_resolution(vram, model, quant, ctx, voice) -> None:
+def test_tier_resolution(vram, model, quant, ctx) -> None:
     tier = resolve_defaults(_hw(vram))
     assert tier.chat_model == model
     assert tier.quant == quant
     assert tier.context_size == ctx
-    assert tier.voice_allowed is voice
 
 
-def test_served_model_name_derived_from_repo_id() -> None:
+def test_served_model_name_comes_from_tier_override() -> None:
     tier = resolve_defaults(_hw(16384))
-    assert tier.served_model_name == "Qwen3.8-9B-gptq-int4"
+    assert tier.served_model_name == "Qwen3.8-4B-Distill"
 
 
-def test_no_gpu_tier_has_null_model_and_no_voice() -> None:
+def test_served_model_name_falls_back_to_repo_segment() -> None:
+    tier = TierDefaults(chat_model="org/custom-model", quant=None, context_size=None)
+    assert tier.served_model_name == "custom-model"
+
+
+def test_no_gpu_tier_has_null_model() -> None:
     tier = resolve_defaults(_hw(0))
     assert tier.chat_model is None
     assert tier.context_size is None
-    assert tier.voice_allowed is False
     assert tier.served_model_name is None
 
 
@@ -64,7 +68,7 @@ def test_context_size_decided_values() -> None:
     """The four decided context sizes appear verbatim in the tiers."""
     tiers = _load_tiers()
     ctx_values = {t["context_size"] for t in tiers}
-    assert {65536, 131072, 204800, 262144, None} == ctx_values
+    assert {32768, 65536, 131072, 262144, None} == ctx_values
 
 
 def test_invalid_chat_mode_raises() -> None:

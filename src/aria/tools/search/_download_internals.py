@@ -32,30 +32,30 @@ from aria.tools.search.constants import (
 
 def _validate_url(url: str) -> str:
     """Validate that a URL is well-formed and uses HTTP or HTTPS protocol."""
-    from aria.tools.search.download import URLDownloadError
+    from aria.tools.search.download import InvalidURLError
 
     if not url:
-        raise URLDownloadError("URL cannot be empty")
+        raise InvalidURLError("URL cannot be empty")
     try:
         parsed = urlparse(url)
-        if not parsed.scheme or not parsed.netloc:
-            raise URLDownloadError("Invalid URL format")
-        if parsed.scheme not in ["http", "https"]:
-            raise URLDownloadError("Only HTTP and HTTPS URLs are supported")
     except Exception as exc:
-        raise URLDownloadError(f"URL validation failed: {exc}") from exc
+        raise InvalidURLError(f"URL validation failed: {exc}") from exc
+    if not parsed.scheme or not parsed.netloc:
+        raise InvalidURLError("Invalid URL format")
+    if parsed.scheme not in ["http", "https"]:
+        raise InvalidURLError("Only HTTP and HTTPS URLs are supported")
     return url
 
 
 def _validate_format(output_format: str) -> str:
     """Validate that the requested output format is supported."""
-    from aria.tools.search.download import ContentParsingError
+    from aria.tools.search.download import UnsupportedFormatError
 
     if output_format in SUPPORTED_FORMATS:
         return output_format
     supported = ", ".join(SUPPORTED_FORMATS)
     error = f"Unsupported format '{output_format}'. Supported formats: {supported}"
-    raise ContentParsingError(error)
+    raise UnsupportedFormatError(error)
 
 
 def _is_html_content(content_type: str) -> bool:
@@ -186,6 +186,7 @@ def _fetch_file(
     if custom_headers:
         headers.update(custom_headers)
 
+    last_exc: Exception | None = None
     with httpx.Client(
         timeout=httpx.Timeout(TIMEOUT),
         follow_redirects=True,
@@ -197,9 +198,11 @@ def _fetch_file(
                 result = _fetch_attempt(client, url, max_size, attempt)
                 if result is not None:
                     return result
-            except httpx.TimeoutException:
+            except httpx.TimeoutException as exc:
+                last_exc = exc
                 last_error = f"Request timeout (attempt {attempt + 1}/{MAX_RETRIES})"
             except httpx.HTTPStatusError as exc:
+                last_exc = exc
                 status = exc.response.status_code
                 last_error = f"HTTP error {status}"
                 if _is_retryable_http_status(status):
@@ -209,12 +212,14 @@ def _fetch_file(
             except URLDownloadError:
                 raise
             except Exception as exc:
+                last_exc = exc
                 last_error = f"Request failed: {exc}"
+                logger.warning(f"download: unexpected fetch error for {url}: {exc}")
                 break
 
     raise URLDownloadError(
         f"Failed to fetch file after {MAX_RETRIES} attempts: {last_error}"
-    )
+    ) from last_exc
 
 
 def _is_markitdown_supported(content_type: str) -> bool:

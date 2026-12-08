@@ -33,6 +33,7 @@ from aria.tools import (
     tool_success_response,
 )
 from aria.tools.decorators import log_tool_call
+from aria.tools.errors import ToolError
 from aria.tools.imdb.constants import (
     ERROR_EMPTY_IMDB_ID,
     ERROR_EMPTY_QUERY,
@@ -50,6 +51,28 @@ from aria.tools.imdb.constants import (
     ERROR_UNKNOWN,
     VALID_TITLE_TYPES,
 )
+
+
+class _ImdbError(ToolError):
+    """IMDb tool failure carrying a stable code and recovery guidance."""
+
+    code = "IMDB_ERROR"
+    recoverable = True
+
+
+def _coded(message: str, code: str, how_to_fix: str | None = None) -> _ImdbError:
+    exc = _ImdbError(message)
+    exc.code = code
+    if how_to_fix is not None:
+        exc.how_to_fix = how_to_fix
+    return exc
+
+
+_CODE_FOR_MESSAGE = {
+    ERROR_NETWORK: "network_error",
+    ERROR_TIMEOUT: "timeout",
+    ERROR_RATE_LIMIT: "rate_limit",
+}
 
 
 def _get_title_type(title_type: str | None) -> ImdbTitleType | None:
@@ -134,7 +157,11 @@ def _imdb_tool(error_not_found_msg_template: str, *, id_param: str = "imdb_id"):
                 return tool_error_response(
                     func.__name__,
                     reason,
-                    ValueError(ERROR_EMPTY_IMDB_ID),
+                    _coded(
+                        ERROR_EMPTY_IMDB_ID,
+                        "missing_id",
+                        "Pass a non-empty IMDb ID (e.g. 'tt0133093').",
+                    ),
                 )
 
             normalized_id = raw_id.strip()
@@ -148,16 +175,25 @@ def _imdb_tool(error_not_found_msg_template: str, *, id_param: str = "imdb_id"):
                     return tool_error_response(
                         func.__name__,
                         reason,
-                        ValueError(expected_not_found),
+                        _coded(
+                            expected_not_found,
+                            "not_found",
+                            "Verify the ID with 'imdb search' first.",
+                        ),
                     )
                 logger.error(f"{func.__name__} validation error: {e}")
-                return tool_error_response(func.__name__, reason, e)
-            except Exception as e:
-                logger.error(f"{func.__name__} failed: {e}")
                 return tool_error_response(
                     func.__name__,
                     reason,
-                    RuntimeError(_classify_error(e)),
+                    _coded(str(e), "invalid_input"),
+                )
+            except Exception as e:
+                logger.error(f"{func.__name__} failed: {e}")
+                message = _classify_error(e)
+                return tool_error_response(
+                    func.__name__,
+                    reason,
+                    _coded(message, _CODE_FOR_MESSAGE.get(message, "imdb_error")),
                 )
 
         return wrapper
@@ -170,7 +206,11 @@ def _no_results(reason: str, query: str) -> str:
     return tool_error_response(
         get_function_name(depth=2),
         reason,
-        ValueError(ERROR_NO_RESULTS.format(query=query)),
+        _coded(
+            ERROR_NO_RESULTS.format(query=query),
+            "no_results",
+            "Try a different or shorter search term.",
+        ),
     )
 
 
@@ -181,7 +221,7 @@ def _has_results(result) -> bool:
 def _serialize_titles(result) -> list[dict]:
     return [
         {
-            "imdbId": t.imdbId,
+            "imdb_id": t.imdbId,
             "title": t.title,
             "year": t.year,
             "kind": t.kind,
@@ -194,7 +234,7 @@ def _serialize_titles(result) -> list[dict]:
 def _serialize_names(result) -> list[dict]:
     return [
         {
-            "imdbId": n.imdbId,
+            "imdb_id": n.imdbId,
             "name": n.name,
             "job": n.job,
         }
@@ -220,7 +260,9 @@ def search_imdb_titles(reason: str, query: str, title_type: str | None = None) -
 
     if not query or not query.strip():
         return tool_error_response(
-            get_function_name(), reason, ValueError(ERROR_EMPTY_QUERY)
+            get_function_name(),
+            reason,
+            _coded(ERROR_EMPTY_QUERY, "missing_query", "Pass a non-empty query."),
         )
 
     try:
@@ -241,16 +283,21 @@ def search_imdb_titles(reason: str, query: str, title_type: str | None = None) -
 
     except ValueError as e:
         logger.error(f"Validation error: {e}")
-        return tool_error_response(get_function_name(), reason, e)
+        return tool_error_response(
+            get_function_name(), reason, _coded(str(e), "invalid_input")
+        )
     except Exception as e:
         logger.error(f"Search failed: {e}")
+        message = _classify_error(e)
         return tool_error_response(
-            get_function_name(), reason, RuntimeError(_classify_error(e))
+            get_function_name(),
+            reason,
+            _coded(message, _CODE_FOR_MESSAGE.get(message, "imdb_error")),
         )
 
 
 def _person_summary(person) -> dict:
-    return {"imdbId": person.imdbId, "name": person.name}
+    return {"imdb_id": person.imdbId, "name": person.name}
 
 
 def _credits_from_categories(movie, key: str) -> list[dict]:
@@ -268,7 +315,7 @@ def _cast(movie) -> list[dict]:
     items = (movie.categories or {}).get("cast", [])
     return [
         {
-            "imdbId": c.imdbId,
+            "imdb_id": c.imdbId,
             "name": c.name,
             "characters": getattr(c, "characters", []),
         }
@@ -308,7 +355,7 @@ def get_movie_details(reason: Reason, imdb_id: str) -> str:
         raise ValueError(ERROR_MOVIE_NOT_FOUND.format(imdb_id=imdb_id))
 
     result = {
-        "imdbId": movie.imdbId,
+        "imdb_id": movie.imdbId,
         "title": movie.title,
         "year": movie.year,
         "kind": movie.kind,
@@ -365,7 +412,7 @@ def get_person_details(reason: Reason, person_id: str) -> str:
         raise ValueError(ERROR_PERSON_NOT_FOUND.format(person_id=person_id))
 
     result = {
-        "imdbId": person.imdbId,
+        "imdb_id": person.imdbId,
         "name": person.name,
         "bio": person.bio,
         "image_url": person.image_url,
@@ -411,7 +458,7 @@ def get_person_filmography(reason: Reason, person_id: str) -> str:
         for category, credits in filmography.items():
             serialized[category] = [
                 {
-                    "imdbId": c.imdbId,
+                    "imdb_id": c.imdbId,
                     "title": c.title,
                     "year": c.year,
                     "kind": c.kind,
@@ -452,7 +499,7 @@ def get_all_series_episodes(reason: Reason, imdb_id: str) -> str:
 
     serialized_episodes = [
         {
-            "imdbId": ep.imdbId,
+            "imdb_id": ep.imdbId,
             "title": ep.title,
             "year": ep.year,
             "rating": ep.rating,

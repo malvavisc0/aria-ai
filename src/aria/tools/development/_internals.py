@@ -12,7 +12,7 @@ from typing import Any
 
 from loguru import logger
 
-from aria.tools import get_function_name, tool_error_response, utc_timestamp
+from aria.tools import tool_error_response, utc_timestamp
 from aria.tools._output import write_tool_output
 from aria.tools.constants import MAX_TIMEOUT
 from aria.tools.development.constants import RESTRICTED_BUILTINS
@@ -21,16 +21,16 @@ from aria.tools.development.exceptions import PythonSecurityError
 
 def _build_response(
     operation: str,
+    reason: str = "",
     result: dict[str, Any] | None = None,
-    error: str | None = None,
     **metadata_fields,
 ) -> str:
     """Build standardized response structure as JSON string.
 
     Args:
         operation: Name of the operation
-        result: Operation result data (None if error)
-        error: Error message if operation failed
+        reason: The agent's stated reason for calling this tool
+        result: Operation result data
         **metadata_fields: Additional metadata fields
 
     Returns:
@@ -39,21 +39,11 @@ def _build_response(
     from aria.tools import tool_response
 
     metadata: dict[str, Any] = {"timestamp": utc_timestamp()}
-    if error:
-        metadata["error"] = error
     metadata.update(metadata_fields)
-
-    if error:
-        return tool_response(
-            tool=operation,
-            reason="",
-            data={"error": error},
-            **metadata,
-        )
 
     return tool_response(
         tool=operation,
-        reason="",
+        reason=reason,
         data={"result": result, "tool": operation},
         **metadata,
     )
@@ -68,7 +58,7 @@ def _error_response(
     """Generate error response for Python runner operations.
 
     Args:
-        operation: The operation that failed (unused, kept for API compatibility)
+        operation: Name of the operation that failed
         identifier: Code snippet or filename involved in the operation
         exc: The exception that occurred
         reason: The agent's stated reason for calling this tool
@@ -77,7 +67,7 @@ def _error_response(
         str: JSON formatted error response string
     """
     return tool_error_response(
-        tool=get_function_name(depth=2),
+        tool=operation,
         reason=reason,
         exc=exc,
         identifier=identifier,
@@ -160,10 +150,10 @@ def _create_safe_globals() -> dict[str, Any]:
     """Create restricted global namespace for safe execution.
 
     Returns:
-        Dict: Safe globals with restricted builtins
-
-    Note:
-        Removes dangerous builtins like open, __import__, eval, exec, etc.
+        Dict: Globals with builtins minus ``RESTRICTED_BUILTINS``
+        (``compile``, ``eval``, ``exec``, ``execfile``). Imports and
+        file I/O stay available by design — the sandbox is process
+        isolation, not a capability sandbox.
     """
     # Get standard builtins
     if isinstance(__builtins__, dict):
@@ -178,15 +168,10 @@ def _create_safe_globals() -> dict[str, Any]:
         if name not in RESTRICTED_BUILTINS
     }
 
-    # DIAGNOSTIC: Log what builtins are available
-    logger.debug(f"Safe globals created with {len(safe_builtins)} builtins")
-    logger.debug(f"Restricted builtins removed: {RESTRICTED_BUILTINS}")
-
-    # Check if __import__ is available
-    if "__import__" in safe_builtins:
-        logger.debug("__import__ is available in safe globals")
-    else:
-        logger.warning("__import__ is NOT available - imports may fail!")
+    logger.debug(
+        f"Safe globals created with {len(safe_builtins)} builtins "
+        f"(restricted: {sorted(RESTRICTED_BUILTINS)})"
+    )
 
     return {"__builtins__": safe_builtins, "__name__": "__main__"}
 
@@ -367,8 +352,8 @@ def _read_file_safely(file_path: str) -> str:
             if potential_path.exists():
                 resolved_path = str(potential_path)
                 logger.debug(f"Resolved {file_path} to {resolved_path} using BASE_DIR")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug(f"BASE_DIR resolution skipped: {exc}")
 
     if resolved_path is None:
         logger.error(f"File not found: {file_path}")

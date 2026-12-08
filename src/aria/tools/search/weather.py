@@ -9,9 +9,9 @@ from loguru import logger
 
 from aria.tools import (
     Reason,
+    err,
     get_function_name,
     log_tool_call,
-    tool_error_response,
     tool_success_response,
 )
 from aria.tools.constants import NETWORK_TIMEOUT
@@ -55,9 +55,18 @@ def _ok(reason: str, result: dict[str, Any]) -> str:
     return tool_success_response(get_function_name(depth=2), reason, result)
 
 
-def _err(reason: str, message: str) -> str:
-    return tool_error_response(
-        get_function_name(depth=2), reason, RuntimeError(message)
+def _err(
+    reason: str,
+    message: str,
+    code: str = "weather_error",
+    how_to_fix: str | None = None,
+) -> str:
+    return err(
+        tool=get_function_name(depth=2),
+        reason=reason,
+        code=code,
+        message=message,
+        how_to_fix=how_to_fix,
     )
 
 
@@ -153,20 +162,39 @@ def get_current_weather(reason: Reason, location: str) -> str:
 
     location_value = (location or "").strip()
     if not location_value:
-        return _err(reason, "location must be a non-empty string")
+        return _err(
+            reason,
+            "location must be a non-empty string",
+            code="missing_location",
+            how_to_fix="Pass a non-empty location name, e.g. 'Berlin'.",
+        )
 
     try:
         geo = _geocode_location(location_value)
         if isinstance(geo, str):
-            return _err(reason, geo)
+            return _err(
+                reason,
+                geo,
+                code="location_not_found",
+                how_to_fix="Check the spelling, or use a nearby larger city.",
+            )
         current = _fetch_current_weather(geo["latitude"], geo["longitude"])
         return _build_weather_response(reason, location_value, geo, current)
     except httpx.HTTPError as exc:
         logger.warning(f"Weather lookup failed for {location_value}: {exc}")
-        return _err(reason, f"Weather request failed: {exc}")
+        return _err(
+            reason,
+            f"Weather request failed: {exc}",
+            code="weather_unavailable",
+            how_to_fix="Retry later; the weather service may be down.",
+        )
     except Exception as exc:  # pylint: disable=broad-exception-caught
         logger.exception("Unexpected error in get_current_weather")
-        return _err(reason, f"Unexpected error: {type(exc).__name__}: {exc}")
+        return _err(
+            reason,
+            f"Unexpected error: {type(exc).__name__}: {exc}",
+            how_to_fix="Retry, or report the error if it persists.",
+        )
 
 
 __all__ = ["get_current_weather"]

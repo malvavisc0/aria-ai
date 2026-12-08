@@ -21,15 +21,16 @@
 
 | | Feature | Description |
 |:--|:--------|:------------|
-| 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 12 domain families (41 commands) |
+| 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 12 domain families (48 commands) |
 | 🖥️ | **Terminal-first** | Textual TUI, plain REPL, one-shot CLI, and headless API |
 | 🤖 | **Local LLM Support** | Run models locally with vLLM (GPU-accelerated inference with GPTQ/AWQ quantization) |
 | 🌐 | **Browser Automation** | Lightpanda headless browser with CDP/Playwright support |
 | 🔒 | **Privacy First** | Your data stays on your machine |
-| 🌐 | **Web Research** | Search, weather, finance, and more |
+| 🌐 | **Web & Academic Research** | Web search, arXiv/PubMed/Semantic Scholar, weather, finance, and more |
+| 🔬 | **Deep Research** | `ax research run` plans sub-questions, searches web + papers + your documents, fetches open-access full text, verifies quotes, audits citations, and writes a cited report |
 | 💻 | **Code Execution** | Safe Python sandbox and shell commands |
-| 📊 | **Knowledge & Reasoning** | Persistent knowledge store, cross-conversation memory, structured reasoning |
-| ⏳ | **Background Jobs** | Long crawls, downloads, and batch runs keep going after Aria replies (`ax processes`) |
+| 📊 | **Knowledge & Memory** | Hybrid RRF retrieval + in-process reranker, verified citations, automatic memory capture with a TUI browser, structured reasoning |
+| ⏳ | **Background Jobs & Briefs** | Long crawls, downloads, and scheduled research briefs keep going after Aria replies (`ax processes`, `ax research schedule_add`) |
 | 📄 | **Document Conversion** | Convert office/HTML/PDF uploads to markdown on demand via `ax documents convert` (MarkItDown + optional local Granite-Docling for scanned PDFs) |
 | 🔌 | **MCP Integration** | Connect stdio, SSE, and streamable-HTTP MCP servers from the CLI, TUI, and API |
 | 🔧 | **CLI Tool Commands** | Domain-specific CLI commands for search, finance, IMDb, and more |
@@ -58,7 +59,7 @@ aria chat            # Textual TUI; use --plain for the inline REPL
 
 `aria init` walks you through setup: it detects your GPU, picks a chat
 mode (local vLLM when an NVIDIA GPU is present, or a remote
-OpenAI-compatible endpoint), installs vLLM/Lightpanda/docling/voice as
+OpenAI-compatible endpoint), installs vLLM/Lightpanda/docling as
 appropriate, and downloads the required models. Re-running it is safe —
 every step is idempotent and your `.env` customizations are preserved.
 
@@ -120,13 +121,14 @@ Aria registers a small set of named tools and route everything else through a si
 | 📁 Files | `read_file`, `write_file`, `edit_file`, `list_files`, `search_files` |
 | 🔀 `ax` | The dispatcher above — routes to the domain families below |
 
-**`ax` domain families** — 12 families, 41 commands (call `ax help` in-app to list them live):
+**`ax` domain families** — 12 families, 48 commands (call `ax help` in-app to list them live):
 
 | Family | Commands |
 |:-------|:---------|
-| `web` | search, fetch, visit, click, close, weather, youtube |
+| `web` | search, academic, fetch, visit, click, close, weather, youtube |
 | `memory` | store, recall, search, list, update, delete |
-| `knowledge` | status, reindex |
+| `knowledge` | status, search, reindex |
+| `research` | run, schedule_add, schedule_list, schedule_remove, schedule_pause, schedule_resume |
 | `finance` | stock, company, news |
 | `imdb` | search, movie, person, filmography, episodes, reviews, trivia |
 | `http` | request |
@@ -134,7 +136,6 @@ Aria registers a small set of named tools and route everything else through a si
 | `processes` | start, stop, status, logs, list, restart, signal |
 | `documents` | convert, extract, status |
 | `check` | extras |
-| `voice` | transcribe |
 | `mcp` | list, call |
 
 Domain tools are also available as CLI commands via `ax` (e.g., `ax web search`, `ax memory store`, `ax dev run`).
@@ -270,10 +271,16 @@ aria config api           # Show API endpoints
 Agent-facing commands for research, knowledge, code execution, and workflow management.
 
 ```bash
-# Web & research
+# Web & academic research
 ax web search "query"         # Web search
+ax web academic "query"       # arXiv / PubMed / Semantic Scholar
 ax web fetch "url"            # Fetch URL content
 ax web weather "city"         # Weather forecast
+
+# Deep research
+ax research run "question"    # Plan, search, verify quotes, write a cited report
+ax research schedule_add "Daily AI" "What changed in AI?" 1440
+ax research schedule_list
 
 # Memory (facts)
 ax memory store "key" "v"     # Store a fact
@@ -281,9 +288,11 @@ ax memory recall "key"        # Retrieve a fact
 
 # Knowledge hub — enable with ARIA_KNOWLEDGE_ENABLED=true
 # Add files under ~/.aria/knowledge (or ARIA_KNOWLEDGE_DIR)
+ax knowledge search "query"   # Autonomous retrieval with citations
 aria knowledge status         # Index status
 aria knowledge reindex        # Index new/changed documents
 aria knowledge reindex --force
+# Reranking is enabled by default and runs in-process (ARIA_KNOWLEDGE_RERANK_ENABLED)
 
 # Development
 ax dev run "code"             # Execute Python code
@@ -322,7 +331,9 @@ integrations are loaded, disabled, or not yet checked. The inspector does not
 start services or run health checks. Press `F3` or choose **Knowledge** to
 manage indexed documents: add a path, remove a file, reindex, or force a
 full reindex. Use `/knowledge on` or **Knowledge for next turn** from `Ctrl+K`
-to ground the next reply in indexed documents.
+to ground the next reply in indexed documents. Press `F4` or choose **Memory**
+to browse and delete the facts Aria has stored about you. `/research <question>`
+runs the deep-research pipeline and writes a cited report to the workspace.
 
 ## 🌐 Headless API
 
@@ -400,9 +411,10 @@ Aria uses environment variables stored in `$ARIA_HOME/.env` (defaults to
 ARIA_AUTH_SECRET=<auto-generated>
 
 # Chat model — aria init picks the tier that matches your VRAM
-CHAT_MODEL = Qwen3.8-4B-gptq-int4
-CHAT_MODEL_PATH = malvavisc0/Qwen3.8-4B-gptq-int4
-CHAT_CONTEXT_SIZE = 65536
+# (see docs/env/.env.*gb.example for the per-tier model/context)
+CHAT_MODEL = Qwen3.8-4B-Distill
+CHAT_MODEL_PATH = OpenTensorLab/Qwen3.8-4B-Distill-W4A16-AutoRound
+CHAT_CONTEXT_SIZE = 262144
 
 # Embeddings model (CPU ONNX int8 by default; torch is the rollback)
 EMBEDDINGS_MODEL = bge-small-en-v1.5
@@ -486,8 +498,8 @@ uv run ruff format --check src/
 uv run basedpyright
 uv run vulture src/aria
 
-# Run the CI test suite (excludes heavy voice tests)
-uv run pytest -m "not voice"
+# Run the CI test suite
+uv run pytest
 ```
 
 See [docs/coding-standards.md](docs/coding-standards.md) for the full standards,

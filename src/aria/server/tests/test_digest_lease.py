@@ -165,7 +165,6 @@ class TestStopServerGuard:
 
         monkeypatch.setattr("aria.server.manager.ServerManager", _FakeManager)
         monkeypatch.setattr("aria.server.vllm.VllmServerManager", _FakeVllm)
-        monkeypatch.setattr("aria.server.voice.stop_voice_servers", lambda p: None)
         monkeypatch.setattr(
             "aria.server.process_utils.stop_port_listeners", lambda *a, **k: None
         )

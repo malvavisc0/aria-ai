@@ -13,11 +13,10 @@ from llama_index.core.tools import BaseTool
 
 from aria.config.folders import Bin
 from aria.config.pdf import Pdf
-from aria.config.services import KnowledgeHub, Lightpanda, Vllm, Voice
+from aria.config.services import KnowledgeHub, Lightpanda, Vllm
 from aria.core.jobs import list_jobs
 from aria.core.mcp import McpStatus
 from aria.core.state import _state
-from aria.server.voice import get_stt_manager
 from aria.tools.ax.dispatcher import registered_families
 from aria.tools.browser.runtime import get_browser_manager
 
@@ -58,7 +57,6 @@ def _research_tools(has_dispatcher: bool) -> list[Capability]:
         "Office and HTML",
         "PDF conversion",
         "Image OCR",
-        "Audio transcription",
     )
     if not has_dispatcher:
         return [
@@ -83,21 +81,6 @@ def _research_tools(has_dispatcher: bool) -> list[Capability]:
         pdf = (Status.UNAVAILABLE, "MarkItDown is not installed.")
     else:
         pdf = (Status.UNAVAILABLE, "ARIA_PDF_BACKEND isn't supported.")
-
-    if not Voice.enabled:
-        audio = (Status.DISABLED, "ARIA_VOICE_ENABLED is off.")
-    elif get_stt_manager() is not None:
-        audio = (Status.LOADED, "Speech-to-text is loaded for local audio files.")
-    elif Voice.resolve_stt_backend() is None:
-        audio = (
-            Status.UNAVAILABLE,
-            "The configured STT backend is missing. Run aria voice download.",
-        )
-    else:
-        audio = (
-            Status.UNAVAILABLE,
-            "The speech-to-text backend isn't running in this session.",
-        )
 
     return [
         Capability(
@@ -135,7 +118,6 @@ def _research_tools(has_dispatcher: bool) -> list[Capability]:
         else Capability(
             "Image OCR", Status.UNAVAILABLE, "Run aria docling install for image OCR."
         ),
-        Capability("Audio transcription", *audio),
     ]
 
 

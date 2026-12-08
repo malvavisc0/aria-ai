@@ -7,6 +7,12 @@ def _web_search():
     return web_search
 
 
+def _academic_search():
+    from aria.tools.search.academic import academic_search
+
+    return academic_search
+
+
 def _download():
     from aria.tools.search.download import download
 
@@ -23,6 +29,42 @@ def _browser_click():
     from aria.tools.browser.functions import browser_click
 
     return browser_click
+
+
+def _research_run():
+    from aria.tools.research.functions import research_run
+
+    return research_run
+
+
+def _research_schedule_add():
+    from aria.tools.research.functions import research_schedule_add
+
+    return research_schedule_add
+
+
+def _research_schedule_list():
+    from aria.tools.research.functions import research_schedule_list
+
+    return research_schedule_list
+
+
+def _research_schedule_remove():
+    from aria.tools.research.functions import research_schedule_remove
+
+    return research_schedule_remove
+
+
+def _research_schedule_pause():
+    from aria.tools.research.functions import research_schedule_pause
+
+    return research_schedule_pause
+
+
+def _research_schedule_resume():
+    from aria.tools.research.functions import research_schedule_resume
+
+    return research_schedule_resume
 
 
 def _weather():
@@ -53,6 +95,12 @@ def _knowledge_status():
     from aria.tools.knowledge.functions import knowledge_status
 
     return knowledge_status
+
+
+def _knowledge_search():
+    from aria.tools.knowledge.functions import knowledge_search
+
+    return knowledge_search
 
 
 def _knowledge_reindex():
@@ -161,9 +209,3 @@ def _documents_status():
     from aria.tools.documents.functions import status
 
     return status
-
-
-def _voice_transcribe():
-    from aria.tools.voice.functions import transcribe
-
-    return transcribe

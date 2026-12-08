@@ -114,8 +114,6 @@ a dev machine (2026-12-02):
 |----------|-----|-------|
 | `torch` + `transformers` import | ~230 MB RSS | Only on the torch rollback path; the default ONNX path does not import them. |
 | Embeddings weights (33M, ONNX int8) | ~33 MB | Default in-process FastEmbed model. Torch rollback is ~130 MB. |
-| whisper.cpp `large-v3-turbo-q5_0` | ~600 MB | Only when voice is installed/enabled. Q5 is already the smallest practical quant (Q4 saves ~100 MB more). |
-| kokoro TTS | ~300 MB | Only when voice is installed/enabled. |
 | Full test suite (pytest) | ~1.2 GB peak | Serial (`pytest-xdist` is deliberately off). |
 | basedpyright | several GB | Run gates serially, not alongside test runs. |
 

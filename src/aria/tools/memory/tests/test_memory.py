@@ -200,3 +200,22 @@ class TestMemoryStore:
 
         assert json.loads(r1)["data"]["value"] == "agent1_data"
         assert json.loads(r2)["data"]["value"] == "agent2_data"
+
+
+def test_search_terms_matches_key_or_value(test_db):
+    memory(
+        "Store preference",
+        action="store",
+        key="citation_style",
+        value="Prefers APA citations for papers.",
+        tags=["auto"],
+    )
+    memory(
+        "Store unrelated",
+        action="store",
+        key="timezone",
+        value="The user is in UTC+2.",
+    )
+    results = test_db.search_terms("aria", ["APA", "citations"], 5)
+    assert len(results) == 1
+    assert results[0]["key"] == "citation_style"

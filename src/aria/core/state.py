@@ -21,7 +21,6 @@ from aria.agents.prompt_enhancer import PromptEnhancerAgent
 from aria.config.api import Vllm as VllmConfig
 from aria.core.store.store import ConversationStore
 from aria.server.vllm import VllmServerManager
-from aria.server.voice import ParakeetManager, WhisperCppManager
 
 ROOT_MESSAGE_TYPES = ["user_message", "assistant_message"]
 
@@ -60,7 +59,6 @@ class AppState(BaseModel):
     # LightpandaManager stays ``Any``: importing it here would pull playwright
     # into every core import. The lifecycle module is its only consumer.
     browser_manager: Any = None
-    voice_manager: WhisperCppManager | ParakeetManager | None = None
     db_engine: Engine | None = None
     store: ConversationStore | None = None
     vllm_adopted: bool = False
@@ -68,6 +66,8 @@ class AppState(BaseModel):
     # its ``/models`` payload at startup. ``None`` when it advertised none.
     context_window: int | None = None
     digest_task: asyncio.Task[dict[str, Any]] | None = None
+    knowledge_watch_task: asyncio.Task[None] | None = None
+    schedule_task: asyncio.Task[None] | None = None
     startup_complete: bool = False
     startup_event: asyncio.Event = asyncio.Event()
 

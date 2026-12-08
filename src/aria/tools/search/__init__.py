@@ -1,3 +1,4 @@
+from .academic import academic_search
 from .download import download
 from .finance import (
     fetch_company_information,
@@ -11,6 +12,7 @@ from .youtube import get_youtube_video_transcription
 __all__ = [
     # Unified search
     "web_search",
+    "academic_search",
     "download",
     # Domain tools
     "fetch_current_stock_price",

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import shutil
 import tempfile
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from aria.config.api import KnowledgeHub
+from aria.config.folders import Models
 from aria.llm.memory import _hash_node_id  # cross-boundary private import
 from aria.server.digest_lease import DigestLease
 from aria.tools.documents.functions import (
@@ -58,6 +61,7 @@ _FTS_MATCH = (
 _RRF_K = 60
 _DENSE_CANDIDATES = 20
 _FTS_CANDIDATES = 20
+_RERANK_CANDIDATES = 20
 
 
 class _SkipFile(Exception):
@@ -443,6 +447,8 @@ class KnowledgeHubIndexer:
         """
         from aria.core.state import _state
 
+        if not self._settings.enabled:
+            return []
         if _state.embeddings is None or _state.vector_db is None:
             return []
         emb = await _state.embeddings.aget_query_embedding(q)
@@ -464,15 +470,15 @@ class KnowledgeHubIndexer:
             for cid, d, m, dist in zip(ids, docs, metas, dists)
         ]
         if not self._settings.hybrid:
-            return dense[:top_k]
+            return await _rerank(q, dense, top_k, self._settings)
 
         try:
             lexical = await asyncio.to_thread(_fts_search, q, _FTS_CANDIDATES)
         except Exception as exc:
             logger.warning(f"knowledge hub: lexical query failed: {exc}")
-            return dense[:top_k]
+            return await _rerank(q, dense, top_k, self._settings)
         if not lexical:
-            return dense[:top_k]
+            return await _rerank(q, dense, top_k, self._settings)
 
         scores: dict[str, float] = {}
         by_id: dict[str, dict[str, Any]] = {}
@@ -484,8 +490,136 @@ class KnowledgeHubIndexer:
             key = item["id"]
             scores[key] = scores.get(key, 0.0) + 1.0 / (_RRF_K + rank + 1)
             by_id.setdefault(key, item)
-        fused = sorted(scores, key=lambda key: scores[key], reverse=True)[:top_k]
-        return [by_id[key] for key in fused]
+        candidate_limit = _RERANK_CANDIDATES if self._settings.rerank_enabled else top_k
+        fused = sorted(scores, key=lambda key: scores[key], reverse=True)[
+            :candidate_limit
+        ]
+        return await _rerank(q, [by_id[key] for key in fused], top_k, self._settings)
+
+
+_FASTEMBED_LOCK = asyncio.Lock()
+_FASTEMBED_MODEL: Any = None
+_FASTEMBED_KEY: tuple[str, str] | None = None
+_FASTEMBED_FAILED_AT: float | None = None
+_FASTEMBED_FAILURE_COOLDOWN = 300.0
+
+
+def _resolve_rerank_cache_dir(raw: str) -> str:
+    """Config override or the default ``models/fastembed`` directory."""
+    return str(Path(raw).expanduser()) if raw else str(Models.path / "fastembed")
+
+
+def preload_reranker_sync() -> bool:
+    """Download/load the FastEmbed reranker ahead of the first query.
+
+    Best-effort: a missing model or offline host logs a warning and returns
+    False, leaving retrieval to fall back to fused RRF order. Called from
+    runtime startup so ``aria chat`` self-heals missing reranker artifacts.
+    """
+    global _FASTEMBED_MODEL, _FASTEMBED_KEY, _FASTEMBED_FAILED_AT
+
+    if not KnowledgeHub.enabled or not KnowledgeHub.rerank_enabled:
+        return False
+    model_name = KnowledgeHub.rerank_model
+    cache_dir = _resolve_rerank_cache_dir(KnowledgeHub.rerank_cache_dir)
+    key = (model_name, cache_dir)
+    if _FASTEMBED_MODEL is not None and _FASTEMBED_KEY == key:
+        return True
+    try:
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+        Path(cache_dir).mkdir(parents=True, exist_ok=True)
+        model = TextCrossEncoder(model_name=model_name, cache_dir=cache_dir)
+    except Exception as exc:
+        logger.warning(f"knowledge hub: reranker preload failed: {exc}")
+        return False
+    _FASTEMBED_MODEL, _FASTEMBED_KEY = model, key
+    _FASTEMBED_FAILED_AT = None
+    logger.info(f"Reranker ready ({model_name})")
+    return True
+
+
+async def _get_fastembed_model(settings: Any) -> Any:
+    """Lazily load and cache the in-process FastEmbed cross-encoder."""
+    global _FASTEMBED_MODEL, _FASTEMBED_KEY, _FASTEMBED_FAILED_AT
+    model_name = settings.rerank_model
+    cache_dir = _resolve_rerank_cache_dir(settings.rerank_cache_dir)
+    key = (model_name, cache_dir)
+    if _FASTEMBED_MODEL is not None and _FASTEMBED_KEY == key:
+        return _FASTEMBED_MODEL
+    if (
+        _FASTEMBED_FAILED_AT is not None
+        and time.monotonic() - _FASTEMBED_FAILED_AT < _FASTEMBED_FAILURE_COOLDOWN
+    ):
+        raise RuntimeError("FastEmbed reranker load failed recently; cooling down")
+    async with _FASTEMBED_LOCK:
+        if _FASTEMBED_MODEL is not None and _FASTEMBED_KEY == key:
+            return _FASTEMBED_MODEL
+
+        def _load() -> Any:
+            from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+            Path(cache_dir).mkdir(parents=True, exist_ok=True)
+            return TextCrossEncoder(model_name=model_name, cache_dir=cache_dir)
+
+        try:
+            model = await asyncio.to_thread(_load)
+        except Exception:
+            _FASTEMBED_FAILED_AT = time.monotonic()
+            raise
+        _FASTEMBED_MODEL, _FASTEMBED_KEY = model, key
+        _FASTEMBED_FAILED_AT = None
+        return model
+
+
+async def _fastembed_rerank(
+    query: str,
+    hits: list[dict[str, Any]],
+    top_k: int,
+    settings: Any,
+) -> list[dict[str, Any]]:
+    """Score candidates with an ONNX cross-encoder on CPU (no server/VRAM)."""
+    if len(hits) < 2:
+        return hits[:top_k]
+    try:
+        model = await _get_fastembed_model(settings)
+        documents = [hit["text"] for hit in hits]
+        scores = await asyncio.to_thread(lambda: list(model.rerank(query, documents)))
+    except Exception as exc:
+        logger.warning(f"knowledge hub: fastembed rerank failed: {exc}")
+        return hits[:top_k]
+    scored = sorted(
+        (
+            (float(score), index)
+            for index, score in enumerate(scores)
+            if index < len(hits)
+        ),
+        reverse=True,
+    )
+    ranked: list[dict[str, Any]] = []
+    for raw_score, index in scored[:top_k]:
+        hit = dict(hits[index])
+        # Cross-encoders emit logits; expose a calibrated 0-1 relevance score
+        # so auto-grounding thresholds behave the same across backends.
+        hit["rerank_score"] = 1.0 / (1.0 + math.exp(-raw_score))
+        ranked.append(hit)
+    return ranked
+
+
+async def _rerank(
+    query: str,
+    hits: list[dict[str, Any]],
+    top_k: int,
+    settings: Any,
+) -> list[dict[str, Any]]:
+    """Re-score fused candidates with the in-process FastEmbed cross-encoder.
+
+    Runs on CPU, needs no server or VRAM, and falls back to fused order on
+    any load/inference error. Disable with ``ARIA_KNOWLEDGE_RERANK_ENABLED``.
+    """
+    if not hits or not settings.rerank_enabled:
+        return hits[:top_k]
+    return await _fastembed_rerank(query, hits, top_k, settings)
 
 
 def _walk_files(root: Path) -> list[Path]:

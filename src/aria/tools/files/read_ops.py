@@ -9,7 +9,7 @@ from aria.tools.decorators import tool_function
 from aria.tools.files._internals import _secure_resolve_path
 from aria.tools.files._responses import _err, _ok
 from aria.tools.files.decorators import with_file_operation_error_handling
-from aria.tools.files.exceptions import FileOperationError
+from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 
 
 def _read_lines_streaming(file_path: Path, offset: int, length: int) -> list[str]:
@@ -116,7 +116,12 @@ def read_file(
 ) -> str:
     """Read file contents in chunks. Never reads an entire file at once.
 
-    Output is chunked via offset/length parameters.
+    Args:
+        reason: Required. Brief explanation of why you are reading this file.
+        file_name: Absolute path to the file.
+        offset: 0-indexed line offset to start from (default 0).
+        length: Lines to read; 0 reads up to ``max_lines`` (default 0).
+        max_lines: Hard cap on lines per call (default/max 200).
 
     Returns:
         JSON with lines/content, total_lines, has_more, next_offset.
@@ -182,7 +187,12 @@ def read_file(
             file_name=file_name,
         )
 
+    except (FileOperationError, FileSecurityError):
+        # Typed errors carry stable codes/how_to_fix; the decorator below
+        # translates them without flattening.
+        raise
     except Exception as exc:
+        logger.exception(f"Unexpected error reading {file_name}")
         return _err(
             tool="read_file",
             reason=reason,

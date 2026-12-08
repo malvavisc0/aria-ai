@@ -22,24 +22,35 @@ Example:
 
 from urllib.parse import urlparse
 
-from aria.tools import Reason, get_function_name, tool_error_response
+from aria.tools import Reason, err, get_function_name
 from aria.tools.browser.manager import get_browser_manager
 from aria.tools.decorators import log_tool_call
 
 
-def _get_manager():
-    """Get the browser manager, raising if unavailable."""
+def _get_manager(tool: str, reason: str):
+    """Return the running browser manager, or a structured error response."""
     manager = get_browser_manager()
     if manager is None:
-        raise RuntimeError(
-            "Browser is not available. Either Lightpanda is not installed "
-            "(run 'aria lightpanda download') or the browser "
-            "failed to start."
+        return err(
+            tool=tool,
+            reason=reason,
+            code="browser_unavailable",
+            message="Browser is not available.",
+            how_to_fix=(
+                "Install Lightpanda with 'aria lightpanda download' and "
+                "restart the app, or fall back to `ax web fetch`."
+            ),
         )
     if not manager.is_running:
-        raise RuntimeError(
-            "Browser is not running. It should have been started "
-            "during app startup. Check the server logs for errors."
+        return err(
+            tool=tool,
+            reason=reason,
+            code="browser_not_running",
+            message="Browser is not running.",
+            how_to_fix=(
+                "The browser starts at app startup; check the server logs, "
+                "then fall back to `ax web fetch`."
+            ),
         )
     return manager
 
@@ -68,22 +79,26 @@ async def visit_url(reason: Reason, url: str) -> str:
     """
     parsed = urlparse(url)
     if not parsed.scheme or not parsed.netloc:
-        return tool_error_response(
-            get_function_name(),
-            reason,
-            ValueError(f"Invalid URL format: {url!r}"),
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="invalid_url",
+            message=f"Invalid URL format: {url!r}",
+            how_to_fix="Pass a full URL including scheme, e.g. https://example.com.",
         )
     if parsed.scheme not in ("http", "https"):
         # Same scheme restriction the download tool enforces: file:/data:
         # URLs would turn the browser into a local-file disclosure channel.
-        return tool_error_response(
-            get_function_name(),
-            reason,
-            ValueError(
-                f"Only HTTP and HTTPS URLs are supported (got {parsed.scheme!r})"
-            ),
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="unsupported_scheme",
+            message=f"Only HTTP and HTTPS URLs are supported (got {parsed.scheme!r})",
+            how_to_fix="Use an http:// or https:// URL.",
         )
-    manager = _get_manager()
+    manager = _get_manager(get_function_name(), reason)
+    if isinstance(manager, str):
+        return manager
     return await manager.navigate(
         url,
         tool=get_function_name(),
@@ -108,7 +123,9 @@ async def browser_click(
     Returns:
         JSON with updated page metadata after the click.
     """
-    manager = _get_manager()
+    manager = _get_manager(get_function_name(), reason)
+    if isinstance(manager, str):
+        return manager
     return await manager.click(
         selector,
         tool=get_function_name(),
@@ -132,7 +149,9 @@ async def browser_close(reason: Reason) -> str:
     Returns:
         JSON confirming the page was closed.
     """
-    manager = _get_manager()
+    manager = _get_manager(get_function_name(), reason)
+    if isinstance(manager, str):
+        return manager
     return await manager.close_page(
         tool=get_function_name(),
         reason=reason,

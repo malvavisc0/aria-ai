@@ -58,6 +58,15 @@ from aria.llm.memory import BackgroundFlushMemory
 from aria.tools.identity import reset_current_user, set_current_user
 
 
+def _log_memory_task(task: asyncio.Task[int]) -> None:
+    """Surface auto-memory failures without failing the finished turn."""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning(f"Auto-memory extraction failed: {exc}")
+
+
 @dataclass
 class _PendingTool:
     name: str
@@ -75,6 +84,10 @@ class ConversationEngine:
         self._mcp_checked = False
         self._mcp_config_error = False
         self._mcp_lock = asyncio.Lock()
+        # Only the newest turn's auto-memory extraction runs; a still-running
+        # older extraction is cancelled so it cannot queue behind the next
+        # user turn on a single-stream local model.
+        self._memory_task: asyncio.Task[int] | None = None
 
     async def _mcp(self) -> McpRegistry | None:
         """Return the shared MCP registry, connecting servers once per engine."""
@@ -146,6 +159,11 @@ class ConversationEngine:
             reset_current_user(user_token)
 
     async def _run_turn(self, request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        # A new turn preempts any still-running extraction from the previous
+        # turn so it cannot compete with this turn's first token.
+        previous = self._memory_task
+        if previous is not None and not previous.done():
+            previous.cancel()
         workflow = _state.agents_workflow
         if workflow is None:
             raise AppStateNotInitializedError("Agent workflow is not initialized")
@@ -391,6 +409,22 @@ class ConversationEngine:
 
         for artifact in artifacts:
             yield ArtifactCreated(artifact)
+
+        try:
+            # Lazy: keeps the memory/config imports out of the engine's
+            # module-load path and avoids a config <-> tools cycle.
+            from aria.config.services import Memory as MemoryConfig
+
+            if MemoryConfig.auto_extract and final_text.strip():
+                from aria.tools.identity import effective_agent_id
+                from aria.tools.memory.extraction import remember_turn
+
+                self._memory_task = asyncio.create_task(
+                    remember_turn(effective_agent_id("aria"), request.text, final_text)
+                )
+                self._memory_task.add_done_callback(_log_memory_task)
+        except Exception:
+            logger.debug("Auto-memory scheduling skipped", exc_info=True)
 
         yield TurnFinished(
             thread_id=request.thread_id,

@@ -12,6 +12,10 @@ the raw-HTTP construction live in exactly one place.
 
 from __future__ import annotations
 
+import json
+import re
+from typing import Any
+
 import httpx
 
 from aria.config.api import Vllm as VllmConfig
@@ -67,3 +71,19 @@ async def utility_completion(
 
     response.raise_for_status()
     return response.json()["choices"][0]["message"]["content"] or ""
+
+
+def json_object(text: str) -> dict[str, Any]:
+    """Best-effort JSON object extraction from an LLM response."""
+    if not text:
+        return {}
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    candidate = fenced.group(1) if fenced else text
+    start, end = candidate.find("{"), candidate.rfind("}")
+    if start < 0 or end <= start:
+        return {}
+    try:
+        value = json.loads(candidate[start : end + 1])
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}

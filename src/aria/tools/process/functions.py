@@ -10,7 +10,7 @@ stdout/stderr are redirected to log files so child processes survive
 parent exit.
 """
 
-from aria.tools import Reason, tool_response
+from aria.tools import Reason, err
 from aria.tools.decorators import log_tool_call
 from aria.tools.process.actions import (
     _action_list,
@@ -76,12 +76,11 @@ def process(
 
     handler = actions.get(action)
     if handler is None:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={
-                "error": f"Unknown action '{action}'. "
-                f"Valid: {', '.join(actions.keys())}",
-            },
+            code="invalid_action",
+            message=f"Unknown action '{action}'.",
+            how_to_fix=f"Valid actions: {', '.join(actions.keys())}.",
         )
     return handler()

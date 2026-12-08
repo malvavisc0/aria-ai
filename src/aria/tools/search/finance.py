@@ -15,18 +15,30 @@ from aria.tools import (
     tool_success_response,
     utc_timestamp,
 )
+from aria.tools.errors import ToolError
 
 
-class YFinanceError(Exception):
+class YFinanceError(ToolError):
     """Custom exception for YFinance-related errors."""
+
+    code = "finance_error"
+    recoverable = True
+    how_to_fix = "Retry later; the data source may be temporarily unavailable."
 
 
 class YFinanceValidationError(YFinanceError):
     """Exception for input validation errors."""
 
+    code = "invalid_input"
+    recoverable = False
+    how_to_fix = "Check the ticker symbol (e.g. 'AAPL') and the parameters."
+
 
 class YFinanceDataError(YFinanceError):
     """Exception for data retrieval errors."""
+
+    code = "data_unavailable"
+    recoverable = True
 
 
 # Valid ticker symbol pattern (letters, numbers, dots, hyphens).

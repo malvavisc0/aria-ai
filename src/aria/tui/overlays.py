@@ -129,6 +129,7 @@ class HelpScreen(ModalScreen[None]):
                 ("^W", "Show background jobs"),
                 ("F2", "Open capabilities"),
                 ("F3", "Manage knowledge documents"),
+                ("F4", "Browse and delete memory entries"),
                 ("Del Del", "Delete selected thread"),
             ),
         ),

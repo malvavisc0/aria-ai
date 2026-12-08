@@ -610,7 +610,7 @@ RenameThreadScreen { align: center middle; background: $background 65%; }
 #rename-input { width: 100%; margin-bottom: 1; }
 #rename-error { height: 1; color: $error; display: none; }
 
-KnowledgeScreen { align: center middle; background: $background 65%; }
+KnowledgeScreen, MemoryScreen { align: center middle; background: $background 65%; }
 #knowledge-dialog {
     width: 82;
     max-width: 94%;
@@ -719,4 +719,7 @@ KnowledgeScreen { align: center middle; background: $background 65%; }
 KnowledgeScreen.-compact #knowledge-dialog { height: 16; }
 KnowledgeScreen.-compact #knowledge-summary-context { display: none; }
 KnowledgeScreen.-compact #knowledge-keys { display: none; }
+MemoryScreen.-compact #knowledge-dialog { height: 16; }
+MemoryScreen.-compact #knowledge-summary-context { display: none; }
+MemoryScreen.-compact #knowledge-keys { display: none; }
 """

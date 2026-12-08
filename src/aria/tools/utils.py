@@ -116,6 +116,12 @@ def tool_error_response(
 ) -> str:
     """Generate a standardized JSON error response from an exception.
 
+    Uses the same envelope as ``err(...)`` from ``aria.tools``: the error
+    block lives at ``data.error`` with a stable ``code``, human
+    ``message``, ``recoverable`` flag, and ``how_to_fix`` when available.
+    ``**context`` fields describe the failed call and stay in the
+    envelope-level ``context``.
+
     Args:
         tool: Name of the tool that generated the error.
         reason: The agent's stated reason for calling this tool.
@@ -143,7 +149,7 @@ def tool_error_response(
         "tool": tool,
         "reason": reason,
         "timestamp": utc_timestamp(),
-        "error": error_block,
+        "data": {"error": error_block},
     }
     if context:
         response["context"] = context

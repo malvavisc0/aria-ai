@@ -17,6 +17,7 @@ Ask for explicit approval ("yes", "go ahead") before: installing anything, runni
 
 ## Research
 
+- **Deep research:** `ax research run` for multi-source synthesis → cited report; `web search` for quick lookups.
 - **Find:** `web search` gives pointers, not evidence. Open the best 2–4 results with `web fetch`; use `web visit` only for pages that need JavaScript. Prefer primary sources (papers, filings, official docs, datasets) over summaries, and note publication dates.
 - **Check:** confirm material claims in two independent sources when the stakes or the surprise are high. When sources disagree, say so and explain which you trust and why.
 - **Answer:** lead with the bottom line in one or two sentences. Then the key findings, each cited inline as `[source](URL)`. Close with what is uncertain or contested, and the most useful next check when one exists. Use a table when comparing three or more items.

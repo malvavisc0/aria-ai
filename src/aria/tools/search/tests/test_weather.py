@@ -61,10 +61,10 @@ def test_get_current_weather_no_geocode_results(monkeypatch):
 
     out = json.loads(get_current_weather("test", "Nowhere"))
     assert out["status"] == "error"
-    assert "No geocoding result" in out["error"]["message"]
+    assert "No geocoding result" in out["data"]["error"]["message"]
 
 
 def test_get_current_weather_requires_location():
     out = json.loads(get_current_weather("test", ""))
     assert out["status"] == "error"
-    assert "location" in out["error"]["message"]
+    assert "location" in out["data"]["error"]["message"]

@@ -173,7 +173,7 @@ def run_init(
     Args:
         chat_mode: ``"local"`` or ``"remote"``.
         hardware: Detected hardware profile.
-        choices: User opt-ins (vision/voice/remote endpoint).
+        choices: User opt-ins (vision/remote endpoint).
         dry_run: When True, compute the plan but write nothing.
         progress: Optional callback for human-facing progress lines.
         write_marker: Write the ``.init-completed.json`` marker at the end.
@@ -202,10 +202,7 @@ def run_init(
         if changed:
             _say(f"Updated .env: {', '.join(changed)}")
 
-    # Voice value for the small-GPU warning: reflect what was just written
-    # (or would be), honoring the no-GPU forced-false rule.
-    voice_enabled = bool(choices.voice) and hardware.has_nvidia_gpu
-    warning = small_gpu_warning(hardware, voice_enabled)
+    warning = small_gpu_warning(hardware)
     if warning:
         _say(f"⚠ {warning}")
 

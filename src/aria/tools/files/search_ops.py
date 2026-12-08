@@ -10,11 +10,12 @@ from loguru import logger
 from aria.tools import Reason
 from aria.tools.decorators import tool_function
 from aria.tools.files._internals import (
+    _default_dir,
     _secure_resolve_dir,
-    _secure_resolve_path,
 )
 from aria.tools.files._responses import _err, _ok
 from aria.tools.files.decorators import with_file_operation_error_handling
+from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 
 MAX_CONTENT_FILE_SIZE = 1024 * 1024  # 1MB
 MAX_FILES_SEARCH = 100
@@ -150,14 +151,12 @@ def _prepare_search(
     reason: str, path_value: str, pattern: str
 ) -> tuple[Path, re.Pattern[str]] | str:
     """Resolve the search path and compile the regex, or return an error."""
-    resolved_path = _secure_resolve_dir(path_value)
-    if not resolved_path.exists():
-        resolved_path = _secure_resolve_path(path_value, check_exists=False)
-    if not resolved_path.exists():
+    resolved_path = _secure_resolve_dir(path_value, check_exists=False)
+    if not resolved_path.is_dir():
         return _err(
             tool="search_files",
             reason=reason,
-            message=f"Path does not exist: {path_value}",
+            message=f"Search path is not a directory: {path_value}",
             path=path_value,
         )
     try:
@@ -187,7 +186,7 @@ def _search_params(
         True if recursive is None else recursive,
         500 if max_results is None else max_results,
         2 if context_lines is None else context_lines,
-        path or ".",
+        _default_dir(path),
     )
 
 
@@ -206,6 +205,16 @@ def search_files(
     path: str | None = ".",
 ) -> str:
     """Search files by name pattern or content regex.
+
+    Args:
+        reason: Required. Brief explanation of why you are searching.
+        pattern: Regex matched against filenames or file contents.
+        mode: ``"name"`` or ``"content"`` (default ``"name"``).
+        file_pattern: Glob filter for files to search (default ``**/*``).
+        recursive: Search subdirectories (default true).
+        max_results: Maximum matches returned (default 500).
+        context_lines: Context lines around content matches (default 2).
+        path: Absolute directory to search; ``"."`` means the workspace root.
 
     Returns:
         JSON with matches[] (file, line, context), count.
@@ -279,7 +288,12 @@ def search_files(
             pattern=pattern,
         )
 
+    except (FileOperationError, FileSecurityError):
+        # Typed errors carry stable codes/how_to_fix; the decorator below
+        # translates them without flattening.
+        raise
     except Exception as exc:
+        logger.exception(f"Unexpected error searching {path_value}")
         return _err(
             tool="search_files",
             reason=reason,

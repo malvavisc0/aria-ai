@@ -91,7 +91,6 @@ _FAMILY_VERBS = {
     ("finance", "stock"): "Looked up a stock",
     ("finance", "company"): "Looked up a company",
     ("finance", "news"): "Read market news",
-    ("voice", "transcribe"): "Transcribed audio",
     ("mcp", "list"): "Listed integrations",
     ("mcp", "call"): "Used an integration",
     ("check", "extras"): "Checked installed tools",

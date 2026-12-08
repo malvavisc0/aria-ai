@@ -53,7 +53,7 @@ class TestGetMovieDetails:
         mock_get_movie.return_value = mock_movie
 
         result = _response_data(get_movie_details("Get details", "tt0133093"))
-        assert result["imdbId"] == "tt0133093"
+        assert result["imdb_id"] == "tt0133093"
         assert result["title"] == "The Matrix"
         assert result["year"] == 1999
         assert result["awards"]["wins"] == 42
@@ -110,7 +110,7 @@ class TestGetMovieDetails:
         result = _response_data(get_movie_details("Get details", "tt0133093"))
         assert len(result["writers"]) == 1
         assert result["writers"][0]["name"] == "Lilly Wachowski"
-        assert result["writers"][0]["imdbId"] == "nm0905152"
+        assert result["writers"][0]["imdb_id"] == "nm0905152"
         assert len(result["producers"]) == 1
         assert result["producers"][0]["name"] == "Joel Silver"
         assert len(result["cast"]) == 1
@@ -318,4 +318,4 @@ class TestReasonParameter:
         mock_get_movie.return_value = mock_movie
 
         result = _response_data(get_movie_details("My reason here", "tt0133093"))
-        assert result["imdbId"] == "tt0133093"
+        assert result["imdb_id"] == "tt0133093"

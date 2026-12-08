@@ -1,12 +1,16 @@
 """Download and convert content from a URL."""
 
+from loguru import logger
+
 from aria.tools import (
     Reason,
+    err,
     get_function_name,
     log_tool_call,
     tool_error_response,
     tool_success_response,
 )
+from aria.tools.errors import ToolError
 from aria.tools.search._download_internals import (
     _fetch_file,
     _is_html_content,
@@ -17,20 +21,43 @@ from aria.tools.search._download_internals import (
 from aria.tools.search.constants import DOWNLOADS_DIR, MAX_FILE_SIZE
 
 
-class URLDownloadError(Exception):
+class URLDownloadError(ToolError):
     """Custom exception for URL download errors.
 
     Raised when there are issues with downloading content from a URL,
-    such as invalid URLs, network timeouts, or HTTP errors.
+    such as network timeouts or HTTP errors.
     """
 
+    code = "url_download_failed"
+    recoverable = True
+    how_to_fix = "Check the URL and network connectivity, then retry."
 
-class ContentParsingError(Exception):
+
+class InvalidURLError(URLDownloadError):
+    """Raised for empty, malformed, or non-HTTP(S) URLs."""
+
+    code = "invalid_url"
+    recoverable = False
+    how_to_fix = "Pass a full http:// or https:// URL."
+
+
+class ContentParsingError(ToolError):
     """Custom exception for content parsing errors.
 
     Raised when there are issues processing or converting content after
     downloading.
     """
+
+    code = "content_parsing_failed"
+    recoverable = False
+    how_to_fix = "Retry, or use a different output format."
+
+
+class UnsupportedFormatError(ContentParsingError):
+    """Raised for an unsupported output format."""
+
+    code = "unsupported_format"
+    how_to_fix = "Use one of the supported formats (auto, html, text, markdown)."
 
 
 @log_tool_call
@@ -126,4 +153,11 @@ def download(
     except ContentParsingError as exc:
         return tool_error_response(get_function_name(), reason, exc)
     except Exception as exc:
-        return tool_error_response(get_function_name(), reason, exc)
+        logger.exception("download failed unexpectedly")
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="download_failed",
+            message=str(exc),
+            how_to_fix="Retry, or fall back to 'web fetch'.",
+        )

@@ -12,25 +12,25 @@ You have eight tools. `ax` fans out to the domain families below; the rest are d
 
 | Family | Commands | Covers |
 |---|---|---|
-| `web` | search, fetch, visit, click, close, weather, youtube | search, page/browser fetch, weather, video transcripts |
+| `web` | search, academic, fetch, visit, click, close, weather, youtube | web/scholarly search, page/browser fetch, weather, video transcripts |
 | `documents` | convert, extract, status | office/HTML/PDF → markdown (PDFs OCR'd via Granite-Docling); images → text via OCR |
-| `knowledge` | status, reindex | semantic retrieval over the user's documents |
+| `knowledge` | status, search, reindex | semantic retrieval over the user's documents |
+| `research` | run, schedule_* | deep research → cited report; recurring briefs |
 | `memory` | store, recall, search, list, update, delete | persistent cross-conversation memory |
 | `processes` | start, stop, status, logs, list, restart, signal | background jobs that outlive the turn |
 | `dev` | run | Python sandbox — prefer over `shell` for computation; not CLI/file I/O |
 | `http` | request | arbitrary HTTP calls |
 | `finance` | stock, company, news | market data |
 | `imdb` | search, movie, person, filmography, episodes, reviews, trivia | film/TV data |
-| `voice` | transcribe | audio → text in-process (whisper server) |
 | `mcp` | list, call | external MCP servers (see Notes) |
 | `check` | extras | venv-CLI inventory |
 
 ## Notes
 
-- `web` — prefer `search` + `fetch`; `visit` only for JS-rendered pages. One browser, one page: never parallelize `visit`/`click` — they serialize and stack timeouts. On a `visit` failure or timeout, fall back to `fetch` instead of retrying `visit`.
+- `research` — `run` for deep, multi-source questions; writes a cited report and returns the path.
+- `web` — prefer `search` + `fetch`; `academic` for papers; `visit` only for JS-rendered pages. One browser, one page: never parallelize `visit`/`click` — they serialize and stack timeouts. On a `visit` failure or timeout, fall back to `fetch` instead of retrying `visit`.
 - `processes` — `start` returns immediately with the job's name; the job keeps running after your reply. Write results to a file in the workspace so a later turn can read them.
 - `mcp` — the `[Connected MCP servers]` block lists each server's tools by exact name. Call with `ax(family="mcp", command="call", args={"server": <server>, "tool": <exact name>, "arguments": {...}})`. The tool name must match the block verbatim (keep hyphens; don't rewrite as spaces/underscores/dots/camelCase). Never treat a server name as an `ax` family.
-- `voice` — transcribe works when voice is enabled and its whisper server started with this session; it returns `stt_unavailable` otherwise. `.wav` is read directly; other formats need `ffmpeg`.
 - `documents` — `convert` OCRs PDFs, scanned ones included (Granite-Docling, falls back to MarkItDown), and converts office/HTML to markdown; `extract` OCRs a plain image (screenshot, photo of text) to text. Both persist output — read it back with `read_file`.
 - Images — an attached image is analyzed by the vision model and summarized in an `[Attached images]` block; reason about that summary. For verbatim text from an image, run `ax documents extract` on its `[Uploaded files]` path.
 

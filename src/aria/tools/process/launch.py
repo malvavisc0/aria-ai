@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from aria.server.process_utils import is_process_running
-from aria.tools import tool_response
+from aria.tools import err, tool_response
 from aria.tools.process.state import _mutate_processes
 from aria.tools.shell.constants import BLOCKED_COMMANDS
 from aria.tools.shell.validation import _candidate_command_names
@@ -59,10 +59,12 @@ def _resolve_working_dir(working_dir: str | None) -> Path:
 
 
 def _missing_param_response(reason: str, param: str) -> str:
-    return tool_response(
+    return err(
         tool="process",
         reason=reason,
-        data={"error": f"Missing required '{param}' parameter."},
+        code="missing_parameter",
+        message=f"Missing required '{param}' parameter.",
+        how_to_fix=f"Pass args.{param} with a value.",
     )
 
 
@@ -158,29 +160,36 @@ def _validate_start_preconditions(
     if not command:
         return _missing_param_response(reason, "command")
     if _is_command_blocked(command, args):
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": "Command contains blocked patterns."},
+            code="blocked_command",
+            message="Command contains blocked patterns.",
+            how_to_fix=(
+                "Remove the blocked shell metacharacters, or set "
+                "use_shell=true if shell syntax is intended."
+            ),
         )
     if name in entries:
         pid = entries[name].get("pid")
         if pid and is_process_running(pid):
-            return tool_response(
+            return err(
                 tool="process",
                 reason=reason,
-                data={"error": f"Process '{name}' is already running (PID: {pid})."},
+                code="already_running",
+                message=f"Process '{name}' is already running (PID: {pid}).",
+                how_to_fix="Stop it first, or use a different name.",
             )
     if _count_running(entries) >= _MAX_PROCESSES:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={
-                "error": (
-                    f"Maximum of {_MAX_PROCESSES} concurrent processes "
-                    f"reached. Stop one first."
-                ),
-            },
+            code="too_many_processes",
+            message=(
+                f"Maximum of {_MAX_PROCESSES} concurrent processes "
+                f"reached. Stop one first."
+            ),
+            how_to_fix="Stop an unused process with 'stop', then retry.",
         )
     return None
 

@@ -31,6 +31,10 @@ os.environ.setdefault("ARIA_DB_FILENAME", "aria.db")
 os.environ.setdefault("CHROMADB_PERSISTENT_PATH", "chromadb")
 os.environ.setdefault("CHAT_OPENAI_API", "http://localhost:9090/v1")
 os.environ.setdefault("MAX_ITERATIONS", "50")
+# Keep the suite offline: reranking is on by default in production, but
+# tests must not download the FastEmbed model. Unit tests monkeypatch the
+# cross-encoder directly.
+os.environ["ARIA_KNOWLEDGE_RERANK_ENABLED"] = "false"
 
 
 @atexit.register

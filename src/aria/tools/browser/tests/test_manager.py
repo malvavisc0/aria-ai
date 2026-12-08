@@ -51,18 +51,23 @@ def test_error_uses_standard_envelope() -> None:
     assert err_payload["tool"] == "test_tool"
     assert err_payload["reason"] == "testing"
     assert "timestamp" in err_payload
-    assert err_payload["error"]["message"] == "boom"
-    assert err_payload["error"]["recoverable"] is True
-    assert err_payload["error"]["how_to_fix"] == ("Browser crashed. Restarted. Retry.")
+    assert err_payload["data"]["error"]["message"] == "boom"
+    assert err_payload["data"]["error"]["recoverable"] is True
+    assert err_payload["data"]["error"]["how_to_fix"] == (
+        "Browser crashed and was restarted. Retry the action."
+    )
 
 
 def test_error_without_recovery() -> None:
     manager = _make_manager()
     payload = json.loads(manager._error("something broke", tool="t", reason="i"))
     assert payload["status"] == "error"
-    assert payload["error"]["message"] == "something broke"
-    assert payload["error"]["recoverable"] is False
-    assert "how_to_fix" not in payload["error"]
+    assert payload["data"]["error"]["code"] == "BROWSER_ERROR"
+    assert payload["data"]["error"]["message"] == "something broke"
+    assert payload["data"]["error"]["recoverable"] is False
+    assert payload["data"]["error"]["how_to_fix"] == (
+        "Use `ax web fetch` as a fallback, or retry the action."
+    )
 
 
 @pytest.mark.asyncio
@@ -75,7 +80,7 @@ async def test_with_recovery_returns_error_when_page_unavailable() -> None:
     )
     payload = json.loads(result)
     assert payload["status"] == "error"
-    assert payload["error"]["message"] == "Browser not available"
+    assert payload["data"]["error"]["message"] == "Browser not available"
 
 
 @pytest.mark.asyncio
@@ -105,9 +110,11 @@ async def test_with_recovery_returns_recovery_error_on_crash() -> None:
     payload = json.loads(result)
 
     assert payload["status"] == "error"
-    assert payload["error"]["message"] == "crashed"
-    assert payload["error"]["recoverable"] is True
-    assert payload["error"]["how_to_fix"] == ("Browser crashed. Restarted. Retry.")
+    assert payload["data"]["error"]["message"] == "crashed"
+    assert payload["data"]["error"]["recoverable"] is True
+    assert payload["data"]["error"]["how_to_fix"] == (
+        "Browser crashed and was restarted. Retry the action."
+    )
 
 
 @pytest.mark.asyncio
@@ -123,9 +130,9 @@ async def test_with_recovery_returns_plain_error_when_page_still_valid() -> None
     payload = json.loads(result)
 
     assert payload["status"] == "error"
-    assert "timeout" in payload["error"]["message"]
-    assert "ax web fetch" in payload["error"]["message"]
-    assert payload["error"]["recoverable"] is False
+    assert "timeout" in payload["data"]["error"]["message"]
+    assert "ax web fetch" in payload["data"]["error"]["how_to_fix"]
+    assert payload["data"]["error"]["recoverable"] is False
 
 
 @pytest.mark.asyncio
@@ -153,8 +160,8 @@ async def test_navigate_returns_recovery_error_after_crash() -> None:
     payload = json.loads(result)
 
     assert payload["status"] == "error"
-    assert payload["error"]["message"] == "nav failed"
-    assert payload["error"]["recoverable"] is True
+    assert payload["data"]["error"]["message"] == "nav failed"
+    assert payload["data"]["error"]["recoverable"] is True
 
 
 @pytest.mark.asyncio
@@ -181,8 +188,8 @@ async def test_click_returns_recovery_error_after_crash() -> None:
     payload = json.loads(result)
 
     assert payload["status"] == "error"
-    assert payload["error"]["message"] == "click failed"
-    assert payload["error"]["recoverable"] is True
+    assert payload["data"]["error"]["message"] == "click failed"
+    assert payload["data"]["error"]["recoverable"] is True
 
 
 def test_navigation_failed_on_empty_content() -> None:

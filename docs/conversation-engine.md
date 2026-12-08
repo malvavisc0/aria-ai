@@ -63,7 +63,7 @@ delete the old database.
 
 `aria.core.lifecycle.startup()` initializes logging/tracing, the native store,
 embeddings, vLLM, the chat LLM, ChromaDB, the agent workflow, and the optional
-browser/voice/knowledge services. `shutdown()` drains memory, stops services,
+browser/knowledge services. `shutdown()` drains memory, stops services,
 and disposes the store. Both the API lifespan and the CLI call these functions.
 
 ## Frontends

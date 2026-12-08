@@ -5,7 +5,7 @@ from uuid import uuid4
 import httpx
 from loguru import logger
 
-from aria.tools import Reason, tool_response
+from aria.tools import Reason, err, ok
 from aria.tools.constants import (
     BASE_DIR,
     DEFAULT_TIMEOUT,
@@ -95,15 +95,12 @@ def http_request(
     method = method.upper().strip()
 
     if method not in _ALLOWED_METHODS:
-        return tool_response(
+        return err(
             tool="http_request",
             reason=reason,
-            data={
-                "error": (
-                    f"Method '{method}' not allowed. "
-                    f"Use: {', '.join(sorted(_ALLOWED_METHODS))}"
-                ),
-            },
+            code="invalid_method",
+            message=f"Method '{method}' not allowed.",
+            how_to_fix=f"Use one of: {', '.join(sorted(_ALLOWED_METHODS))}.",
         )
 
     actual_timeout = min(
@@ -126,16 +123,19 @@ def http_request(
         body_file, body_size, content_type = _persist_http_body(response)
 
         if response.status_code >= 400:
-            return tool_response(
+            logger.warning(
+                f"http_request: HTTP {response.status_code} from {response.url}"
+            )
+            return err(
                 tool="http_request",
                 reason=reason,
-                exc=httpx.HTTPStatusError(
-                    (
-                        f"HTTP {response.status_code}: "
-                        f"{response.reason_phrase or 'error'}"
-                    ),
-                    request=response.request,
-                    response=response,
+                code="http_error",
+                message=(
+                    f"HTTP {response.status_code}: {response.reason_phrase or 'error'}"
+                ),
+                how_to_fix=(
+                    "Read body_file for the response body; check the URL, "
+                    "method, and headers."
                 ),
                 status_code=response.status_code,
                 url=str(response.url),
@@ -144,7 +144,7 @@ def http_request(
                 content_type=content_type,
             )
 
-        return tool_response(
+        return ok(
             tool="http_request",
             reason=reason,
             data={
@@ -158,21 +158,30 @@ def http_request(
         )
 
     except httpx.TimeoutException:
-        return tool_response(
+        return err(
             tool="http_request",
             reason=reason,
-            data={"error": f"Request timed out after {actual_timeout}s"},
+            code="timeout",
+            message=f"Request timed out after {actual_timeout}s",
+            how_to_fix=(
+                f"Raise timeout (max {MAX_TIMEOUT}s), or retry when the "
+                "server is reachable."
+            ),
         )
     except httpx.ConnectError as exc:
-        return tool_response(
+        return err(
             tool="http_request",
             reason=reason,
-            data={"error": f"Connection failed: {exc}"},
+            code="connection_failed",
+            message=f"Connection failed: {exc}",
+            how_to_fix="Check the URL and network connectivity, then retry.",
         )
     except Exception as exc:
         logger.exception("HTTP request failed")
-        return tool_response(
+        return err(
             tool="http_request",
             reason=reason,
-            data={"error": f"Request failed: {exc}"},
+            code="request_failed",
+            message=f"Request failed: {exc}",
+            how_to_fix="Verify the request arguments and retry.",
         )

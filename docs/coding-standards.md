@@ -11,7 +11,7 @@ The baseline on 2026-12-02 is green:
 - `uv run ruff format --check src/` — clean
 - `uv run basedpyright` — 0 errors
 - `uv run vulture src/aria` — clean
-- `uv run pytest -m "not voice"` — the CI suite
+- `uv run pytest` — the CI suite
 
 
 ---
@@ -33,10 +33,9 @@ uv run ruff check src/
 uv run ruff format --check src/
 uv run basedpyright
 uv run vulture src/aria
-uv run pytest -m "not voice"
+uv run pytest
 ```
 
-- Heavy voice tests are marked `voice` and excluded from CI.
 - Pre-commit runs Ruff (`--fix` and format). Do not bypass it with `--no-verify`.
 
 ---
@@ -90,7 +89,7 @@ Rules for **new code** (`aria.core`, `aria.tui`, `aria.api`, new tools, new publ
 
 - Every production module starts with a one-line docstring explaining its responsibility.
 - Public classes and functions get Google-style docstrings. Include `Args`, `Returns`, and `Raises` when they are not obvious.
-- Tool functions document the `reason` parameter and the structured result shape (see `src/aria/tools/voice/functions.py`).
+- Tool functions document the `reason` parameter and the structured result shape (see `src/aria/tools/knowledge/functions.py`).
 - Comments explain **why**, not what. Do not narrate code.
 - Do not leave commented-out code, stale references to removed modules, or TODO/FIXME markers without an owner and a removal plan.
 - Tests get a module docstring when the behavior is not obvious from the test names. Test names describe behavior (`test_..._returns_error_when_...`).
@@ -110,7 +109,7 @@ Rules for **new code** (`aria.core`, `aria.tui`, `aria.api`, new tools, new publ
 | `aria.cli` | Typer management commands and plain REPL |
 | `aria.api` | Optional FastAPI/SSE service |
 | `aria.tools` | Agent tools and `ax` dispatcher |
-| `aria.server` | vLLM, browser, voice, process lifecycle |
+| `aria.server` | vLLM, browser, process lifecycle |
 | `aria.config` | Environment-driven configuration |
 
 ### Dependency direction
@@ -179,9 +178,7 @@ Rules for **new code** (`aria.core`, `aria.tui`, `aria.api`, new tools, new publ
 
 - Use **pytest**. `asyncio_mode = "auto"`; async tests are plain `async def test_...`.
 - Tests live under `src/aria/**/tests/` and are named `test_*.py`.
-- Mark heavy suites:
-  - `@pytest.mark.voice` for whisper/kokoro tests
-- CI runs `uv run pytest -m "not voice"`.
+- CI runs `uv run pytest`.
 - No real network, no real subprocesses, no `sleep` in tests. Use fakes, `monkeypatch`, `tmp_path`, and `unittest.mock` at the boundary.
 - One behavior per test; arrange–act–assert; assert on structured values, not log strings.
 - Cover the failure paths: cancellation, timeout, empty result, tool error, legacy-DB guard.
@@ -199,7 +196,7 @@ Rules for **new code** (`aria.core`, `aria.tui`, `aria.api`, new tools, new publ
   - [ ] `ruff check` and `ruff format --check`
   - [ ] `basedpyright`
   - [ ] `vulture`
-  - [ ] `pytest -m "not voice"`
+  - [ ] `pytest`
   - [ ] docs updated
   - [ ] no secrets or debug prints
 
@@ -222,7 +219,7 @@ The `aria/db/` package is gone: password hashing moved to
 ## 13. Enforcement and Ratchet
 
 - **Pre-commit:** Ruff fix + format.
-- **CI:** Ruff check, Ruff format check, basedpyright, vulture, pytest (`not voice`).
+- **CI:** Ruff check, Ruff format check, basedpyright, vulture, pytest.
 - **Review:** dependency direction, annotations for new code, tests/docs, no new legacy imports.
 - **Ratchet after v0.5:** delete the legacy exceptions, enable `B`/`UP`/`SIM`/`RUF` for the new packages, and consider `reportUnnecessaryTypeIgnoreComment` in basedpyright.
 - If a rule is wrong, change the rule and this document in the same PR; do not silently ignore it.

@@ -18,7 +18,7 @@ import typer
 from typer.testing import CliRunner
 
 from aria.cli.init import app
-from aria.config.api import KnowledgeHub, Lightpanda, Vllm, Voice
+from aria.config.api import KnowledgeHub, Lightpanda, Vllm
 
 runner = CliRunner()
 
@@ -26,7 +26,7 @@ runner = CliRunner()
 @contextmanager
 def _isolated_reloaded_config() -> Iterator[None]:
     environment = os.environ.copy()
-    classes = (Vllm, Voice, Lightpanda, KnowledgeHub)
+    classes = (Vllm, Lightpanda, KnowledgeHub)
     attributes = {
         cls: {
             name: value
@@ -337,9 +337,8 @@ def test_interactive_remote_probe_failure_aborts_before_env_write(
     assert not (tmp_path / ".init-completed.json").exists()
 
 
-def test_interactive_summary_notes_voice_vision_off(monkeypatch, tmp_path: Path):
-    """S5: with both voice and vision resolved off in interactive mode, the
-    summary table names the opt-in flags."""
+def test_interactive_summary_notes_vision_off(monkeypatch, tmp_path: Path):
+    """With vision resolved off in interactive mode, the summary names the flag."""
     monkeypatch.setenv("ARIA_HOME", str(tmp_path))
     _copy_template_env(tmp_path)
 
@@ -358,7 +357,7 @@ def test_interactive_summary_notes_voice_vision_off(monkeypatch, tmp_path: Path)
 
     assert result.exit_code == 0, result.output
     flat = " ".join(result.output.split())
-    assert "re-run with --with-voice/--with-vision to enable" in flat
+    assert "re-run with --with-vision to enable" in flat
 
 
 # ---------------------------------------------------------------------------

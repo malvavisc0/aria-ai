@@ -102,9 +102,12 @@ def with_input_validation(**validation_params) -> Callable:
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         def wrapper(*args, **kwargs):
-            # Get function signature to map args to param names
+            # Get function signature to map args to param names.
+            # bind_partial tolerates a missing reason/file_name: the
+            # error-handling decorator turns the eventual TypeError into a
+            # structured response instead of crashing here.
             sig = inspect.signature(func)
-            bound_args = sig.bind(*args, **kwargs)
+            bound_args = sig.bind_partial(*args, **kwargs)
             bound_args.apply_defaults()
 
             # Build validation kwargs
@@ -124,17 +127,26 @@ def with_input_validation(**validation_params) -> Callable:
 
             # Perform validation if we have parameters to validate
             if validate_kwargs:
+                reason = kwargs.get("reason") or (
+                    args[0] if args and isinstance(args[0], str) else ""
+                )
                 try:
                     _validate_inputs(**validate_kwargs)
                 except FileSecurityError as exc:
                     file_identifier = validate_kwargs.get("file_name", "unknown")
-                    return _error_response("input_validation", file_identifier, exc)
+                    return _error_response(
+                        "input_validation", file_identifier, exc, reason
+                    )
                 except FileOperationError as exc:
                     file_identifier = validate_kwargs.get("file_name", "unknown")
-                    return _error_response("input_validation", file_identifier, exc)
+                    return _error_response(
+                        "input_validation", file_identifier, exc, reason
+                    )
                 except Exception as exc:  # pragma: no cover
                     file_identifier = validate_kwargs.get("file_name", "unknown")
-                    return _error_response("input_validation", file_identifier, exc)
+                    return _error_response(
+                        "input_validation", file_identifier, exc, reason
+                    )
 
             return func(*args, **kwargs)
 

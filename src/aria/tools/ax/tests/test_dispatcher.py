@@ -264,31 +264,6 @@ class TestDispatch:
         assert "extract" in data["data"]["commands"]
 
     @pytest.mark.asyncio
-    async def test_voice_family_in_help(self):
-        result = _build_help("voice")
-        data = json.loads(result)
-        assert data["data"]["family"] == "voice"
-        assert data["data"]["commands"] == ["transcribe"]
-
-    @pytest.mark.asyncio
-    async def test_dispatches_voice_transcribe(self):
-        mock_response = '{"tool":"voice","data":{"text":"ok","chars":2}}'
-        with patch(
-            "aria.tools.voice.functions.transcribe",
-            return_value=mock_response,
-        ) as mock_fn:
-            result = await ax(
-                reason="transcribe audio",
-                family="voice",
-                command="transcribe",
-                args={"file": "/tmp/a.wav"},
-            )
-            mock_fn.assert_called_once_with(
-                reason="transcribe audio", file="/tmp/a.wav"
-            )
-            assert result == mock_response
-
-    @pytest.mark.asyncio
     async def test_dispatches_to_web_search(self):
         mock_response = '{"tool":"web_search","data":{"results":[]}}'
         with patch(
@@ -417,9 +392,10 @@ class TestDispatch:
                 args={"server": "whatsapp", "tool": "send", "arguments": {}},
             )
         assert result == '{"tool":"ax","data":{"content":"ok"}}'
-        _, client, tool, arguments = mock_call.call_args[0]
+        _, client, tool, arguments, reason = mock_call.call_args[0]
         assert tool == "send"
         assert arguments == {}
+        assert reason == "test mcp"
 
     @pytest.mark.asyncio
     async def test_warning_appends_to_the_targets_own_warning(self):

@@ -8,6 +8,7 @@ the user around each turn via :func:`set_current_user`.
 
 from __future__ import annotations
 
+import hashlib
 from contextvars import ContextVar, Token
 
 _current_user: ContextVar[str | None] = ContextVar("aria_current_user", default=None)
@@ -36,15 +37,22 @@ def get_current_user() -> str | None:
     return _current_user.get()
 
 
-def effective_agent_id(default: str = "aria") -> str:
-    """Return *default* scoped to the current user when isolation matters.
+def agent_id_for(user_id: str | None, default: str = "aria") -> str:
+    """Return the storage namespace for *user_id*.
 
-    Outside a turn (CLI management commands) and for the single-user
-    frontend defaults the unscoped id is kept; every other user gets a
-    dedicated ``"{default}::{user}"`` namespace so multi-user deployments
-    never share memory or reasoning sessions.
+    Outside a turn (``None``) and for single-user frontend defaults the
+    unscoped id is kept; every other user gets ``"{default}::{user}"``.
     """
-    user = _current_user.get()
-    if user is None or user in _SINGLE_USER_IDS:
+    if user_id is None or user_id in _SINGLE_USER_IDS:
         return default
-    return f"{default}::{user}"
+    return f"{default}::{user_id}"
+
+
+def effective_agent_id(default: str = "aria") -> str:
+    """Return *default* scoped to the current user when isolation matters."""
+    return agent_id_for(_current_user.get(), default)
+
+
+def storage_key(identity: str | None) -> str:
+    """Stable, non-identifying directory key for per-user artifacts."""
+    return hashlib.sha256((identity or "local").encode("utf-8")).hexdigest()[:16]

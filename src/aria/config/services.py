@@ -5,11 +5,10 @@ so :func:`aria.config.reload_env` can re-execute it and pick up
 values written to .env after import time.
 """
 
-import os
 from pathlib import Path
 
 from aria.config import get_optional_env
-from aria.config.folders import Bin, Knowledge, Models, Venvs
+from aria.config.folders import Bin, Knowledge, Venvs
 
 
 class Vllm:
@@ -219,6 +218,65 @@ class KnowledgeHub:
     hybrid: bool = get_optional_env("ARIA_KNOWLEDGE_HYBRID", "true").lower() == "true"
     top_k: int = int(get_optional_env("ARIA_KNOWLEDGE_TOP_K", "4"))
     max_file_mb: int = int(get_optional_env("ARIA_KNOWLEDGE_MAX_FILE_MB", "50"))
+    rerank_enabled: bool = (
+        get_optional_env(
+            "ARIA_KNOWLEDGE_RERANK_ENABLED",
+            "true" if enabled else "false",
+        ).lower()
+        == "true"
+    )
+    rerank_model: str = get_optional_env(
+        "ARIA_KNOWLEDGE_RERANK_MODEL",
+        "jinaai/jina-reranker-v1-tiny-en",
+    ).strip()
+    rerank_cache_dir: str = get_optional_env("ARIA_KNOWLEDGE_RERANK_CACHE_DIR", "")
+    auto_ground: bool = (
+        get_optional_env("ARIA_KNOWLEDGE_AUTO_GROUND", "false").lower() == "true"
+    )
+    auto_ground_min_score: float = float(
+        get_optional_env("ARIA_KNOWLEDGE_AUTO_GROUND_MIN_SCORE", "0.35")
+    )
+    watch: bool = get_optional_env("ARIA_KNOWLEDGE_WATCH", "false").lower() == "true"
+    watch_interval: float = float(
+        get_optional_env("ARIA_KNOWLEDGE_WATCH_INTERVAL", "300")
+    )
+
+
+class Research:
+    """Configuration for the deterministic research pipeline."""
+
+    timeout: float = float(get_optional_env("ARIA_RESEARCH_TIMEOUT", "600"))
+    max_sources: int = int(get_optional_env("ARIA_RESEARCH_MAX_SOURCES", "6"))
+    depth: int = int(get_optional_env("ARIA_RESEARCH_DEPTH", "1"))
+    full_text: bool = (
+        get_optional_env("ARIA_RESEARCH_FULL_TEXT", "true").lower() == "true"
+    )
+    schedule_interval_minutes: int = int(
+        get_optional_env("ARIA_RESEARCH_SCHEDULE_INTERVAL", "1440")
+    )
+    semantic_scholar_api_key: str = get_optional_env("SEMANTIC_SCHOLAR_API_KEY", "")
+    max_schedules: int = int(get_optional_env("ARIA_RESEARCH_MAX_SCHEDULES", "25"))
+    report_retention_days: int = int(
+        get_optional_env("ARIA_RESEARCH_REPORT_RETENTION_DAYS", "30")
+    )
+
+
+class Memory:
+    """Configuration for automatic memory capture and injection."""
+
+    auto_extract: bool = (
+        get_optional_env("ARIA_MEMORY_AUTO_EXTRACT", "false").lower() == "true"
+    )
+    auto_inject: bool = (
+        get_optional_env("ARIA_MEMORY_AUTO_INJECT", "false").lower() == "true"
+    )
+    extract_min_confidence: float = float(
+        get_optional_env("ARIA_MEMORY_EXTRACT_MIN_CONFIDENCE", "0.6")
+    )
+    inject_top_k: int = int(get_optional_env("ARIA_MEMORY_INJECT_TOP_K", "3"))
+    extraction_timeout: float = float(
+        get_optional_env("ARIA_MEMORY_EXTRACTION_TIMEOUT", "60")
+    )
 
 
 class Lightpanda:
@@ -261,226 +319,6 @@ class Lightpanda:
         return cls.get_binary_path() is not None
 
 
-class Voice:
-    """Configuration for the local voice assistant (STT + TTS backends).
-
-    Both components are optional and run on the host CPU. Voice features
-    are disabled when no configured STT backend is installed — TTS-only is
-    not useful. Run 'aria voice download' to install both.
-
-    whisper-server and Parakeet run on the host CPU (persistent HTTP
-    server and one-shot CLI respectively); kokoro-tts is a persistent
-    HTTP server and piper a one-shot CLI. All fields are env-driven with
-    sensible defaults.
-
-    Voice is opt-in: set ``ARIA_VOICE_ENABLED=true`` to enable it
-    (default is off). When disabled, no STT/TTS servers are started,
-    the microphone stream is refused, and preflight skips voice checks.
-
-    STT uses ``ARIA_STT_BACKEND=auto|parakeet|whisper-server``; ``auto``
-    prefers Parakeet when its CLI and GGML model are installed and falls
-    back to whisper.cpp. TTS uses ``ARIA_TTS_VOICE_ENGINE=kokoro|piper``.
-    Parakeet weights are CC-BY-4.0; Piper is installed only in an isolated
-    uv tool environment (GPL-3.0-or-later).
-    """
-
-    enabled: bool = get_optional_env("ARIA_VOICE_ENABLED", "false").lower() == "true"
-    stt_backend: str = get_optional_env("ARIA_STT_BACKEND", "auto").strip().lower()
-    stt_model: str = get_optional_env(
-        "ARIA_STT_MODEL", "ggml-parakeet-tdt-0.6b-v3-q8_0.bin"
-    ).strip()
-    whisper_model: str = get_optional_env(
-        "ARIA_VOICE_WHISPER_MODEL", "large-v3-turbo-q5_0"
-    )
-    whisper_port: int = int(get_optional_env("ARIA_VOICE_WHISPER_PORT", "9091"))
-    whisper_threads: int = max(
-        1,
-        int(
-            get_optional_env(
-                "ARIA_VOICE_WHISPER_THREADS",
-                str(min(32, os.cpu_count() or 4)),
-            )
-        ),
-    )
-    tts_engine: str = (
-        get_optional_env("ARIA_TTS_VOICE_ENGINE", "kokoro").strip().lower()
-    )
-    piper_voice: str = get_optional_env(
-        "ARIA_VOICE_PIPER_VOICE", "en_US-lessac-medium"
-    ).strip()
-    kokoro_voice: str = get_optional_env("ARIA_VOICE_KOKORO_VOICE", "af_heart")
-    kokoro_lang: str = get_optional_env("ARIA_VOICE_KOKORO_LANG", "en-us")
-    kokoro_port: int = int(get_optional_env("ARIA_VOICE_KOKORO_PORT", "9092"))
-    audio_sample_rate: int = int(
-        get_optional_env("ARIA_VOICE_AUDIO_SAMPLE_RATE", "16000")
-    )
-    silence_threshold_ms: float = float(
-        get_optional_env("ARIA_VOICE_SILENCE_THRESHOLD_MS", "1300.0")
-    )
-    rms_threshold: int = int(get_optional_env("ARIA_VOICE_RMS_THRESHOLD", "800"))
-
-    @classmethod
-    def get_bin_path(cls) -> Path:
-        """Get the resolved binary directory path."""
-        return Bin.path
-
-    @classmethod
-    def get_whisper_binary_path(cls) -> Path | None:
-        """Get the whisper.cpp server binary path, or None if not installed.
-
-        The binary lives flat at ``~/.aria/bin/whisper-server``; the
-        installer flattens the prebuilt's nested release dir so any
-        ``libggml*.so`` companions sit next to the binary it loads them
-        from. A nested leftover is a broken install — reported missing so
-        preflight/init surface it instead of silently accepting it.
-        """
-        flat = Bin.path / "whisper-server"
-        return flat if flat.is_file() else None
-
-    @classmethod
-    def get_whisper_model_path(cls) -> Path:
-        """Get the GGUF model path for the configured whisper model."""
-        return Models.path / f"ggml-{cls.whisper_model}.bin"
-
-    @classmethod
-    def get_parakeet_binary_path(cls) -> Path | None:
-        """Get the parakeet-cli binary path, or None if not installed."""
-        binary = Bin.path / "parakeet-cli"
-        return binary if binary.is_file() else None
-
-    @classmethod
-    def get_parakeet_model_path(cls) -> Path:
-        """Get the configured Parakeet GGML model path."""
-        name = cls.stt_model
-        if not name.endswith(".bin"):
-            name = f"{name}.bin"
-        return Models.path / name
-
-    @classmethod
-    def is_parakeet_available(cls) -> bool:
-        """True when the Parakeet CLI and model are both installed."""
-        return (
-            cls.get_parakeet_binary_path() is not None
-            and cls.get_parakeet_model_path().is_file()
-        )
-
-    @classmethod
-    def resolve_stt_backend(cls) -> str | None:
-        """Resolve the configured STT backend with a safe auto fallback."""
-        requested = (cls.stt_backend or "auto").lower()
-        parakeet = cls.is_parakeet_available()
-        whisper = cls.get_whisper_binary_path() is not None
-        if requested == "parakeet":
-            return "parakeet" if parakeet else None
-        if requested == "whisper-server":
-            return "whisper-server" if whisper else None
-        if parakeet:
-            return "parakeet"
-        return "whisper-server" if whisper else None
-
-    @classmethod
-    def get_kokoro_dir(cls) -> Path:
-        """Get the kokoro model directory (~/.aria/models/kokoro)."""
-        return Models.path / "kokoro"
-
-    @classmethod
-    def get_kokoro_model_path(cls) -> Path:
-        """Get the kokoro ONNX model path."""
-        return cls.get_kokoro_dir() / "kokoro-v1.0.onnx"
-
-    @classmethod
-    def get_kokoro_voices_path(cls) -> Path:
-        """Get the kokoro voices file path."""
-        return cls.get_kokoro_dir() / "voices-v1.0.bin"
-
-    @classmethod
-    def get_kokoro_python(cls) -> Path | None:
-        """Get the kokoro tool's Python interpreter, or None if not installed.
-
-        ``uv tool install kokoro-tts`` places the interpreter at the
-        conventional uv tool path. The persistent kokoro server runs under
-        this interpreter so the ONNX model loads once per session.
-        """
-        python = (
-            Path.home()
-            / ".local"
-            / "share"
-            / "uv"
-            / "tools"
-            / "kokoro-tts"
-            / "bin"
-            / "python"
-        )
-        return python if python.exists() else None
-
-    @classmethod
-    def is_kokoro_available(cls) -> bool:
-        """True when the kokoro ONNX model is present."""
-        return cls.get_kokoro_model_path().exists()
-
-    @classmethod
-    def get_piper_dir(cls) -> Path:
-        """Get the Piper voice directory (~/.aria/models/piper)."""
-        return Models.path / "piper"
-
-    @classmethod
-    def get_piper_model_path(cls) -> Path:
-        """Get the configured Piper voice ONNX model."""
-        return cls.get_piper_dir() / f"{cls.piper_voice}.onnx"
-
-    @classmethod
-    def get_piper_config_path(cls) -> Path:
-        """Get the Piper voice config beside its ONNX model."""
-        return cls.get_piper_model_path().with_suffix(".onnx.json")
-
-    @classmethod
-    def get_piper_python(cls) -> Path | None:
-        """Get the isolated piper-tts interpreter, or None if not installed."""
-        python = (
-            Path.home()
-            / ".local"
-            / "share"
-            / "uv"
-            / "tools"
-            / "piper-tts"
-            / "bin"
-            / "python"
-        )
-        return python if python.exists() else None
-
-    @classmethod
-    def is_piper_available(cls) -> bool:
-        """True when the Piper voice model and config are installed."""
-        return (
-            cls.get_piper_model_path().is_file()
-            and cls.get_piper_config_path().is_file()
-        )
-
-    @classmethod
-    def resolve_tts_engine(cls) -> str | None:
-        """Resolve the configured TTS profile, falling back if needed."""
-        requested = (cls.tts_engine or "kokoro").lower()
-        kokoro = cls.is_kokoro_available() and cls.get_kokoro_python() is not None
-        piper = cls.is_piper_available() and cls.get_piper_python() is not None
-        if requested == "piper":
-            return "piper" if piper else ("kokoro" if kokoro else None)
-        if requested == "kokoro":
-            return "kokoro" if kokoro else ("piper" if piper else None)
-        if kokoro:
-            return "kokoro"
-        return "piper" if piper else None
-
-    @classmethod
-    def is_available(cls) -> bool:
-        """Check if voice STT is installed and enabled (TTS is best-effort).
-
-        Returns:
-            True if voice is enabled and the whisper.cpp binary exists,
-            False otherwise.
-        """
-        return cls.enabled and cls.resolve_stt_backend() is not None
-
-
 def _extract_class_bodies() -> dict[str, str]:
     """Extract each config class body from this module's source.
 
@@ -492,7 +330,7 @@ def _extract_class_bodies() -> dict[str, str]:
 
     source = inspect.getsource(inspect.getmodule(Vllm) or __import__(__name__))
     bodies: dict[str, str] = {}
-    for name in ("Vllm", "KnowledgeHub", "Lightpanda", "Voice"):
+    for name in ("Vllm", "KnowledgeHub", "Research", "Memory", "Lightpanda"):
         marker = f"class {name}:"
         start = source.index(marker) + len(marker)
         rest = source[start:]

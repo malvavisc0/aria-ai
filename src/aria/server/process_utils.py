@@ -34,7 +34,7 @@ def is_process_running(pid: int) -> bool:
     exited-but-unreaped process, so a finished job would otherwise report
     "running" forever (nothing reaps jobs started in-process). No waitpid
     happens here — reaping a child that a live ``Popen`` owns would mask
-    its exit code from the owner (vLLM, whisper).
+    its exit code from the owner (vLLM, docling).
 
     Args:
         pid: Process ID to check.

@@ -241,6 +241,12 @@ def write_file(
 ) -> str:
     """Write or append to a file (atomic, dirs auto-created, backup on overwrite).
 
+    Args:
+        reason: Required. Brief explanation of why you are writing this file.
+        file_name: Absolute path to the file.
+        contents: Text to write or append.
+        mode: ``"overwrite"`` (default) or ``"append"``.
+
     Returns:
         JSON with bytes_written/appended, lines, created, backup_created.
     """
@@ -349,6 +355,13 @@ def edit_file(
     new_lines: list[str] | None = None,
 ) -> str:
     """Edit specific lines in a file (backup always created).
+
+    Args:
+        reason: Required. Brief explanation of why you are editing this file.
+        file_name: Absolute path to the file.
+        offset: 0-indexed first line to affect.
+        length: Lines to replace or delete; 0 inserts.
+        new_lines: Replacement text lines (omit to delete).
 
     Operation: length=0+new_lines→insert; length>0+new_lines→replace;
     length>0+new_lines=None→delete.

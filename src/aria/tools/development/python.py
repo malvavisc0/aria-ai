@@ -99,6 +99,7 @@ def _python_check(
         logger.info(f"Syntax validation passed for: {filename}")
         return _build_response(
             operation="python",
+            reason=reason,
             result={"valid": True, "message": "Syntax is valid"},
             filename=filename,
             source="code" if code is not None else "file",
@@ -108,6 +109,7 @@ def _python_check(
         logger.error(f"Syntax error in {filename} at line {e.lineno or 0}: {e.msg}")
         return _build_response(
             operation="python",
+            reason=reason,
             result={
                 "valid": False,
                 "error_type": "SyntaxError",
@@ -129,6 +131,7 @@ def _error_response(
     error_type: str | None = None,
     security_note: str | None = None,
     include_tb: bool = True,
+    reason: str = "",
 ) -> str:
     """Build an error response for Python execution.
 
@@ -156,6 +159,7 @@ def _error_response(
 
     return _build_response(
         operation="python",
+        reason=reason,
         result=result,
         filename=filename,
         timeout=timeout,
@@ -172,7 +176,7 @@ _EXECUTION_ERRORS: dict[type[Exception], tuple[str, str | None]] = {
 
 
 def _dispatch_execution_error(
-    exc: Exception, filename: str, timeout: int, source: str
+    exc: Exception, filename: str, timeout: int, source: str, reason: str = ""
 ) -> str:
     """Build the error response for a failed Python execution."""
     error_type, security_note = type(exc).__name__, None
@@ -188,6 +192,7 @@ def _dispatch_execution_error(
         exc,
         error_type=error_type,
         security_note=security_note,
+        reason=reason,
     )
 
 
@@ -198,6 +203,7 @@ def _system_exit_response(
     source: str,
     stdout_file: str = "",
     stderr_file: str = "",
+    reason: str = "",
 ) -> str:
     """Build the response for a script that called ``sys.exit()``."""
     exit_code = exc.code if exc.code is not None else 0
@@ -218,6 +224,7 @@ def _system_exit_response(
         result["stderr_file"] = stderr_file
     return _build_response(
         operation="python",
+        reason=reason,
         result=result,
         filename=filename,
         timeout=timeout,
@@ -283,6 +290,7 @@ def _python_execute(
 
         return _build_response(
             operation="python",
+            reason=reason,
             result=result,
             filename=filename,
             timeout=timeout,
@@ -297,7 +305,8 @@ def _python_execute(
             source_kind,
             stdout_file=getattr(e, "stdout_file", ""),
             stderr_file=getattr(e, "stderr_file", ""),
+            reason=reason,
         )
 
     except Exception as e:
-        return _dispatch_execution_error(e, filename, timeout, source_kind)
+        return _dispatch_execution_error(e, filename, timeout, source_kind, reason)

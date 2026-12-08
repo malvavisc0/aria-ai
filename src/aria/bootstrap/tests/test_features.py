@@ -49,21 +49,17 @@ def _read_env_value(env_path: Path, key: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_remote_no_gpu_forces_voice_false_and_cpu_docling(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_remote_no_gpu_uses_cpu_docling(monkeypatch, tmp_path: Path) -> None:
     env = _copy_template_env(tmp_path)
     monkeypatch.setenv("ARIA_HOME", str(tmp_path))
     choices = FeatureChoices(
         vision=False,
-        voice=True,  # user wants voice, but no GPU → forced false
         remote_url="https://api.openai.com/v1",
         remote_api_key="sk-test",
         remote_model="gpt-4o",
     )
     changed = apply_mode_to_env(env, CHAT_MODE_REMOTE, _hw(0), choices)
     assert _read_env_value(env, "ARIA_VLLM_REMOTE") == "true"
-    assert _read_env_value(env, "ARIA_VOICE_ENABLED") == "false"
     assert _read_env_value(env, "ARIA_DOCLING_DEVICE") == "cpu"
     assert _read_env_value(env, "CHAT_OPENAI_API") == "https://api.openai.com/v1"
     assert _read_env_value(env, "ARIA_VLLM_API_KEY") == "sk-test"
@@ -73,7 +69,7 @@ def test_remote_no_gpu_forces_voice_false_and_cpu_docling(
 
 
 # ---------------------------------------------------------------------------
-# Quadrant: remote + GPU (GPU still used locally for docling/whisper)
+# Quadrant: remote + GPU (GPU still used locally for docling)
 # ---------------------------------------------------------------------------
 
 
@@ -82,7 +78,6 @@ def test_remote_with_gpu_keeps_auto_docling(monkeypatch, tmp_path: Path) -> None
     monkeypatch.setenv("ARIA_HOME", str(tmp_path))
     choices = FeatureChoices(
         vision=False,
-        voice=False,
         remote_url="https://api/v1",
         remote_api_key="sk",
         remote_model="gpt-4o",
@@ -101,21 +96,22 @@ def test_remote_with_gpu_keeps_auto_docling(monkeypatch, tmp_path: Path) -> None
 def test_local_with_gpu_writes_tier_values(monkeypatch, tmp_path: Path) -> None:
     env = _copy_template_env(tmp_path)
     monkeypatch.setenv("ARIA_HOME", str(tmp_path))
-    choices = FeatureChoices(vision=True, voice=True)
+    choices = FeatureChoices(vision=True)
     changed = apply_mode_to_env(env, CHAT_MODE_LOCAL, _hw(24576), choices)
     assert _read_env_value(env, "ARIA_VLLM_REMOTE") == "false"
-    assert _read_env_value(env, "CHAT_MODEL_PATH") == "cyankiwi/gemma-4-12B-it-AWQ-INT4"
-    assert _read_env_value(env, "CHAT_MODEL") == "gemma-4-12B-it-AWQ-INT4"
-    assert _read_env_value(env, "CHAT_CONTEXT_SIZE") == "262144"
-    assert _read_env_value(env, "ARIA_VLLM_QUANT") == "awq"
+    assert (
+        _read_env_value(env, "CHAT_MODEL_PATH") == "cyankiwi/Qwen3.6-35B-A3B-AWQ-4bit"
+    )
+    assert _read_env_value(env, "CHAT_MODEL") == "Qwen3.6-35B-A3B"
+    assert _read_env_value(env, "CHAT_CONTEXT_SIZE") == "131072"
+    assert _read_env_value(env, "ARIA_VLLM_QUANT") == ""
     assert _read_env_value(env, "ARIA_DOCLING_DEVICE") == "auto"
     assert _read_env_value(env, "ARIA_VLLM_VISION_ENABLED") == "true"
-    assert _read_env_value(env, "ARIA_VOICE_ENABLED") == "true"
     assert "CHAT_MODEL_PATH" in changed
 
 
 # ---------------------------------------------------------------------------
-# Quadrant: local + small GPU (4B tier, 65536 context, warning)
+# Quadrant: local + small GPU (4B W4A16 tier, 64K context, warning)
 # ---------------------------------------------------------------------------
 
 
@@ -123,23 +119,27 @@ def test_local_small_gpu_uses_4b_tier_and_warns(monkeypatch, tmp_path: Path) -> 
     env = _copy_template_env(tmp_path)
     monkeypatch.setenv("ARIA_HOME", str(tmp_path))
     hw = _hw(8192)
-    choices = FeatureChoices(vision=False, voice=False)
+    choices = FeatureChoices(vision=False)
     apply_mode_to_env(env, CHAT_MODE_LOCAL, hw, choices)
-    assert _read_env_value(env, "CHAT_MODEL_PATH") == "malvavisc0/Qwen3.8-4B-gptq-int4"
+    assert (
+        _read_env_value(env, "CHAT_MODEL_PATH")
+        == "OpenTensorLab/Qwen3.8-4B-Distill-W4A16-AutoRound"
+    )
+    assert _read_env_value(env, "CHAT_MODEL") == "Qwen3.8-4B-Distill"
     assert _read_env_value(env, "CHAT_CONTEXT_SIZE") == "65536"
-    assert _read_env_value(env, "ARIA_VLLM_QUANT") == "gptq"
-    # Small-GPU advisory emitted when voice or docling CUDA is enabled.
-    assert small_gpu_warning(hw, voice_enabled=False) is not None
+    assert _read_env_value(env, "ARIA_VLLM_QUANT") == ""
+    # Small-GPU advisory emitted when CUDA docling is enabled.
+    assert small_gpu_warning(hw) is not None
 
 
 def test_small_gpu_warning_suppressed_at_threshold() -> None:
     # 12288 MB is the boundary; warn only below it.
-    assert small_gpu_warning(_hw(12288), voice_enabled=True) is None
-    assert small_gpu_warning(_hw(12287), voice_enabled=True) is not None
+    assert small_gpu_warning(_hw(12288)) is None
+    assert small_gpu_warning(_hw(12287)) is not None
 
 
 def test_small_gpu_warning_none_without_gpu() -> None:
-    assert small_gpu_warning(_hw(0), voice_enabled=False) is None
+    assert small_gpu_warning(_hw(0)) is None
 
 
 # ---------------------------------------------------------------------------
@@ -151,9 +151,7 @@ def test_rerun_preserves_user_chat_model_path(monkeypatch, tmp_path: Path) -> No
     env = _copy_template_env(tmp_path)
     monkeypatch.setenv("ARIA_HOME", str(tmp_path))
     # First run writes the tier default.
-    apply_mode_to_env(
-        env, CHAT_MODE_LOCAL, _hw(24576), FeatureChoices(vision=True, voice=True)
-    )
+    apply_mode_to_env(env, CHAT_MODE_LOCAL, _hw(24576), FeatureChoices(vision=True))
     # User customizes CHAT_MODEL_PATH by hand.
     from aria.helpers.dotenv import parse_dotenv, write_dotenv
 
@@ -162,7 +160,7 @@ def test_rerun_preserves_user_chat_model_path(monkeypatch, tmp_path: Path) -> No
     write_dotenv(env, values, raw)
     # Second run must NOT overwrite the user's value.
     changed = apply_mode_to_env(
-        env, CHAT_MODE_LOCAL, _hw(24576), FeatureChoices(vision=True, voice=True)
+        env, CHAT_MODE_LOCAL, _hw(24576), FeatureChoices(vision=True)
     )
     assert _read_env_value(env, "CHAT_MODEL_PATH") == "my-org/my-custom-model"
     assert "CHAT_MODEL_PATH" not in changed
@@ -179,25 +177,10 @@ def test_rerun_preserves_user_vision_choice(monkeypatch, tmp_path: Path) -> None
     write_dotenv(env, values, raw)
     # Re-run with a different stated choice must NOT overwrite the user's value.
     changed = apply_mode_to_env(
-        env, CHAT_MODE_LOCAL, _hw(24576), FeatureChoices(vision=True, voice=True)
+        env, CHAT_MODE_LOCAL, _hw(24576), FeatureChoices(vision=True)
     )
     assert _read_env_value(env, "ARIA_VLLM_VISION_ENABLED") == "false"
     assert "ARIA_VLLM_VISION_ENABLED" not in changed
-
-
-def test_rerun_preserves_user_voice_choice(monkeypatch, tmp_path: Path) -> None:
-    env = _copy_template_env(tmp_path)
-    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
-    from aria.helpers.dotenv import parse_dotenv, write_dotenv
-
-    values, raw = parse_dotenv(env)
-    values["ARIA_VOICE_ENABLED"] = "true"
-    write_dotenv(env, values, raw)
-    changed = apply_mode_to_env(
-        env, CHAT_MODE_LOCAL, _hw(24576), FeatureChoices(voice=False)
-    )
-    assert _read_env_value(env, "ARIA_VOICE_ENABLED") == "true"
-    assert "ARIA_VOICE_ENABLED" not in changed
 
 
 # ---------------------------------------------------------------------------

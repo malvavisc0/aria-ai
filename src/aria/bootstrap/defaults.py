@@ -20,7 +20,6 @@ _TIER_SCHEMA_KEYS = (
     "chat_model",
     "quant",
     "context_size",
-    "voice_allowed",
 )
 
 
@@ -33,14 +32,14 @@ class TierDefaults:
             when no GPU is present (remote required).
         quant: vLLM quantization flag (``"gptq"`` / ``"awq"``) or ``None``.
         context_size: Decided ``CHAT_CONTEXT_SIZE`` value, or ``None``.
-        voice_allowed: Whether voice should be offered at all. ``False`` for
-            the no-GPU tier (CPU voice is too slow — decided).
+        served_model: Optional explicit ``CHAT_MODEL`` name. When unset it is
+            derived from the repo id's last segment.
     """
 
     chat_model: str | None
     quant: str | None
     context_size: int | None
-    voice_allowed: bool
+    served_model: str | None = None
 
     @property
     def served_model_name(self) -> str | None:
@@ -49,11 +48,11 @@ class TierDefaults:
         ``CHAT_MODEL`` is the served-model name (``server/vllm.py`` passes
         it as ``served_model_name=Chat.model``) and is required by
         ``config/models.py``. Derived from the tier repo id's last segment
-        (e.g. ``Qwen3.8-4B-gptq-int4``) unless the user already set one.
+        (e.g. ``Qwen3.8-4B-Distill``) unless the tier sets an explicit name.
         """
         if not self.chat_model:
             return None
-        return self.chat_model.rsplit("/", 1)[-1]
+        return self.served_model or self.chat_model.rsplit("/", 1)[-1]
 
 
 def _validate_tier(entry: Any) -> None:
@@ -104,7 +103,7 @@ def _as_tier(tier: dict[str, Any]) -> TierDefaults:
         chat_model=tier["chat_model"],
         quant=tier["quant"],
         context_size=tier["context_size"],
-        voice_allowed=tier["voice_allowed"],
+        served_model=tier.get("served_model"),
     )
 
 

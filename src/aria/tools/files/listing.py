@@ -8,6 +8,7 @@ from loguru import logger
 from aria.tools import Reason
 from aria.tools.decorators import tool_function
 from aria.tools.files._internals import (
+    _default_dir,
     _secure_resolve_dir,
     _secure_resolve_path,
 )
@@ -172,7 +173,7 @@ def _normalize_list_params(
         False if recursive is None else recursive,
         3 if max_depth is None else max_depth,
         100 if max_results is None else max_results,
-        path or ".",
+        _default_dir(path),
     )
 
 
@@ -205,6 +206,14 @@ def list_files(
     path: str | None = ".",
 ) -> str:
     """List files/dirs with optional recursive tree view.
+
+    Args:
+        reason: Required. Brief explanation of why you are listing files.
+        pattern: Glob filter for names (default ``*``).
+        recursive: Return a directory tree instead of a flat list.
+        max_depth: Tree recursion depth (default 3).
+        max_results: Maximum entries in flat mode (default 100).
+        path: Absolute directory to list; ``"."`` means the workspace root.
 
     Returns:
         JSON with files (flat) or tree (recursive), plus count.

@@ -8,7 +8,7 @@ from aria.tools.search.webserp import web_search
 
 def _response_error(raw: str) -> str:
     payload = json.loads(raw)
-    return payload["error"]["message"]
+    return payload["data"]["error"]["message"]
 
 
 class TestWebSearch:

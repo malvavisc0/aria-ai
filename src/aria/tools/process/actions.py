@@ -11,7 +11,7 @@ from typing import cast
 from loguru import logger
 
 from aria.server.process_utils import is_process_running, stop_process_group
-from aria.tools import tool_response
+from aria.tools import err, tool_response
 from aria.tools.process import state
 from aria.tools.process.launch import (
     _build_process_env,
@@ -54,10 +54,12 @@ def _action_start(
     try:
         resolved_dir = _resolve_working_dir(working_dir)
     except (FileNotFoundError, NotADirectoryError) as exc:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": str(exc)},
+            code="invalid_working_dir",
+            message=str(exc),
+            how_to_fix="Pass an existing absolute directory as working_dir.",
         )
 
     proc_env = _build_process_env(env)
@@ -90,59 +92,69 @@ def _action_start(
             name, proc.pid, full_command, resolved_dir, use_shell, timeout, reason
         )
     except FileNotFoundError:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": f"Command not found: {command}"},
+            code="command_not_found",
+            message=f"Command not found: {command}",
+            how_to_fix="Check the command name or pass its full path.",
         )
     except Exception as exc:
-        return tool_response(
+        logger.exception(f"Failed to start process '{name}'")
+        return err(
             tool="process",
             reason=reason,
-            data={"error": f"Failed to start process: {exc}"},
+            code="start_failed",
+            message=f"Failed to start process: {exc}",
+            how_to_fix="Check the command, working_dir, and env, then retry.",
         )
 
 
 def _action_stop(reason: str, name: str | None) -> str:
     """Stop a running process (and its whole process group)."""
     if not name:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": "Missing required 'name' parameter."},
+            code="missing_name",
+            message="Missing required 'name' parameter.",
+            how_to_fix="Pass args.name with the process name.",
         )
 
     entries = _load_processes()
     entry = entries.get(name)
     if entry is None:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": f"Process '{name}' not found."},
+            code="process_not_found",
+            message=f"Process '{name}' not found.",
+            how_to_fix="Use 'list' to see known processes, or 'start' it.",
         )
 
     pid = entry.get("pid")
     if pid is None or not is_process_running(pid):
         # Already dead — clean up state
         _drop_entry(name, pid)
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": f"Process '{name}' is not running."},
+            code="not_running",
+            message=f"Process '{name}' is not running.",
+            how_to_fix="Start the process first, or use 'status' to check it.",
         )
 
     _cancel_timeout(name)
     if not stop_process_group(pid, timeout=5):
         if is_process_running(pid):
-            return tool_response(
+            return err(
                 tool="process",
                 reason=reason,
-                data={
-                    "error": (
-                        f"Process '{name}' (PID: {pid}) did not stop; "
-                        "it is still tracked — retry or signal it manually."
-                    ),
-                },
+                code="stop_failed",
+                message=(
+                    f"Process '{name}' (PID: {pid}) did not stop; it is still tracked."
+                ),
+                how_to_fix="Retry the stop, or send a signal manually.",
             )
 
     _drop_entry(name, pid)
@@ -180,19 +192,23 @@ def _drop_entry(name: str, pid: object) -> None:
 def _action_status(reason: str, name: str | None) -> str:
     """Get process status."""
     if not name:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": "Missing required 'name' parameter."},
+            code="missing_name",
+            message="Missing required 'name' parameter.",
+            how_to_fix="Pass args.name with the process name.",
         )
 
     entries = _load_processes()
     entry = entries.get(name)
     if entry is None:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": f"Process '{name}' not found."},
+            code="process_not_found",
+            message=f"Process '{name}' not found.",
+            how_to_fix="Use 'list' to see known processes, or 'start' it.",
         )
 
     pid = entry.get("pid")
@@ -220,19 +236,23 @@ def _action_logs(reason: str, name: str | None) -> str:
     invocations since output is written to disk.
     """
     if not name:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": "Missing required 'name' parameter."},
+            code="missing_name",
+            message="Missing required 'name' parameter.",
+            how_to_fix="Pass args.name with the process name.",
         )
 
     entries = _load_processes()
     entry = entries.get(name)
     if entry is None:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": f"Process '{name}' not found."},
+            code="process_not_found",
+            message=f"Process '{name}' not found.",
+            how_to_fix="Use 'list' to see known processes, or 'start' it.",
         )
 
     stdout = _read_log_tail(entry.get("stdout_log", ""))
@@ -289,19 +309,23 @@ def _action_restart(
 ) -> str:
     """Restart a process (stop then start with same or new config)."""
     if not name:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": "Missing required 'name' parameter."},
+            code="missing_name",
+            message="Missing required 'name' parameter.",
+            how_to_fix="Pass args.name with the process name.",
         )
 
     entries = _load_processes()
     entry = entries.get(name)
     if entry is None:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": f"Process '{name}' not found. Use 'start' instead."},
+            code="process_not_found",
+            message=f"Process '{name}' not found.",
+            how_to_fix="Use 'start' to create a new process.",
         )
 
     original_raw_command = entry.get("raw_command", entry.get("command", ""))
@@ -315,15 +339,15 @@ def _action_restart(
     if pid and is_process_running(pid):
         _cancel_timeout(name)
         if not stop_process_group(pid, timeout=5) and is_process_running(pid):
-            return tool_response(
+            return err(
                 tool="process",
                 reason=reason,
-                data={
-                    "error": (
-                        f"Process '{name}' (PID: {pid}) did not stop; "
-                        "not restarting on top of a live process."
-                    ),
-                },
+                code="stop_failed",
+                message=(
+                    f"Process '{name}' (PID: {pid}) did not stop; "
+                    "not restarting on top of a live process."
+                ),
+                how_to_fix="Retry the stop, or send a signal manually.",
             )
 
     _drop_entry(name, pid)
@@ -362,19 +386,20 @@ _SIGNAL_MAP = {
 def _action_signal(reason: str, name: str | None, signal_name: str | None) -> str:
     """Send a signal to a running process."""
     if not name:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": "Missing required 'name' parameter."},
+            code="missing_name",
+            message="Missing required 'name' parameter.",
+            how_to_fix="Pass args.name with the process name.",
         )
     if not signal_name:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={
-                "error": "Missing required 'signal_name' parameter. "
-                f"Valid: {', '.join(_SIGNAL_MAP.keys())}",
-            },
+            code="missing_parameter",
+            message="Missing required 'signal_name' parameter.",
+            how_to_fix=f"Valid signals: {', '.join(_SIGNAL_MAP.keys())}.",
         )
 
     sig_upper = signal_name.upper()
@@ -383,30 +408,33 @@ def _action_signal(reason: str, name: str | None, signal_name: str | None) -> st
 
     sig = _SIGNAL_MAP.get(sig_upper)
     if sig is None:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={
-                "error": f"Unknown signal '{signal_name}'. "
-                f"Valid: {', '.join(_SIGNAL_MAP.keys())}",
-            },
+            code="invalid_signal",
+            message=f"Unknown signal '{signal_name}'.",
+            how_to_fix=f"Valid signals: {', '.join(_SIGNAL_MAP.keys())}.",
         )
 
     entries = _load_processes()
     entry = entries.get(name)
     if entry is None:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": f"Process '{name}' not found."},
+            code="process_not_found",
+            message=f"Process '{name}' not found.",
+            how_to_fix="Use 'list' to see known processes, or 'start' it.",
         )
 
     pid = entry.get("pid")
     if pid is None or not is_process_running(pid):
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": f"Process '{name}' is not running."},
+            code="not_running",
+            message=f"Process '{name}' is not running.",
+            how_to_fix="Start the process first, or use 'status' to check it.",
         )
 
     try:
@@ -424,8 +452,10 @@ def _action_signal(reason: str, name: str | None, signal_name: str | None) -> st
             },
         )
     except OSError as exc:
-        return tool_response(
+        return err(
             tool="process",
             reason=reason,
-            data={"error": f"Failed to send signal: {exc}"},
+            code="signal_failed",
+            message=f"Failed to send signal: {exc}",
+            how_to_fix="Check the signal name and that the process is still running.",
         )

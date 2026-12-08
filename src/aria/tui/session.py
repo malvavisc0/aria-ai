@@ -27,13 +27,12 @@ _ROWS: tuple[tuple[str, str], ...] = (
     ("Documents", "PDF conversion"),
     ("Image OCR", "Image OCR"),
     ("Knowledge", "Knowledge hub"),
-    ("Voice", "Audio transcription"),
     ("Vision", "Vision"),
 )
 
 # Optional add-ons. When one is simply not installed its row reads "off"
 # (the tooltip carries the install command) instead of raising a warning.
-_OPTIONAL = {"Browser", "Image OCR", "Audio transcription"}
+_OPTIONAL = {"Browser", "Image OCR"}
 
 _OK = {Status.LOADED, Status.AVAILABLE, Status.ENABLED, Status.CONNECTED}
 _OFF = {Status.DISABLED, Status.NOT_CONFIGURED}
@@ -99,7 +98,6 @@ def tool_rows(groups: dict[str, list[Capability]]) -> list[Row]:
             "Browser",
             "PDF conversion",
             "Image OCR",
-            "Audio transcription",
         }
     rows.extend(
         _row(label, by_name[name])

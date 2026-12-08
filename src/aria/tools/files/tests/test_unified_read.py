@@ -188,7 +188,7 @@ class TestSearchFiles:
         data = json.loads(result)
 
         assert data["status"] == "error"
-        assert "Invalid mode" in data["error"]["message"]
+        assert "Invalid mode" in data["data"]["error"]["message"]
 
     def test_search_invalid_regex(self, sample_files):
         """Test error for invalid regex."""
@@ -201,7 +201,7 @@ class TestSearchFiles:
         data = json.loads(result)
 
         assert data["status"] == "error"
-        assert "Invalid regex" in data["error"]["message"]
+        assert "Invalid regex" in data["data"]["error"]["message"]
 
 
 class TestToolDocstrings:

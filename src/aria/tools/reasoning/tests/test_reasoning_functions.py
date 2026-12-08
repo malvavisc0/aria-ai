@@ -42,8 +42,8 @@ def test_start_reasoning(test_agent_id, test_db):
     assert result["status"] == "success"
     assert result["tool"] == "reasoning"
     assert result["reason"] == "Testing reason"
-    assert result["agent_id"] == test_agent_id
-    assert result["session_id"].startswith(f"{test_agent_id}_session_")
+    assert result["context"]["agent_id"] == test_agent_id
+    assert result["context"]["session_id"].startswith(f"{test_agent_id}_session_")
     assert result["data"]["action"] == "start"
 
     # Verify active session was created
@@ -88,7 +88,7 @@ def test_add_step_without_session(test_agent_id, test_db):
     )
 
     assert result["status"] == "error"
-    assert result["error"]["code"] == "NO_ACTIVE_SESSION"
+    assert result["data"]["error"]["code"] == "NO_ACTIVE_SESSION"
 
 
 def test_add_step_with_session(test_agent_id, test_db):
@@ -126,7 +126,7 @@ def test_add_reflection_without_session(test_agent_id, test_db):
     )
 
     assert result["status"] == "error"
-    assert result["error"]["code"] == "NO_ACTIVE_SESSION"
+    assert result["data"]["error"]["code"] == "NO_ACTIVE_SESSION"
 
 
 def test_add_reflection_with_session(test_agent_id, test_db):
@@ -156,7 +156,7 @@ def test_evaluate_without_session(test_agent_id, test_db):
         reasoning("Testing reason", action="evaluate", agent_id=test_agent_id)
     )
     assert result["status"] == "error"
-    assert result["error"]["code"] == "NO_ACTIVE_SESSION"
+    assert result["data"]["error"]["code"] == "NO_ACTIVE_SESSION"
 
 
 def test_evaluate_with_session(test_agent_id, test_db):
@@ -187,7 +187,7 @@ def test_summary_without_session(test_agent_id, test_db):
         reasoning("Testing reason", action="summary", agent_id=test_agent_id)
     )
     assert result["status"] == "error"
-    assert result["error"]["code"] == "NO_ACTIVE_SESSION"
+    assert result["data"]["error"]["code"] == "NO_ACTIVE_SESSION"
 
 
 def test_summary_with_session(test_agent_id, test_db):
@@ -227,14 +227,14 @@ def test_end_reasoning(test_agent_id, test_db):
         reasoning("Testing reason", action="summary", agent_id=test_agent_id)
     )
     assert result["status"] == "error"
-    assert result["error"]["code"] == "NO_ACTIVE_SESSION"
+    assert result["data"]["error"]["code"] == "NO_ACTIVE_SESSION"
 
 
 def test_end_nonexistent_session(test_agent_id, test_db):
     """Test ending when no active session exists."""
     result = _result(reasoning("Testing reason", action="end", agent_id=test_agent_id))
     assert result["status"] == "error"
-    assert result["error"]["code"] == "NO_ACTIVE_SESSION"
+    assert result["data"]["error"]["code"] == "NO_ACTIVE_SESSION"
 
 
 def test_full_workflow(test_agent_id, test_db):
@@ -329,7 +329,7 @@ def test_multi_agent_isolation(test_db):
     # Agent 1's session should be gone
     result = _result(reasoning("Testing reason", action="summary", agent_id=agent_1))
     assert result["status"] == "error"
-    assert result["error"]["code"] == "NO_ACTIVE_SESSION"
+    assert result["data"]["error"]["code"] == "NO_ACTIVE_SESSION"
 
     # Clean up remaining session
     reasoning("Testing reason", action="end", agent_id=agent_2)
@@ -424,7 +424,7 @@ def test_invalid_action(test_agent_id, test_db):
         reasoning("Testing reason", action="invalid", agent_id=test_agent_id)
     )
     assert result["status"] == "error"
-    assert result["error"]["code"] == "INVALID_ACTION"
+    assert result["data"]["error"]["code"] == "INVALID_ACTION"
 
 
 def test_add_step_with_invalid_cognitive_mode_defaults(test_agent_id, test_db):

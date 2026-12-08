@@ -37,13 +37,17 @@ def with_runner_error_handling(operation_name: str) -> Callable:
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         def wrapper(*args, **kwargs) -> str:
-            # Get reason from first argument (if available)
-            reason = ""
-            if args:
-                reason = args[0] if isinstance(args[0], str) else ""
+            # The ax dispatcher invokes tools with keyword arguments only;
+            # keep the positional fallback for direct calls and tests.
+            reason = kwargs.get("reason") or (
+                args[0] if args and isinstance(args[0], str) else ""
+            )
 
-            # Get identifier (code snippet or filename) - usually second arg
-            identifier = args[1] if len(args) > 1 else "unknown"
+            identifier = kwargs.get("file") or kwargs.get("code") or ""
+            if not identifier and len(args) > 1 and isinstance(args[1], str):
+                identifier = args[1]
+            if not identifier:
+                identifier = "unknown"
             if isinstance(identifier, str) and len(identifier) > 50:
                 identifier = identifier[:47] + "..."
 

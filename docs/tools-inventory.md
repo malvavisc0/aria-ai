@@ -1,6 +1,6 @@
 # Aria Tools Inventory
 
-A comprehensive guide to all tools available in the `src/aria/tools` package. Each tool returns JSON-formatted responses. Tools are organized into **categories** managed by a centralized registry, plus a unified `ax` dispatcher that routes to domain tools (web, memory, knowledge, finance, IMDb, HTTP, dev, processes, documents, voice, mcp).
+A comprehensive guide to all tools available in the `src/aria/tools` package. Each tool returns JSON-formatted responses. Tools are organized into **categories** managed by a centralized registry, plus a unified `ax` dispatcher that routes to domain tools (web, memory, knowledge, research, finance, IMDb, HTTP, dev, processes, documents, mcp).
 
 ## Docstring Convention
 
@@ -146,7 +146,7 @@ The chat agent loads exactly eight tools from three categories:
 
 `ALL_CATEGORIES` = `[CORE_LITE, FILES_LITE, AX]`.
 
-> Domain tools (web, knowledge, finance, IMDb, HTTP, dev, processes, documents, voice, mcp) are **not** separate categories — they are all routed through the single `ax` dispatcher.
+> Domain tools (web, knowledge, research, finance, IMDb, HTTP, dev, processes, documents, mcp) are **not** separate categories — they are all routed through the single `ax` dispatcher.
 
 ### API
 
@@ -353,7 +353,7 @@ Movie/TV information via the `imdbinfo` package. Returns curated field subsets.
 
 Search titles. `title_type`: `movie`, `series`, `episode`, `short`, `tv_movie`, `video`.
 
-**Returns:** `titles[{imdbId, title, year, kind, rating}]`, `names[{imdbId, name, job}]`.
+**Returns:** `titles[{imdb_id, title, year, kind, rating}]`, `names[{imdb_id, name, job}]`.
 
 ### `get_movie_details(reason, imdb_id)`
 
@@ -442,14 +442,30 @@ ax(reason="Search memory", family="memory", command="search", args={"query": "Py
 
 A separate, optional subsystem that indexes a configured documents directory
 into the vector store for grounded answers. It is **not** the key-value
-memory store. Only two commands:
+memory store. Three commands:
 
 | Command | Description |
 |---------|-------------|
 | `status` | Report indexing state (counts, indexed/skipped files) |
+| `search` | Retrieve chunks for a query (agent-autonomous grounding) |
 | `reindex` | Re-scan the configured directory and index new/changed documents |
 
 The background reindex also runs automatically at startup when enabled.
+Reranking uses an in-process FastEmbed ONNX cross-encoder on CPU (no server or
+VRAM); it is enabled by default and can be disabled with
+`ARIA_KNOWLEDGE_RERANK_ENABLED=false`.
+`ARIA_KNOWLEDGE_WATCH=true` polls for changed files.
+
+### Research tools (`ax research`)
+
+| Command | Description |
+|---------|-------------|
+| `run` | Plan sub-questions, search web + academic + knowledge, fetch open-access full text when available, extract claim/quote evidence, verify quotes, audit cited sentences, measure sub-question coverage, and write a cited report + evidence JSON to `workspace/reports/` |
+| `schedule_add` | Create a recurring brief (name, question, interval_minutes) |
+| `schedule_list` | List schedules and their last report path |
+| `schedule_remove` / `schedule_pause` / `schedule_resume` | Manage schedules |
+
+Scheduled briefs run while the API server or an interactive TUI/REPL is running.
 
 ---
 
@@ -743,9 +759,10 @@ Unified dispatcher that routes `family`/`command` pairs to native Python functio
 
 | Family | Commands | Description |
 |--------|----------|-------------|
-| `web` | `search`, `fetch`, `visit`, `click`, `close`, `weather`, `youtube` | Web search, page visiting, content download, weather, YouTube transcripts |
+| `web` | `search`, `academic`, `fetch`, `visit`, `click`, `close`, `weather`, `youtube` | Web/scholarly search, page visiting, content download, weather, YouTube transcripts |
 | `memory` | `store`, `recall`, `search`, `list`, `update`, `delete` | Persistent key-value memory across sessions (SQLite-backed) |
-| `knowledge` | `status`, `reindex` | Knowledge hub document indexing (requires `ARIA_KNOWLEDGE_ENABLED`) |
+| `knowledge` | `status`, `search`, `reindex` | Knowledge hub retrieval/indexing (requires `ARIA_KNOWLEDGE_ENABLED`) |
+| `research` | `run`, `schedule_add`, `schedule_list`, `schedule_remove`, `schedule_pause`, `schedule_resume` | Deep research reports and recurring briefs |
 | `finance` | `stock`, `company`, `news` | Stock/crypto prices, company fundamentals, ticker news |
 | `imdb` | `search`, `movie`, `person`, `filmography`, `episodes`, `reviews`, `trivia` | Movies, shows, people via IMDb |
 | `http` | `request` | REST API calls (GET/POST/PUT/DELETE/PATCH). Responses persisted to disk |
@@ -753,7 +770,6 @@ Unified dispatcher that routes `family`/`command` pairs to native Python functio
 | `processes` | `start`, `stop`, `status`, `logs`, `list`, `restart`, `signal` | Manage background processes (dev servers, build watchers, pipelines) |
 | `documents` | `convert`, `extract`, `status` | Convert office/PDF/HTML to markdown; OCR images to text; check the Granite-Docling converter |
 | `check` | `extras` | Discover additional CLI tools available in the virtual environment |
-| `voice` | `transcribe` | Transcribe local audio files to text via the whisper server that starts with the Aria session (requires voice enabled and installed) |
 | `mcp` | `list`, `call` | Discover and invoke Model Context Protocol servers |
 | `help` | *(any)*, `lookup` | List families/commands; `lookup` fetches a family's detailed reference |
 

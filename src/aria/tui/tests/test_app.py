@@ -822,7 +822,6 @@ async def test_session_panel_shows_model_context_tools_and_attention(
                 Capability("Office and HTML", Status.AVAILABLE, "MarkItDown."),
                 Capability("PDF conversion", Status.AVAILABLE, "MarkItDown."),
                 Capability("Image OCR", Status.AVAILABLE, "Granite-Docling."),
-                Capability("Audio transcription", Status.DISABLED, "Voice is off."),
             ],
             "MCP integrations": [
                 Capability("github", Status.NOT_CHECKED, "Checked on the first turn.")
@@ -839,7 +838,7 @@ async def test_session_panel_shows_model_context_tools_and_attention(
         text = "\n".join(rows)
         assert "◈ 64k/128k  █████░░░░░ 50%" in text
         assert "▲ Browser" in text and "not running" in text
-        assert "Web search" not in text and "Voice" not in text
+        assert "Web search" not in text
         assert not list(app.query(".session-more"))
         masthead = str(app.query_one("#model", Button).label)
         assert "qwen-test" in masthead and "▲ 1 fix" in masthead
@@ -1549,3 +1548,28 @@ async def test_rename_rejects_empty_title() -> None:
         await pilot.press("escape")
         await pilot.pause()
         assert app.screen is app._notebook
+
+
+async def test_memory_screen_lists_and_deletes_entries(test_tools_db) -> None:
+    from aria.tools.memory.database import get_database
+    from aria.tui.memory import MemoryScreen
+
+    get_database().store(
+        "memory-entry-1",
+        "aria",
+        "preference:citation-style",
+        "Prefers APA citations.",
+        ["auto"],
+    )
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("f4")
+        await pilot.pause()
+        assert isinstance(app.screen, MemoryScreen)
+        options = app.screen.query_one("#knowledge-list", OptionList)
+        assert options.option_count == 1
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not isinstance(app.screen, MemoryScreen)

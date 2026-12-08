@@ -92,7 +92,7 @@ class TestGetFileFromURL:
         assert "tool" in data
         assert "reason" in data
         assert "timestamp" in data
-        assert "error" in data
+        assert "error" in data["data"]
 
     @patch("aria.tools.search._download_internals.httpx.Client")
     def test_download_with_different_formats(self, mock_client):

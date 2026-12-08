@@ -28,7 +28,6 @@ from aria.preflight.checks_basic import (
     _check_env_vars,
     _check_lightpanda,
     _check_vision,
-    _check_voice,
 )
 from aria.preflight.checks_hardware import (
     _check_kv_cache_memory,
@@ -62,8 +61,6 @@ def run_preflight_checks() -> PreflightResult:
         3. vLLM is installed
         4. Lightpanda is installed
         5. Docling worker is installed
-        6. Voice components (whisper.cpp STT + kokoro TTS) are installed
-           (skipped when ARIA_VOICE_ENABLED=false)
         7. Vision (image upload) state — informational, never blocks
         8. Chat model is configured and downloaded
         9. Embeddings model is configured and downloaded
@@ -83,7 +80,6 @@ def run_preflight_checks() -> PreflightResult:
     _check_binaries(checks)
     _check_lightpanda(checks)
     _check_docling(checks)
-    _check_voice(checks)
     _check_vision(checks)
     _check_models(checks)
     _check_token_limit(checks)

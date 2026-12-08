@@ -23,4 +23,4 @@ def _response_data(raw: str) -> dict:
 
 
 def _response_error(raw: str) -> str:
-    return json.loads(raw)["error"]["message"]
+    return json.loads(raw)["data"]["error"]["message"]
