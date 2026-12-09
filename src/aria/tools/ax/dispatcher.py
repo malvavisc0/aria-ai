@@ -7,12 +7,12 @@ dispatch. Same structured JSON responses, zero subprocess overhead.
 import inspect
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 from loguru import logger
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 from aria.tools import Reason, tool_response
 from aria.tools.ax.exceptions import AxDispatchError
@@ -24,18 +24,7 @@ from aria.tools.ax.target_factories import (
     _documents_extract,
     _documents_status,
     _download,
-    _extras,
-    _finance_company,
-    _finance_news,
-    _finance_stock,
     _http_request,
-    _imdb_episodes,
-    _imdb_filmography,
-    _imdb_movie,
-    _imdb_person,
-    _imdb_reviews,
-    _imdb_search,
-    _imdb_trivia,
     _knowledge_reindex,
     _knowledge_search,
     _knowledge_status,
@@ -49,7 +38,6 @@ from aria.tools.ax.target_factories import (
     _research_schedule_remove,
     _research_schedule_resume,
     _visit_url,
-    _weather,
     _web_search,
     _youtube,
 )
@@ -61,43 +49,129 @@ from aria.tools.decorators import log_tool_call
 # of the commands used most often are listed right where the call is made.
 # ---------------------------------------------------------------------------
 
-AX_DESCRIPTION = """\
-Run a domain command: ax(family, command, args). Most-used calls:
-- web search {query, max_results?} | academic {query, sources?, max_results?} (arXiv/PubMed/Semantic Scholar) | fetch {url} (static page or file) | visit {url} (JS-rendered page) | click {selector} | close | weather {location} | youtube {url}
-- documents convert {file_name} (PDF/Office/HTML to markdown) | extract {file_name} (text from PDF/Office/image) | status
-- knowledge status | search {query, top_k?} | reindex {force?}
-- research run {question, max_sources?, depth?} (deep research → cited report) | schedule_add {name, question, interval_minutes?} | schedule_list | schedule_remove {schedule_id} | schedule_pause {schedule_id} | schedule_resume {schedule_id}
-- memory store {key, value, tags?} | recall {key} | search {query} | list {tags?} | update {entry_id, value} | delete {entry_id}
-- processes start {name, command, use_shell?, working_dir?, timeout?} | status {name} | logs {name} | stop {name} | list | restart {name} | signal {name, signal_name}
-- dev run {code} or {file} (sandboxed Python)
-- http request {method, url, headers?, body?}
-- finance stock {ticker} | company {ticker} | news {ticker}
-- imdb search {query} | movie {imdb_id} | person {person_id} | filmography {person_id} | episodes {imdb_id} | reviews {imdb_id} | trivia {imdb_id}
-- mcp list {server?} | call {server, tool, arguments}
-- check extras
-Details for any family: family='help', command='lookup', args={'topic': '<family>'}."""
+_FAMILY_LINES: dict[str, str] = {
+    "web": (
+        "search {query, max_results?} | fetch {url} | "
+        "academic {query, sources?, max_results?} | "
+        "visit {url} | click {selector} | close | youtube {url}"
+    ),
+    "documents": (
+        "convert {file_name} (PDF/Office to markdown) | "
+        "extract {file_name} (image or scan to text) | status"
+    ),
+    "memory": (
+        "store {key, value, tags?} | recall {key} | search {query} | list {tags?} | "
+        "update {entry_id, value} | delete {entry_id}"
+    ),
+    "processes": (
+        "start {name, command, use_shell?, working_dir?, timeout?} | status {name} | "
+        "logs {name} | stop {name} | list | restart {name} | signal {name, signal_name}"
+    ),
+    "research": (
+        "run {question, max_sources?, depth?} (deep research to cited report) | "
+        "schedule_* (args via help)"
+    ),
+    "dev": "run {code} (sandboxed Python)",
+    "http": "request {method, url, headers?, body?}",
+    "knowledge": "status | search {query, top_k?} | reindex",
+    "mcp": "list {server?} | call {server, tool, arguments}",
+}
+
+_DESC_ORDER = (
+    "web",
+    "documents",
+    "memory",
+    "processes",
+    "research",
+    "dev",
+    "http",
+    "knowledge",
+    "mcp",
+)
+
+_DESC_HEADER = "Run one domain command: ax(family, command, args). Common calls:"
+_DESC_FOOTER = (
+    "Any family in detail: family='help', command='lookup', args={'topic': '<family>'}."
+)
 
 
-class AxSchema(BaseModel):
-    """Schema exposed to the LLM for the ax dispatcher."""
+def enabled_families() -> tuple[str, ...]:
+    """Return the families to advertise right now.
 
-    reason: str = Field(
-        description="Required. Brief explanation of why you are calling this."
-    )
-    family: str = Field(
-        description=(
-            "Tool family: web, documents, knowledge, research, memory, processes, dev, "
-            "http, finance, imdb, mcp, check."
-        )
-    )
-    command: str = Field(
-        description="Command within the family, e.g. 'search' for family 'web'."
-    )
-    args: dict[str, Any] | None = Field(
-        default=None,
-        description=(
-            "Arguments for the command as a JSON object (no 'reason'), "
-            'e.g. {"query": "solid-state battery 2026"}.'
+    ``knowledge`` is hidden while the knowledge hub is disabled and ``mcp``
+    is hidden while no MCP servers are configured. Dispatch still routes
+    both if the model calls them anyway — the list only shapes what the
+    model sees.
+    """
+    from aria.config.api import KnowledgeHub
+    from aria.core.mcp import load_servers
+
+    hidden: set[str] = set()
+    if not KnowledgeHub.enabled:
+        hidden.add("knowledge")
+    if not load_servers():
+        hidden.add("mcp")
+    return tuple(name for name in sorted(_DISPATCH) if name not in hidden)
+
+
+def build_ax_description(families: Collection[str] | None = None) -> str:
+    """Build the model-facing ``ax`` description for *families*.
+
+    Defaults to :func:`enabled_families`; pass an explicit collection to
+    describe every registered family (tests, tooling).
+    """
+    names = tuple(families) if families is not None else enabled_families()
+    available = set(names)
+    wanted = [name for name in _DESC_ORDER if name in available]
+    lines = [_DESC_HEADER]
+    lines.extend(f"- {name} {_FAMILY_LINES[name]}" for name in wanted)
+    lines.append(_DESC_FOOTER)
+    return "\n".join(lines)
+
+
+def build_ax_schema(families: Collection[str] | None = None) -> type[BaseModel]:
+    """Build the model-facing ``ax`` schema with ``family`` as an enum.
+
+    The enum lists *families* plus the ``help`` pseudo-family so a small
+    model cannot invent a family name; unknown values that still reach
+    dispatch produce a structured ``unknown_family`` error.
+    """
+    names = tuple(families) if families is not None else enabled_families()
+    family_values = tuple(sorted({*names, "help"}))
+    # Literal must be built at runtime from the enabled family set; cast
+    # keeps the dynamic annotation acceptable to create_model.
+    family_type = cast(type, Literal[family_values])
+
+    return create_model(
+        "AxSchema",
+        __doc__="Schema exposed to the LLM for the ax dispatcher.",
+        reason=(
+            str,
+            Field(
+                description="Required. Brief explanation of why you are calling this."
+            ),
+        ),
+        family=(
+            family_type,
+            Field(description="Required. Tool family — one of the listed names."),
+        ),
+        command=(
+            str,
+            Field(
+                description=(
+                    "Command within the family, e.g. 'search' for family 'web'."
+                )
+            ),
+        ),
+        args=(
+            dict[str, Any] | None,
+            Field(
+                default=None,
+                description=(
+                    "Arguments for the command as a JSON object (no 'reason'), "
+                    'e.g. {"query": "solid-state battery 2026"}.'
+                ),
+            ),
         ),
     )
 
@@ -169,7 +243,6 @@ _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
         "visit": (_visit_url, False),
         "click": (_browser_click, False),
         "close": (_browser_close, False),
-        "weather": (_weather, False),
         "youtube": (_youtube, False),
     },
     "memory": {
@@ -193,20 +266,6 @@ _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
         "schedule_pause": (_research_schedule_pause, False),
         "schedule_resume": (_research_schedule_resume, False),
     },
-    "finance": {
-        "stock": (_finance_stock, False),
-        "company": (_finance_company, False),
-        "news": (_finance_news, False),
-    },
-    "imdb": {
-        "search": (_imdb_search, False),
-        "movie": (_imdb_movie, False),
-        "person": (_imdb_person, False),
-        "filmography": (_imdb_filmography, False),
-        "episodes": (_imdb_episodes, False),
-        "reviews": (_imdb_reviews, False),
-        "trivia": (_imdb_trivia, False),
-    },
     "http": {
         "request": (_http_request, False),
     },
@@ -226,9 +285,6 @@ _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
         "convert": (_documents_convert, True),
         "extract": (_documents_extract, True),
         "status": (_documents_status, True),
-    },
-    "check": {
-        "extras": (_extras, False),
     },
     "mcp": {
         "list": (_mcp_list, False),
@@ -593,8 +649,8 @@ async def ax(
 ) -> str:
     """Dispatch to a domain tool family with structured I/O.
 
-    The model-facing description is :data:`AX_DESCRIPTION`; this docstring
-    is for developers.
+    The model-facing description is built by :func:`build_ax_description`;
+    this docstring is for developers.
 
     Returns:
         Structured JSON response from the target function.

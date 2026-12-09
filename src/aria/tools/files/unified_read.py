@@ -1,18 +1,16 @@
 """Unified file read operations.
 
-This module provides 3 unified read tools:
+This module provides 2 unified read tools:
 - read_file: Merges read_full_file + read_file_chunk
-- list_files: Merges list_files + get_directory_tree
-- search_files: Merges search_files_by_name + search_in_files
+- search_files: Find files by name, search contents, or show a folder tree
 """
 
 from pydantic import BaseModel, Field
 
-from aria.tools.files.listing import list_files
 from aria.tools.files.read_ops import read_file
 from aria.tools.files.search_ops import search_files
 
-__all__ = ["list_files", "read_file", "search_files"]
+__all__ = ["read_file", "search_files"]
 
 
 class ReadFileSchema(BaseModel):
@@ -43,40 +41,6 @@ class ReadFileSchema(BaseModel):
     )
 
 
-class ListFilesSchema(BaseModel):
-    """Schema exposed to the LLM for list_files."""
-
-    reason: str = Field(
-        description="Required. Brief explanation of why you are listing files."
-    )
-    pattern: str | None = Field(
-        default="*",
-        description="Glob filter pattern (default: '*'). E.g. '*.py', '*.txt'.",
-    )
-    recursive: bool | None = Field(
-        default=False,
-        description=(
-            "If true, returns a directory tree structure "
-            "instead of a flat list (default: false)."
-        ),
-    )
-    max_depth: int | None = Field(
-        default=3,
-        description="Maximum recursion depth for tree view (default: 3).",
-    )
-    max_results: int | None = Field(
-        default=100,
-        description="Maximum files to return in flat list mode (default: 100).",
-    )
-    path: str | None = Field(
-        default=".",
-        description=(
-            "Absolute directory path to list "
-            "(e.g. /home/user/project). Default: current workspace."
-        ),
-    )
-
-
 class SearchFilesSchema(BaseModel):
     """Schema exposed to the LLM for search_files."""
 
@@ -84,16 +48,17 @@ class SearchFilesSchema(BaseModel):
         description="Required. Brief explanation of why you are searching files."
     )
     pattern: str = Field(
+        default="",
         description=(
-            "Regex pattern to match against filenames or file content "
-            "depending on mode."
-        )
+            "Regex on file names (mode='name') or file contents (mode='content'). "
+            "Empty in name mode lists every file. Ignored in tree mode."
+        ),
     )
     mode: str | None = Field(
         default="name",
         description=(
-            "'name' to match against filenames, 'content' to search inside "
-            "file contents (default: 'name')."
+            "'name' = match file names, 'content' = search inside files, "
+            "'tree' = show the folder structure (default: 'name')."
         ),
     )
     file_pattern: str | None = Field(
@@ -107,6 +72,10 @@ class SearchFilesSchema(BaseModel):
     max_results: int | None = Field(
         default=500,
         description="Maximum matches to return (default: 500).",
+    )
+    max_depth: int | None = Field(
+        default=3,
+        description="Folder depth for tree mode (default: 3).",
     )
     context_lines: int | None = Field(
         default=2,

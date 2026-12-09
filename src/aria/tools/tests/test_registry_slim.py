@@ -10,17 +10,16 @@ from aria.tools.registry import (
 
 
 class TestCategories:
-    def test_core_lite_loads_reasoning_and_shell(self):
+    def test_core_lite_loads_shell(self):
         names = {t.metadata.name for t in get_tools([CORE_LITE])}
-        assert names == {"reasoning", "shell"}
+        assert names == {"shell"}
 
-    def test_files_lite_loads_five_file_tools(self):
+    def test_files_lite_loads_four_file_tools(self):
         names = {t.metadata.name for t in get_tools([FILES_LITE])}
         assert names == {
             "read_file",
             "write_file",
             "edit_file",
-            "list_files",
             "search_files",
         }
 
@@ -31,10 +30,20 @@ class TestCategories:
 class TestAllCategories:
     def test_none_loads_every_category_once(self):
         names = [t.metadata.name for t in get_tools(None)]
-        assert len(names) == len(set(names)) == 8
+        assert len(names) == len(set(names)) == 6
 
     def test_all_categories_defined(self):
         assert ALL_CATEGORIES == [CORE_LITE, FILES_LITE, AX]
 
     def test_unknown_category_is_skipped(self):
         assert get_tools(["nope"]) == []
+
+    def test_duplicate_categories_load_each_tool_once(self):
+        names = [t.metadata.name for t in get_tools([CORE_LITE, CORE_LITE, FILES_LITE])]
+        assert names == [
+            "shell",
+            "read_file",
+            "write_file",
+            "edit_file",
+            "search_files",
+        ]

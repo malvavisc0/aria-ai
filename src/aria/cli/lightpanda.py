@@ -10,7 +10,7 @@ Commands:
 
 Example:
     ```bash
-    # Download latest Lightpanda nightly release
+    # Download the pinned Lightpanda release
     aria lightpanda download
 
     # Check installation status
@@ -44,7 +44,7 @@ def download_command(
     ] = Lightpanda.get_bin_path(),
     version: Annotated[
         str | None,
-        typer.Option(help="Specific version tag to install (default: nightly)"),
+        typer.Option(help="Specific version tag to install (default: from config)"),
     ] = None,
 ):
     """Download Lightpanda binary from GitHub releases.
@@ -55,11 +55,11 @@ def download_command(
 
     Args:
         bin_dir: Target directory for the binary (default from config)
-        version: Specific release tag to download (default: nightly)
+        version: Specific release tag to download (default: from config)
 
     Example:
         ```bash
-        # Download nightly to default location
+        # Download to the default location
         aria lightpanda download
 
         # Download to custom directory

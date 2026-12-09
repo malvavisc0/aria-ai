@@ -67,12 +67,6 @@ def _research_schedule_resume():
     return research_schedule_resume
 
 
-def _weather():
-    from aria.tools.search.weather import get_current_weather
-
-    return get_current_weather
-
-
 def _youtube():
     from aria.tools.search.youtube import get_youtube_video_transcription
 
@@ -109,66 +103,6 @@ def _knowledge_reindex():
     return knowledge_reindex
 
 
-def _finance_stock():
-    from aria.tools.search.finance import fetch_current_stock_price
-
-    return fetch_current_stock_price
-
-
-def _finance_company():
-    from aria.tools.search.finance import fetch_company_information
-
-    return fetch_company_information
-
-
-def _finance_news():
-    from aria.tools.search.finance import fetch_ticker_news
-
-    return fetch_ticker_news
-
-
-def _imdb_search():
-    from aria.tools.imdb.functions import search_imdb_titles
-
-    return search_imdb_titles
-
-
-def _imdb_movie():
-    from aria.tools.imdb.functions import get_movie_details
-
-    return get_movie_details
-
-
-def _imdb_person():
-    from aria.tools.imdb.functions import get_person_details
-
-    return get_person_details
-
-
-def _imdb_filmography():
-    from aria.tools.imdb.functions import get_person_filmography
-
-    return get_person_filmography
-
-
-def _imdb_episodes():
-    from aria.tools.imdb.functions import get_all_series_episodes
-
-    return get_all_series_episodes
-
-
-def _imdb_reviews():
-    from aria.tools.imdb.functions import get_movie_reviews
-
-    return get_movie_reviews
-
-
-def _imdb_trivia():
-    from aria.tools.imdb.functions import get_movie_trivia
-
-    return get_movie_trivia
-
-
 def _http_request():
     from aria.tools.http.functions import http_request
 
@@ -185,12 +119,6 @@ def _process():
     from aria.tools.process.functions import process
 
     return process
-
-
-def _extras():
-    from aria.cli.extras import get_venv_extras_json
-
-    return get_venv_extras_json
 
 
 def _documents_convert():

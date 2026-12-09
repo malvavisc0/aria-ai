@@ -27,10 +27,7 @@ graph TD
 
     %% Local Execution Flow
     Budget_Check -- No --> LoopStart[Initiate Execution Loop]
-    LoopStart --> ReasonCheck{>2 viable approaches\nOR non-obvious failure\nOR synthesis needed?}
-    
-    ReasonCheck -- Yes --> CallReasoning[Invoke 'reasoning' tool] --> ToolSelect
-    ReasonCheck -- No --> ToolSelect[Select Tool: Prefer ax over shell]
+    LoopStart --> ToolSelect[Select Tool: Prefer ax over shell]
 
     %% Confirmation Gate for Sensitive Actions
     ToolSelect --> ConfirmCheck{Install / Side-effect code\n/ Sudo / Change user files?}
@@ -92,7 +89,6 @@ graph TD
 | Node | Description | Source |
 |------|-------------|--------|
 | **Initiate Execution Loop** | Begin the tool-use cycle. | — |
-| **Reasoning tool decision** | Use `reasoning` when there are >2 viable approaches, a non-obvious failure, or multi-source synthesis is needed. Skip for straightforward tasks. | `base/tools.md` — Family guidance |
 | **Select Tool: Prefer ax over shell** | Always prefer `ax` when it can do the job. Every tool call must include a `reason`. | `base/tools.md` — Tool Priority |
 
 ### 5. Confirmation Gate

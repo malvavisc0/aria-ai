@@ -1,6 +1,6 @@
 """Per-turn execution identity for user-scoped tool state.
 
-Tools that persist per-agent state (memory, reasoning sessions) read the
+Tools that persist per-agent state (memory) read the
 identity of the user running the current turn from this module instead of
 sharing one global agent namespace across all API users. The engine enters
 the user around each turn via :func:`set_current_user`.

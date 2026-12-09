@@ -8,24 +8,6 @@ import inspect
 from aria.tools import tool_success_response
 
 
-class TestReasoningPackageContract:
-    """Verify reasoning package exports match their implementations."""
-
-    def test_reasoning_has_no_conclusion_parameter(self):
-        """Issue #12: reasoning should NOT have a 'conclusion' parameter.
-
-        Previous docs incorrectly documented a 'conclusion' argument.
-        """
-        from aria.tools.reasoning import reasoning
-
-        sig = inspect.signature(reasoning)
-        params = list(sig.parameters.keys())
-        assert "conclusion" not in params, (
-            "reasoning should not have a 'conclusion' parameter. "
-            "This was a documentation bug."
-        )
-
-
 class TestToolSuccessResponseContract:
     """Verify tool_success_response handles reason correctly."""
 

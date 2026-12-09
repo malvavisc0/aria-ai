@@ -28,10 +28,13 @@ BASE_DIR = INSTRUCTIONS_DIR / "base"
 _PLACEHOLDER_RE = re.compile(r"\{\{[^}]+\}\}")
 
 # Resident-only (identity + base sections, no runtime extras) word-count
-# budgets = post-cleanup baseline + 15% headroom. Measured on resident
-# content only so the guardrail tracks markdown bloat, not environment-
-# dependent extras (managed binaries / venv table).
-ARIA_BUDGET_WORDS = 1646  # resident baseline 1585 (research section, workers removed)
+# budgets = post-cleanup baseline + ~4% headroom (same strictness as the
+# previous cap). Measured on resident content only so the guardrail tracks
+# markdown bloat, not environment-dependent extras (managed binaries / venv
+# table).
+ARIA_BUDGET_WORDS = (
+    1475  # resident baseline 1416 (family removals + capability map dedup)
+)
 PROMPT_ENHANCER_BUDGET_WORDS = 627  # resident baseline 545 (capability table refresh)
 
 # A paragraph in an agent md that is >40% token-overlap (Jaccard) with a

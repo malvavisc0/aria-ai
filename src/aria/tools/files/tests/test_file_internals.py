@@ -5,6 +5,7 @@ This module tests internal helper functions for file operations.
 """
 
 import json
+import re
 import tempfile
 from pathlib import Path
 from typing import cast
@@ -23,9 +24,9 @@ from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 from aria.tools.files.listing import (
     _build_directory_tree,
     _count_tree_items,
-    _flat_listing,
 )
 from aria.tools.files.read_ops import _count_lines_efficiently, _read_lines_streaming
+from aria.tools.files.search_ops import _search_names
 from aria.tools.files.write_operations import (
     _atomic_write,
     _modify_lines_streaming,
@@ -554,22 +555,22 @@ class TestCountTreeItems:
         assert dirs == 2  # root dir + subdir
 
 
-class TestFlatListing:
-    """Test suite for _flat_listing truncation semantics."""
+class TestSearchNameTruncation:
+    """Truncation semantics for _search_names (shared by search_files)."""
 
     def test_exact_cap_reports_truncated(self):
         """A sixth match beyond a cap of five must be reported as truncated.
 
-        Breaking exactly at the cap leaves file_matches == len(files),
-        which used to report truncated=False for a partially-returned
-        listing.
+        Breaking exactly at the cap leaves matches == the cap, which used
+        to report truncated=False for a partially-returned listing.
         """
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             for i in range(6):
                 (root / f"f{i}.txt").write_text("x")
-            files, truncated = _flat_listing(root, "*.txt", False, 5)
-            assert len(files) == 5
+            regex = re.compile(r"\.txt$")
+            matches, truncated = _search_names(root, regex, False, 5)
+            assert len(matches) == 5
             assert truncated is True
 
     def test_below_cap_reports_not_truncated(self):
@@ -577,15 +578,17 @@ class TestFlatListing:
             root = Path(tmpdir)
             for i in range(3):
                 (root / f"f{i}.txt").write_text("x")
-            files, truncated = _flat_listing(root, "*.txt", False, 5)
-            assert len(files) == 3
+            regex = re.compile(r"\.txt$")
+            matches, truncated = _search_names(root, regex, False, 5)
+            assert len(matches) == 3
             assert truncated is False
 
-    def test_directories_do_not_count_toward_the_cap(self):
+    def test_non_matching_files_do_not_count_toward_the_cap(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             (root / "d1").mkdir()
             (root / "f0.txt").write_text("x")
-            files, truncated = _flat_listing(root, "*", False, 1)
-            assert files == ["f0.txt"]
+            regex = re.compile(r"\.txt$")
+            matches, truncated = _search_names(root, regex, False, 1)
+            assert matches == ["f0.txt"]
             assert truncated is False

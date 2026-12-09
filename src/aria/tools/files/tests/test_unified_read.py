@@ -8,10 +8,8 @@ from pathlib import Path
 import pytest
 
 from aria.tools.files.unified_read import (
-    ListFilesSchema,
     ReadFileSchema,
     SearchFilesSchema,
-    list_files,
     read_file,
     search_files,
 )
@@ -98,28 +96,30 @@ class TestReadFile:
         assert data["status"] == "error"
 
 
-class TestListFiles:
-    """Tests for list_files function."""
+class TestListViaSearch:
+    """list_files duties live in search_files: name listing and tree mode."""
 
-    def test_list_files_flat(self, sample_files):
-        """Test flat file listing."""
-        result = list_files(
+    def test_empty_pattern_lists_all_files(self, sample_files):
+        """Test flat file listing via empty pattern."""
+        result = search_files(
             reason="Testing flat list",
-            pattern="*.txt",
+            pattern="",
+            mode="name",
             recursive=False,
             path=str(sample_files),
         )
         data = json.loads(result)
 
         assert data["status"] == "success"
-        assert data["data"]["mode"] == "flat"
+        assert data["data"]["mode"] == "name"
         assert data["data"]["count"] >= 1
 
-    def test_list_files_recursive(self, sample_files):
+    def test_name_pattern_lists_recursively(self, sample_files):
         """Test recursive file listing."""
-        result = list_files(
+        result = search_files(
             reason="Testing recursive list",
-            pattern="*.txt",
+            pattern=r"\.txt$",
+            mode="name",
             recursive=True,
             path=str(sample_files),
         )
@@ -129,11 +129,27 @@ class TestListFiles:
         # Should find both test1.txt and nested.txt
         assert data["data"]["count"] >= 2
 
-    def test_list_files_tree(self, sample_files):
-        """Test tree view."""
-        result = list_files(
-            reason="Testing tree view",
+    def test_name_mode_respects_file_pattern(self, sample_files):
+        """A glob filter applies to name mode, not only content search."""
+        result = search_files(
+            reason="Testing name glob filter",
+            pattern="",
+            mode="name",
+            file_pattern="*.txt",
             recursive=True,
+            path=str(sample_files),
+        )
+        data = json.loads(result)
+
+        assert data["status"] == "success"
+        assert data["data"]["count"] >= 2
+        assert all(match.endswith(".txt") for match in data["data"]["matches"])
+
+    def test_search_tree_mode(self, sample_files):
+        """Test tree view."""
+        result = search_files(
+            reason="Testing tree view",
+            mode="tree",
             max_depth=2,
             path=str(sample_files),
         )
@@ -212,11 +228,6 @@ class TestToolDocstrings:
 
     def test_read_file_schema_promises_absolute_paths(self):
         desc = ReadFileSchema.model_fields["file_name"].description or ""
-        assert "relative to BASE_DIR" not in desc
-        assert "Absolute" in desc
-
-    def test_list_files_schema_promises_absolute_paths(self):
-        desc = ListFilesSchema.model_fields["path"].description or ""
         assert "relative to BASE_DIR" not in desc
         assert "Absolute" in desc
 

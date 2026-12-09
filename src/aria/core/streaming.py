@@ -66,7 +66,6 @@ _FAMILY_VERBS = {
     ("web", "visit"): "Opened a page in the browser",
     ("web", "click"): "Clicked in the browser",
     ("web", "close"): "Closed the browser",
-    ("web", "weather"): "Checked the weather",
     ("web", "youtube"): "Read a video transcript",
     ("documents", "convert"): "Converted a document",
     ("documents", "extract"): "Read text from an image",
@@ -88,12 +87,8 @@ _FAMILY_VERBS = {
     ("processes", "signal"): "Signalled a background job",
     ("dev", "run"): "Ran Python",
     ("http", "request"): "Called an API",
-    ("finance", "stock"): "Looked up a stock",
-    ("finance", "company"): "Looked up a company",
-    ("finance", "news"): "Read market news",
     ("mcp", "list"): "Listed integrations",
     ("mcp", "call"): "Used an integration",
-    ("check", "extras"): "Checked installed tools",
 }
 
 _TOOL_VERBS = {
@@ -101,13 +96,11 @@ _TOOL_VERBS = {
     "read_file": "Read a file",
     "write_file": "Wrote a file",
     "edit_file": "Edited a file",
-    "list_files": "Listed files",
     "search_files": "Searched files",
-    "reasoning": "Thought it through",
 }
 
 # The argument that best identifies what a step touched, per call shape.
-_DETAIL_KEYS = ("query", "url", "file_name", "file", "name", "ticker", "location")
+_DETAIL_KEYS = ("query", "url", "file_name", "file", "name")
 
 
 def _clean(text: object) -> str:
@@ -141,13 +134,11 @@ def _step_label(event: ToolCall) -> str:
         raw_args = kwargs.get("args")
         args = raw_args if isinstance(raw_args, dict) else {}
         verb = _FAMILY_VERBS.get((family, command))
-        if family == "imdb":
-            verb = "Looked up film data"
         if family == "help":
             verb = "Checked the command reference"
     elif tool_name in ("read_file", "write_file", "edit_file"):
         args = {"file_name": kwargs.get("file_name")}
-    elif tool_name in ("list_files", "search_files"):
+    elif tool_name == "search_files":
         args = {"query": kwargs.get("pattern")}
     elif tool_name == "shell":
         commands = kwargs.get("commands")

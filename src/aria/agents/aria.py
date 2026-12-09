@@ -2,7 +2,7 @@
 
 This module provides the unified Aria agent — a single conversational agent
 that handles all tasks using core + file tools + the ``ax`` dispatcher for
-domain-specific capabilities (web search, finance, IMDb, etc.).
+domain-specific capabilities (web search, documents, research, and more).
 """
 
 from llama_index.core.agent import FunctionAgent
@@ -18,8 +18,8 @@ class ChatterAgent(FunctionAgent):
     The unified Aria agent.
 
     Handles natural dialogue, general knowledge, and file operations
-    directly. Domain-specific tasks (web search, finance, entertainment,
-    etc.) are delegated to CLI commands via the ``shell`` tool.
+    directly. Domain-specific tasks (web search, documents, research,
+    memory, and more) are delegated to the ``ax`` dispatcher.
     """
 
     @staticmethod
@@ -61,8 +61,8 @@ def get_agent(
     """Factory function to create and return a ChatterAgent instance.
 
     Loads core + file tools + the unified ``ax`` dispatcher from the
-    registry. Domain tools (web, finance, imdb, http, process, browser,
-    development) are accessed through the ``ax`` tool directly.
+    registry. Domain tools (web, documents, research, memory, processes,
+    http, dev, mcp) are accessed through the ``ax`` tool directly.
 
     Args:
         llm: The language model to use for generating responses.

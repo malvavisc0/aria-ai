@@ -1,11 +1,10 @@
 """Tool registry for the Aria agent.
 
 Categories:
-- core_lite: ``reasoning`` and ``shell``
-- files_lite: ``read_file``, ``write_file``, ``edit_file``, ``list_files``,
-  ``search_files``
-- ax: the unified dispatcher (web, knowledge, finance, imdb, http, dev,
-  processes, documents, check, mcp, memory)
+- core_lite: ``shell``
+- files_lite: ``read_file``, ``write_file``, ``edit_file``, ``search_files``
+- ax: the unified dispatcher (web, knowledge, research, memory, processes,
+  dev, http, documents, mcp)
 
 Each tool gets a short, plain description written for the model. LlamaIndex
 would otherwise prepend the Python signature to the docstring, which costs
@@ -28,43 +27,79 @@ ALL_CATEGORIES = [
     AX,
 ]
 
-DESCRIPTIONS: dict[str, str] = {
-    "reasoning": (
-        "Structured thinking for hard calls: weigh competing approaches, "
-        "diagnose a non-obvious failure, or reconcile conflicting sources. "
-        "action='start', then one action='step' per point (content=your "
-        "analysis), then action='end'. Skip it for straightforward tasks."
-    ),
+# Descriptions written for the LLM — avoid jargon, describe when to use
+DESCRIPTIONS = {
     "shell": (
-        "Run shell commands and wait for them to finish (blocks the turn; "
-        "default timeout applies). Use for CLI tools that ax doesn't cover. "
-        "For anything that should keep running after you reply, use "
-        "ax processes start instead — never '&' or nohup here. Returns "
-        "stdout, stderr, and the exit code."
+        "Execute terminal commands and return stdout/stderr with parsed exit "
+        "codes. Use this to run CLI tools, git, or any shell binary. Writes to "
+        "the workspace only. Not for Python computations — use `ax dev run` "
+        "for those. Not for background jobs — use `ax processes start`; never "
+        "background anything with `&` or `nohup` here."
     ),
     "read_file": (
-        "Read a text file in chunks of up to max_lines lines. Follow "
-        "next_offset while has_more is true. For PDFs and office files, "
-        "run ax documents convert first and read the markdown it writes."
+        "Read a text file in chunks. Use offset/length to page through large "
+        "files. Returns lines with line numbers and metadata. For PDFs and "
+        "office files, run `ax documents convert` first, then read the "
+        "produced markdown."
     ),
     "write_file": (
-        "Create, overwrite, or append to a text file (mode='overwrite' or "
-        "'append'). Parent folders are created; overwrites keep a backup."
+        "Write text content to a file. Creates parent directories "
+        "automatically. Overwrites existing files. Use edit_file for partial "
+        "changes to existing files."
     ),
     "edit_file": (
-        "Change lines of an existing file by line number (read it first). "
-        "Insert: length=0 + new_lines. Replace: length>0 + new_lines. "
-        "Delete: length>0 without new_lines."
-    ),
-    "list_files": (
-        "List files and folders under path, filtered by a glob pattern; "
-        "recursive=true returns a tree."
+        "Modify a file in place with insert/replace/delete operations at "
+        "specific line numbers. Read the file first to know the line numbers. "
+        "Returns changed line count."
     ),
     "search_files": (
-        "Find files by name (mode='name', glob pattern) or by content "
-        "(mode='content', regex). Returns matching files with line context."
+        "Find files by name (mode='name', regex on file names), search file "
+        "contents (mode='content', regex), or show the folder tree "
+        "(mode='tree'). Empty pattern lists every file in name mode."
     ),
 }
+
+
+def get_tools(categories: list[str] | None = None) -> list[FunctionTool]:
+    """Return registered tool instances, optionally filtered by category.
+
+    Tools are deduplicated by name, so loading the same category twice
+    never registers a tool twice.
+
+    Args:
+        categories: Category names to load (e.g. [CORE_LITE, FILES_LITE]).
+            None loads all categories.
+
+    Returns:
+        List of FunctionTool instances (deduplicated by name).
+    """
+    loaders: dict[str, Callable[[], list[FunctionTool]]] = {
+        CORE_LITE: _get_core_lite_tools,
+        FILES_LITE: _get_files_lite_tools,
+        AX: _get_ax_tools,
+    }
+
+    if categories is None:
+        categories = ALL_CATEGORIES
+
+    tools: list[FunctionTool] = []
+    seen: set[str] = set()
+    for cat in categories:
+        if cat not in loaders:
+            logger.debug(f"Unknown tool category: {cat}")
+            continue
+        for tool in loaders[cat]():
+            name = tool.metadata.name or ""
+            if name not in seen:
+                tools.append(tool)
+                seen.add(name)
+
+    return tools
+
+
+# ---------------------------------------------------------------------------
+# Tool loaders by category
+# ---------------------------------------------------------------------------
 
 
 def _import_function(module_path: str, function_name: str) -> Callable:
@@ -84,20 +119,17 @@ def _build(module: str, name: str, schema: type | None) -> FunctionTool:
 
 
 def _get_core_lite_tools() -> list[FunctionTool]:
-    """Aria agent core tools: reasoning + shell."""
-    from aria.tools.reasoning.functions import ReasoningSchema
+    """Aria agent core tools: shell."""
     from aria.tools.shell.functions import ShellToolSchema
 
     return [
-        _build("aria.tools.reasoning", "reasoning", ReasoningSchema),
         _build("aria.tools.shell", "shell", ShellToolSchema),
     ]
 
 
-def _get_file_lite_tools() -> list[FunctionTool]:
+def _get_files_lite_tools() -> list[FunctionTool]:
     """Aria agent file tools."""
     from aria.tools.files.unified_read import (
-        ListFilesSchema,
         ReadFileSchema,
         SearchFilesSchema,
     )
@@ -110,7 +142,6 @@ def _get_file_lite_tools() -> list[FunctionTool]:
         _build("aria.tools.files", "read_file", ReadFileSchema),
         _build("aria.tools.files", "write_file", WriteFileSchema),
         _build("aria.tools.files", "edit_file", EditFileSchema),
-        _build("aria.tools.files", "list_files", ListFilesSchema),
         _build("aria.tools.files", "search_files", SearchFilesSchema),
     ]
 
@@ -118,52 +149,17 @@ def _get_file_lite_tools() -> list[FunctionTool]:
 def _get_ax_tools() -> list[FunctionTool]:
     """Single unified ax dispatcher tool."""
     from aria.tools.ax import ax
-    from aria.tools.ax.dispatcher import AX_DESCRIPTION, AxSchema
+    from aria.tools.ax.dispatcher import (
+        build_ax_description,
+        build_ax_schema,
+        enabled_families,
+    )
 
+    families = enabled_families()
     return [
         FunctionTool.from_defaults(
-            async_fn=ax, fn_schema=AxSchema, description=AX_DESCRIPTION
+            async_fn=ax,
+            fn_schema=build_ax_schema(families),
+            description=build_ax_description(families),
         )
     ]
-
-
-_CATEGORY_LOADERS: dict[str, Callable[[], list[FunctionTool]]] = {
-    CORE_LITE: _get_core_lite_tools,
-    FILES_LITE: _get_file_lite_tools,
-    AX: _get_ax_tools,
-}
-
-
-def get_tools(categories: list[str] | None = None) -> list[FunctionTool]:
-    """Get tools by category. None returns all tools.
-
-    When multiple categories are loaded, tools are deduplicated by name
-    so the same tool is never registered twice.
-
-    Args:
-        categories: List of category names to load.
-            None loads all categories.
-
-    Returns:
-        List of FunctionTool instances (deduplicated by name).
-    """
-    if categories is None:
-        categories = ALL_CATEGORIES
-
-    tools: list[FunctionTool] = []
-    seen: set[str] = set()
-    for cat in categories:
-        loader = _CATEGORY_LOADERS.get(cat)
-        if loader is None:
-            logger.warning(f"Unknown tool category: {cat}")
-            continue
-        try:
-            for tool in loader():
-                name = tool.metadata.name or ""
-                if name not in seen:
-                    tools.append(tool)
-                    seen.add(name)
-        except Exception as exc:
-            logger.error(f"Failed to load {cat} tools: {exc}")
-
-    return tools

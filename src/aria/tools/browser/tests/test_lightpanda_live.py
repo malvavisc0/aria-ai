@@ -17,7 +17,7 @@ from aria.tools.browser.manager import LightpandaManager
 # Fixtures
 # ---------------------------------------------------------------------------
 
-BINARY = Path("data/bin/lightpanda/lightpanda")
+BINARY = Path(__file__).resolve().parents[5] / "data/bin/lightpanda/lightpanda"
 PORT = 9334  # Avoid clashing with a running instance on 9222
 
 # Skip the entire module when the Lightpanda binary is not installed
@@ -54,7 +54,9 @@ async def test_navigate_returns_content(manager: LightpandaManager):
     assert payload["status"] == "success"
     assert "example.com" in payload["data"]["url"]
     assert payload["data"]["content_size"] > 0
-    assert "Example Domain" in payload["data"]["content_preview"]
+    assert payload["data"]["content_preview"].strip()
+    # example.com keeps "Example Domain" in <title>; body copy varies
+    assert "Example Domain" in payload["data"]["title"]
     print(
         f"\n✓ navigate: {payload['data']['title']} "
         f"({payload['data']['content_size']} chars)"
@@ -156,4 +158,6 @@ async def test_navigate_invalid_url(manager: LightpandaManager):
     # Should be an error, but the manager should not crash
     assert payload["status"] == "error"
     assert manager.is_running, "Manager should still be running after error"
-    print(f"\n✓ invalid URL handled gracefully: {payload['error']['message'][:80]}")
+    print(
+        f"\n✓ invalid URL handled gracefully: {payload['data']['error']['message'][:80]}"
+    )

@@ -1,4 +1,4 @@
-"""Filename and content search."""
+"""Filename and content search, plus directory-tree views."""
 
 import re
 from collections.abc import Iterator
@@ -16,10 +16,32 @@ from aria.tools.files._internals import (
 from aria.tools.files._responses import _err, _ok
 from aria.tools.files.decorators import with_file_operation_error_handling
 from aria.tools.files.exceptions import FileOperationError, FileSecurityError
+from aria.tools.files.listing import (
+    _build_directory_tree,
+    _count_tree_items,
+)
 
 MAX_CONTENT_FILE_SIZE = 1024 * 1024  # 1MB
 MAX_FILES_SEARCH = 100
 MAX_LINES_PER_FILE = 10000
+
+
+def _iter_paths(
+    resolved_path: Path, file_pattern: str, recursive: bool
+) -> "Iterator[Path]":
+    """Yield paths under ``resolved_path`` matching ``file_pattern``.
+
+    With ``recursive=False`` the pattern is matched against direct
+    children only: a pattern like ``**/*`` embeds recursion, so its
+    ``**/`` prefix is stripped to honor the non-recursive request.
+    """
+    if not recursive:
+        pattern = file_pattern
+        while pattern.startswith("**/"):
+            pattern = pattern[len("**/") :]
+        yield from resolved_path.glob(pattern)
+    else:
+        yield from resolved_path.rglob(file_pattern)
 
 
 def _search_names(
@@ -27,11 +49,11 @@ def _search_names(
     regex: re.Pattern[str],
     recursive: bool,
     max_results: int,
+    file_pattern: str = "**/*",
 ) -> tuple[list[str], bool]:
     """Search file names matching ``regex`` under ``resolved_path``."""
     matches: list[str] = []
-    paths = resolved_path.rglob("*") if recursive else resolved_path.glob("*")
-    for file_path in paths:
+    for file_path in _iter_paths(resolved_path, file_pattern, recursive):
         if not (file_path.is_file() and regex.search(file_path.name)):
             continue
         try:
@@ -70,20 +92,8 @@ def _match_line(
 def _iter_candidate_files(
     resolved_path: Path, file_pattern: str, recursive: bool
 ) -> "Iterator[Path]":
-    """Yield candidate files under size limit matching ``file_pattern``.
-
-    With ``recursive=False`` the pattern is matched against direct
-    children only: a pattern like ``**/*`` embeds recursion, so its
-    ``**/`` prefix is stripped to honor the non-recursive request.
-    """
-    if not recursive:
-        pattern = file_pattern
-        while pattern.startswith("**/"):
-            pattern = pattern[len("**/") :]
-        paths = resolved_path.glob(pattern)
-    else:
-        paths = resolved_path.rglob(file_pattern)
-    for file_path in paths:
+    """Yield candidate files under size limit matching ``file_pattern``."""
+    for file_path in _iter_paths(resolved_path, file_pattern, recursive):
         if not file_path.is_file():
             continue
         try:
@@ -147,44 +157,22 @@ def _search_content(
     return matches[:max_results], files_searched, truncated
 
 
-def _prepare_search(
-    reason: str, path_value: str, pattern: str
-) -> tuple[Path, re.Pattern[str]] | str:
-    """Resolve the search path and compile the regex, or return an error."""
-    resolved_path = _secure_resolve_dir(path_value, check_exists=False)
-    if not resolved_path.is_dir():
-        return _err(
-            tool="search_files",
-            reason=reason,
-            message=f"Search path is not a directory: {path_value}",
-            path=path_value,
-        )
-    try:
-        regex = re.compile(pattern)
-    except re.error as exc:
-        return _err(
-            tool="search_files",
-            reason=reason,
-            message=f"Invalid regex pattern: {exc}",
-            pattern=pattern,
-        )
-    return resolved_path, regex
-
-
 def _search_params(
     mode: str | None,
     file_pattern: str | None,
     recursive: bool | None,
     max_results: int | None,
+    max_depth: int | None,
     context_lines: int | None,
     path: str | None,
-) -> tuple[str, str, bool, int, int, str]:
+) -> tuple[str, str, bool, int, int, int, str]:
     """Apply defaults to the search_files parameters."""
     return (
         mode or "name",
         file_pattern or "**/*",
         True if recursive is None else recursive,
         500 if max_results is None else max_results,
+        3 if max_depth is None else max_depth,
         2 if context_lines is None else context_lines,
         _default_dir(path),
     )
@@ -196,37 +184,45 @@ def _search_params(
 )
 def search_files(
     reason: Reason,
-    pattern: str,
+    pattern: str = "",
     mode: str | None = "name",
     file_pattern: str | None = "**/*",
     recursive: bool | None = True,
     max_results: int | None = 500,
+    max_depth: int | None = 3,
     context_lines: int | None = 2,
     path: str | None = ".",
 ) -> str:
-    """Search files by name pattern or content regex.
+    """Find files by name, search contents, or show a folder tree.
 
     Args:
         reason: Required. Brief explanation of why you are searching.
-        pattern: Regex matched against filenames or file contents.
-        mode: ``"name"`` or ``"content"`` (default ``"name"``).
-        file_pattern: Glob filter for files to search (default ``**/*``).
+        pattern: Regex on file names (``name``) or file contents
+            (``content``). Empty in ``name`` mode lists every file.
+            Ignored in ``tree`` mode.
+        mode: ``"name"``, ``"content"``, or ``"tree"`` (default ``"name"``).
+        file_pattern: Glob filter for files to consider in ``name`` and
+            ``content`` modes (default ``**/*``).
         recursive: Search subdirectories (default true).
         max_results: Maximum matches returned (default 500).
+        max_depth: Folder depth for ``tree`` mode (default 3).
         context_lines: Context lines around content matches (default 2).
         path: Absolute directory to search; ``"."`` means the workspace root.
 
     Returns:
-        JSON with matches[] (file, line, context), count.
+        JSON with matches[] (name/content) or tree (tree mode), plus count.
     """
     (
         mode_value,
         file_pattern_value,
         recursive_value,
         max_results_value,
+        max_depth_value,
         context_lines_value,
         path_value,
-    ) = _search_params(mode, file_pattern, recursive, max_results, context_lines, path)
+    ) = _search_params(
+        mode, file_pattern, recursive, max_results, max_depth, context_lines, path
+    )
 
     logger.info(
         f"Searching files: path={path_value}, pattern={pattern}, "
@@ -234,14 +230,49 @@ def search_files(
     )
 
     try:
-        prepared = _prepare_search(reason, path_value, pattern)
-        if isinstance(prepared, str):
-            return prepared
-        resolved_path, regex = prepared
+        resolved_path = _secure_resolve_dir(path_value, check_exists=False)
+        if not resolved_path.is_dir():
+            return _err(
+                tool="search_files",
+                reason=reason,
+                message=f"Search path is not a directory: {path_value}",
+                path=path_value,
+            )
+
+        if mode_value == "tree":
+            tree = _build_directory_tree(resolved_path, 0, max_depth_value)
+            total_files, total_directories = _count_tree_items(tree)
+            return _ok(
+                tool="search_files",
+                reason=reason,
+                result={
+                    "path": path_value,
+                    "tree": tree,
+                    "total_files": total_files,
+                    "total_directories": total_directories,
+                    "mode": "tree",
+                    "max_depth": max_depth_value,
+                },
+                path=path_value,
+            )
+
+        try:
+            regex = re.compile(pattern)
+        except re.error as exc:
+            return _err(
+                tool="search_files",
+                reason=reason,
+                message=f"Invalid regex pattern: {exc}",
+                pattern=pattern,
+            )
 
         if mode_value == "name":
             matches, truncated = _search_names(
-                resolved_path, regex, recursive_value, max_results_value
+                resolved_path,
+                regex,
+                recursive_value,
+                max_results_value,
+                file_pattern_value,
             )
             return _ok(
                 tool="search_files",
@@ -258,6 +289,13 @@ def search_files(
             )
 
         if mode_value == "content":
+            if not pattern:
+                return _err(
+                    tool="search_files",
+                    reason=reason,
+                    message="Content search needs a non-empty pattern.",
+                    pattern=pattern,
+                )
             matches, files_searched, truncated = _search_content(
                 resolved_path,
                 file_pattern_value,
@@ -284,7 +322,7 @@ def search_files(
         return _err(
             tool="search_files",
             reason=reason,
-            message=(f"Invalid mode '{mode_value}'. Use 'name' or 'content'."),
+            message=(f"Invalid mode '{mode_value}'. Use 'name', 'content', or 'tree'."),
             pattern=pattern,
         )
 

@@ -32,10 +32,9 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 | `visit` | `url` | — |
 | `click` | `selector` | — |
 | `close` | — | — |
-| `weather` | `location` | — |
 | `youtube` | `url` | `languages` |
 
-> **Flow:** `search` → `fetch` (static pages, binary downloads) or `visit` (JS-heavy HTML pages). If a search returns nothing, simplify the query and drop temporal terms; never retry the same pattern more than twice. `weather` for weather, `youtube` for transcripts, `http request` for custom API calls.
+> **Flow:** `search` → `fetch` (static pages, binary downloads) or `visit` (JS-heavy HTML pages). If a search returns nothing, simplify the query and drop temporal terms; never retry the same pattern more than twice. `youtube` for transcripts, `http request` for custom API calls.
 
 ## memory
 
@@ -68,26 +67,6 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 | `schedule_resume` | `schedule_id` | — |
 
 > **Deep research:** `research run` plans sub-questions, searches web + arXiv/PubMed/Semantic Scholar + the knowledge hub, extracts claim/quote evidence, verifies quotes against fetched text, and writes a cited Markdown report plus an evidence JSON bundle to `workspace/reports/`. Read the report with `read_file` before answering. Schedules run while the Aria API server (or interactive TUI/REPL) is running; each run writes a new report and records its path in `schedule_list`.
-
-## finance
-
-| Command | Required | Optional |
-|---------|----------|----------|
-| `stock` | `ticker` | — |
-| `company` | `ticker` | — |
-| `news` | `ticker` | `max_articles` |
-
-## imdb
-
-| Command | Required | Optional |
-|---------|----------|----------|
-| `search` | `query` | `title_type` |
-| `movie` | `imdb_id` | — |
-| `person` | `person_id` | — |
-| `filmography` | `person_id` | — |
-| `episodes` | `imdb_id` | — |
-| `reviews` | `imdb_id` | — |
-| `trivia` | `imdb_id` | — |
 
 ## http
 
@@ -132,14 +111,6 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 > **Convert office/HTML/PDF to markdown with `ax documents convert`** (`file_name` = absolute path). Output is persisted to a `.md` file — read it with `read_file` in chunks afterwards. Already-text files (`.txt`/`.md`/`.json`/`.py`/...) are rejected — use `read_file` directly for those.
 >
 > **Extract text from image(s) with `ax documents extract`** (`file_name` = absolute path to png/jpg/jpeg/webp/bmp/tif/tiff, or an array of paths — a batch is OCR'd in one pass into one `.md` file; read it with `read_file` afterwards). For text inside PDFs use `convert` (same OCR engine). `.gif` has no OCR path — use the vision summary. No fallback if the docling worker is missing — the error tells the user to install it.
-
-## check
-
-| Command | Required | Optional |
-|---------|----------|----------|
-| `extras` | — | `filter_term` |
-
-> **CLI-only commands:** `check` only supports `extras` via the structured `ax()` tool call. Commands like `check instructions` or `check preflight` do not exist in the dispatch table and will always return `unknown_command` if called that way — invoke them as literal CLI strings via `shell` instead (see Resolution Order, step 5).
 
 ## mcp
 

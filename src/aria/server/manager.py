@@ -4,7 +4,6 @@ This module provides the ServerManager class for starting, stopping,
 and monitoring the headless FastAPI service process.
 """
 
-import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -254,7 +253,6 @@ class ServerManager:
         log_path.parent.mkdir(parents=True, exist_ok=True)
 
         aria_home = self._resolve_cwd()
-        os.chdir(aria_home)
 
         cmd = self._build_command()
         log_file = open(log_path, "a")
@@ -289,7 +287,6 @@ class ServerManager:
             return
 
         aria_home = self._resolve_cwd()
-        os.chdir(aria_home)
 
         cmd = self._build_command()
         log_path = DebugConfig.logs_path

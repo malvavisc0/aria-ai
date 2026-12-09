@@ -64,15 +64,14 @@ def _call(tool: str, **kwargs: Any) -> ToolCall:
             "Started a background job — crawl-arxiv",
         ),
         (
-            _call("ax", reason="r", family="imdb", command="movie", args={}),
-            "Looked up film data",
+            _call("ax", reason="r", family="documents", command="status", args={}),
+            "Checked document tools",
         ),
         (
             _call("read_file", reason="r", file_name="/tmp/notes.md"),
             "Read a file — notes.md",
         ),
         (_call("shell", reason="r", commands="ls -la"), 'Ran a command — "ls -la"'),
-        (_call("reasoning", reason="weigh", action="step"), "Thought it through"),
     ],
 )
 def test_step_labels_say_what_happened_in_plain_words(call: ToolCall, label: str):

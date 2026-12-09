@@ -14,7 +14,6 @@ Sub-commands:
     lightpanda: Lightpanda browser binary management (download, status)
     server: Webserver management (run, start, stop, status)
     system: Hardware inspection and process management
-    tools: Tool state maintenance (cleanup-sessions)
     knowledge: Knowledge hub status/reindex
 
 Example:
@@ -51,9 +50,6 @@ from aria.cli import (
 from aria.cli import (
     docling as docling_cli,
 )
-from aria.cli import (
-    tools as tools_cli,
-)
 from aria.cli import vllm as vllm_cli
 from aria.cli.chat import ask, chat
 
@@ -76,7 +72,6 @@ app.add_typer(models.app, name="models")
 app.add_typer(config.app, name="config")
 app.add_typer(server.app, name="server")
 app.add_typer(system.app, name="system")
-app.add_typer(tools_cli.app, name="tools")
 app.add_typer(knowledge.app, name="knowledge")
 app.add_typer(storage.app, name="storage")
 app.add_typer(mcp.app, name="mcp")

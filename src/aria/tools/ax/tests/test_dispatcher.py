@@ -2,7 +2,7 @@
 
 import json
 import re
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -132,10 +132,10 @@ class TestHelpLookup:
     @pytest.mark.asyncio
     async def test_help_command_within_family_still_lists_commands(self):
         """Regression guard: command='help' in a family returns command names."""
-        result = await ax(reason="test", family="finance", command="help")
+        result = await ax(reason="test", family="memory", command="help")
         data = json.loads(result)
-        assert data["data"]["family"] == "finance"
-        assert "stock" in data["data"]["commands"]
+        assert data["data"]["family"] == "memory"
+        assert "store" in data["data"]["commands"]
 
 
 class TestReferenceParity:
@@ -204,17 +204,24 @@ class TestReferenceParity:
         assert not failures, "\n".join(failures)
 
     def test_description_args_survive_dispatch(self):
-        """Every arg named in AX_DESCRIPTION must reach its target function."""
-        from aria.tools.ax.dispatcher import AX_DESCRIPTION, _load_target, _split_kwargs
+        """Every arg named in the description must reach its target function."""
+        from aria.tools.ax.dispatcher import (
+            _load_target,
+            _split_kwargs,
+            build_ax_description,
+        )
 
+        description = build_ax_description(_DISPATCH.keys())
         failures: list[str] = []
-        for line in AX_DESCRIPTION.splitlines():
+        for line in description.splitlines():
             if not line.startswith("- "):
                 continue
             family, _, rest = line[2:].partition(" ")
             assert family in _DISPATCH, f"unknown family in description: {family}"
             for part in rest.split(" | "):
                 command, _, braces = part.strip().partition(" ")
+                if command.endswith("*"):
+                    continue
                 assert command in _DISPATCH[family], (
                     f"{family}.{command} not dispatched"
                 )
@@ -229,14 +236,57 @@ class TestReferenceParity:
         assert not failures, "\n".join(failures)
 
     def test_description_lists_every_family(self):
-        from aria.tools.ax.dispatcher import AX_DESCRIPTION
+        from aria.tools.ax.dispatcher import build_ax_description
 
+        description = build_ax_description(_DISPATCH.keys())
         listed = {
             line[2:].split(" ", 1)[0]
-            for line in AX_DESCRIPTION.splitlines()
+            for line in description.splitlines()
             if line.startswith("- ")
         }
         assert listed == set(_DISPATCH)
+
+    def test_description_hides_disabled_families(self):
+        """Knowledge/mcp lines vanish from the model-facing list when off."""
+        from aria.tools.ax.dispatcher import build_ax_description
+
+        description = build_ax_description(("web", "memory"))
+        listed = {
+            line[2:].split(" ", 1)[0]
+            for line in description.splitlines()
+            if line.startswith("- ")
+        }
+        assert listed == {"web", "memory"}
+
+
+class TestDispatchFlags:
+    """The inject_action flag must match each target's actual signature."""
+
+    def test_action_injection_matches_target_signatures(self):
+        import inspect
+
+        from aria.tools.ax.dispatcher import _load_target
+
+        failures: list[str] = []
+        for family, cmds in _DISPATCH.items():
+            for command, (loader, inject) in cmds.items():
+                fn = _load_target(loader, "parity", family, command)
+                assert not isinstance(fn, str), f"{family}.{command}: load failed"
+                action = inspect.signature(fn).parameters.get("action")
+                requires_action = (
+                    action is not None and action.default is inspect.Parameter.empty
+                )
+                if requires_action and not inject:
+                    failures.append(
+                        f"{family}.{command}: target requires 'action' but "
+                        "inject_action is False"
+                    )
+                if inject and action is None:
+                    failures.append(
+                        f"{family}.{command}: inject_action is True but the "
+                        "target takes no 'action' parameter"
+                    )
+        assert not failures, "\n".join(failures)
 
 
 class TestDispatch:
@@ -312,6 +362,20 @@ class TestDispatch:
                 args={},
             )
             mock_fn.assert_called_once_with(reason="list procs", action="list")
+            assert result == mock_response
+
+    @pytest.mark.asyncio
+    async def test_dispatches_documents_with_action(self):
+        mock_response = '{"tool":"documents","data":{}}'
+        mock_fn = AsyncMock(return_value=mock_response)
+        with patch("aria.tools.documents.functions.status", new=mock_fn):
+            result = await ax(
+                reason="check converter",
+                family="documents",
+                command="status",
+                args={},
+            )
+            mock_fn.assert_awaited_once_with(reason="check converter", action="status")
             assert result == mock_response
 
     @pytest.mark.asyncio

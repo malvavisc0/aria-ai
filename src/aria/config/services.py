@@ -289,7 +289,7 @@ class Lightpanda:
     Run 'aria lightpanda download' to install.
     """
 
-    version: str = get_optional_env("LIGHTPANDA_VERSION", "nightly")
+    version: str = get_optional_env("LIGHTPANDA_VERSION", "1.0.7")
     port: int = int(get_optional_env("LIGHTPANDA_PORT", "9222"))
 
     @classmethod

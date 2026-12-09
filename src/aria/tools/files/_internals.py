@@ -172,9 +172,9 @@ def _enforce_report_owner(path: Path) -> None:
 def _default_dir(path: str | None) -> str:
     """Map the omitted or ``"."`` directory default to the workspace root.
 
-    ``list_files``/``search_files`` document ``path`` as an absolute
-    directory whose default is the current workspace; every other relative
-    path stays rejected by :func:`_secure_resolve_path`.
+    ``search_files`` documents ``path`` as an absolute directory whose
+    default is the current workspace; every other relative path stays
+    rejected by :func:`_secure_resolve_path`.
     """
     if not path or path == ".":
         return str(BASE_DIR)

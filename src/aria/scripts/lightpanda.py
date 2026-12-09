@@ -9,7 +9,7 @@ Example:
     from pathlib import Path
     from aria.scripts.lightpanda import download_lightpanda
 
-    # Download the nightly release to bin/lightpanda/
+    # Download the pinned release to bin/lightpanda/
     download_lightpanda(bin_dir=Path("bin/lightpanda"))
     ```
 """
@@ -37,8 +37,8 @@ error_console = Console(stderr=True, style="bold red", width=200)
 
 # GitHub repository for Lightpanda
 GITHUB_REPO = "lightpanda-io/browser"
-# Nightly releases don't have a 'latest' tag, use nightly directly
-GITHUB_RELEASE_URL = f"https://github.com/{GITHUB_REPO}/releases/download/nightly"
+# Nightly builds use a fixed tag path; pinned releases use their version tag
+GITHUB_NIGHTLY_URL = f"https://github.com/{GITHUB_REPO}/releases/download/nightly"
 
 
 def download_lightpanda(bin_dir: Path, version: str | None = None) -> Path:
@@ -46,7 +46,7 @@ def download_lightpanda(bin_dir: Path, version: str | None = None) -> Path:
 
     Args:
         bin_dir: Directory to install the binary to.
-        version: Specific version tag (default: nightly).
+        version: Specific version tag (default: configured Lightpanda.version).
 
     Returns:
         Path to the downloaded binary.
@@ -63,8 +63,10 @@ def download_lightpanda(bin_dir: Path, version: str | None = None) -> Path:
     bin_dir = Path(bin_dir)
     bin_dir.mkdir(parents=True, exist_ok=True)
 
-    # Determine version (default to nightly)
-    tag = version or "nightly"
+    # Determine version (default to the configured release)
+    from aria.config.api import Lightpanda
+
+    tag = version or Lightpanda.version
     logger.info(f"Downloading Lightpanda {tag}")
 
     # Get platform-specific asset name
@@ -77,7 +79,7 @@ def download_lightpanda(bin_dir: Path, version: str | None = None) -> Path:
 
     # Build download URL
     if tag == "nightly":
-        download_url = f"{GITHUB_RELEASE_URL}/{asset_name}"
+        download_url = f"{GITHUB_NIGHTLY_URL}/{asset_name}"
     else:
         base = f"https://github.com/{GITHUB_REPO}/releases/download"
         download_url = f"{base}/{tag}/{asset_name}"
@@ -132,6 +134,11 @@ def _get_platform_asset_name() -> str | None:
 def _download_file(url: str, dest: Path) -> None:
     """Download a file from URL to destination path with progress bar.
 
+    Downloads to a temporary file and atomically replaces *dest*, so a
+    running binary can be upgraded in place (open-for-write on a running
+    executable fails with ETXTBSY) and an interrupted download never
+    leaves a truncated binary behind.
+
     Args:
         url: URL to download from.
         dest: Destination file path.
@@ -142,6 +149,7 @@ def _download_file(url: str, dest: Path) -> None:
     import sys
 
     in_tty = sys.stdout.isatty()
+    tmp_dest = dest.with_name(dest.name + ".part")
     try:
         req = urllib.request.Request(
             url, headers={"Accept": "application/octet-stream"}
@@ -165,7 +173,7 @@ def _download_file(url: str, dest: Path) -> None:
                 "Downloading", total=total_size if total_size > 0 else None
             )
 
-            with open(dest, "wb") as f:
+            with open(tmp_dest, "wb") as f:
                 downloaded = 0
                 chunk_size = 8192
                 while True:
@@ -184,9 +192,14 @@ def _download_file(url: str, dest: Path) -> None:
                             total=downloaded + chunk_size,
                         )
 
+        tmp_dest.replace(dest)
+
     except urllib.error.HTTPError as e:
+        tmp_dest.unlink(missing_ok=True)
         raise RuntimeError(f"Failed to download from {url}: HTTP {e.code} {e.reason}")
     except urllib.error.URLError as e:
+        tmp_dest.unlink(missing_ok=True)
         raise RuntimeError(f"Failed to download from {url}: {e.reason}")
     except Exception as e:
+        tmp_dest.unlink(missing_ok=True)
         raise RuntimeError(f"Download failed: {e}")

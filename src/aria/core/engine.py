@@ -149,7 +149,7 @@ class ConversationEngine:
         """Execute one turn, yielding events and persisting the result.
 
         The requesting user is entered for the whole turn so user-scoped
-        tools (memory, reasoning) isolate their state per account.
+        tools (memory) isolate their state per account.
         """
         user_token = set_current_user(request.user_id)
         try:

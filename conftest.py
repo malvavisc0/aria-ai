@@ -219,10 +219,8 @@ def _reset_all_db_singletons():
     """Reset all database singletons so the next call creates fresh ones."""
     from aria.tools.database import ToolsDatabase
     from aria.tools.memory.database import MemoryDatabase
-    from aria.tools.reasoning.database import ReasoningDatabase
 
     setattr(ToolsDatabase, "_instance", None)
-    setattr(ReasoningDatabase, "_instance", None)
     setattr(MemoryDatabase, "_instance", None)
 
 

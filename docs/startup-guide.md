@@ -83,7 +83,7 @@ streams the same typed events the TUI consumes.
 Threads are scoped to the requesting user. Send an `x-aria-user` header
 with a stable identifier (e.g. `x-aria-user: alice`) on every request;
 each identifier sees only its own threads, and per-user tool state
-(memory, reasoning sessions) is namespaced under the same id. Omit the
+(memory) is namespaced under the same id. Omit the
 header for a shared default user, and note that multi-user deployments
 should always send it — without it all callers share one namespace.
 

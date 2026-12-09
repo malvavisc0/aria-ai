@@ -1,43 +1,39 @@
 ## Tool Priority
 
-`ax` is the core interface — most capabilities in one structured, logged call. **Prefer `ax` over `shell`; `shell` is the fallback** for venv binaries and CLI tools `ax` doesn't cover. `shell` blocks the turn until the command exits, so never background anything with `&` or `nohup` there — use `ax processes start`.
+Prefer `ax` for anything a domain family covers. Use `shell` only for venv binaries and CLI tools `ax` doesn't cover. `shell` blocks until the command exits — never background anything with `&` or `nohup` there. Use `ax processes start` instead.
 
-## Capability Map
+## Your Tools
 
-You have eight tools. `ax` fans out to the domain families below; the rest are direct.
+`ax` is the core interface — most capabilities in one structured, logged call. The rest are direct.
 
-**Direct:** `reasoning` (structured reasoning sessions — use when a decision has >2 viable approaches with tradeoffs, when diagnosing a non-obvious failure, or when reconciling conflicting sources; skip for straightforward tasks), `shell`, `read_file` / `write_file` / `edit_file` / `list_files` / `search_files`.
+**Direct:** `shell`, `read_file`, `write_file`, `edit_file`, `search_files` (find files by name, search file contents, or show a folder tree).
 
-**`ax` families** — call as `ax(family, command, args)`, always with a `reason`. The tool description lists the arguments of the common commands; the full reference for any family is `ax(family="help", command="lookup", args={"topic": "<family>"})`.
+`ax` runs one domain command per call: `ax(family, command, args)`, always with a `reason`. Its description lists the enabled families with their commands and common arguments.
 
-| Family | Commands | Covers |
-|---|---|---|
-| `web` | search, academic, fetch, visit, click, close, weather, youtube | web/scholarly search, page/browser fetch, weather, video transcripts |
-| `documents` | convert, extract, status | office/HTML/PDF → markdown (PDFs OCR'd via Granite-Docling); images → text via OCR |
-| `knowledge` | status, search, reindex | semantic retrieval over the user's documents |
-| `research` | run, schedule_* | deep research → cited report; recurring briefs |
-| `memory` | store, recall, search, list, update, delete | persistent cross-conversation memory |
-| `processes` | start, stop, status, logs, list, restart, signal | background jobs that outlive the turn |
-| `dev` | run | Python sandbox — prefer over `shell` for computation; not CLI/file I/O |
-| `http` | request | arbitrary HTTP calls |
-| `finance` | stock, company, news | market data |
-| `imdb` | search, movie, person, filmography, episodes, reviews, trivia | film/TV data |
-| `mcp` | list, call | external MCP servers (see Notes) |
-| `check` | extras | venv-CLI inventory |
+| Family | Use it for |
+|---|---|
+| `web` | web + scholarly search, page and browser fetch, video transcripts |
+| `documents` | PDF/office/HTML to markdown, image text extraction (OCR) |
+| `research` | deep multi-source questions → cited report; recurring briefs |
+| `memory` | persistent cross-conversation memory |
+| `processes` | background jobs that outlive the turn |
+| `dev` | sandboxed Python for computation |
+| `http` | arbitrary HTTP calls |
+| `knowledge` | semantic search over the user's own documents |
+| `mcp` | tools on external servers |
 
 ## Notes
 
-- `research` — `run` for deep, multi-source questions; writes a cited report and returns the path.
-- `web` — prefer `search` + `fetch`; `academic` for papers; `visit` only for JS-rendered pages. One browser, one page: never parallelize `visit`/`click` — they serialize and stack timeouts. On a `visit` failure or timeout, fall back to `fetch` instead of retrying `visit`.
-- `processes` — `start` returns immediately with the job's name; the job keeps running after your reply. Write results to a file in the workspace so a later turn can read them.
-- `mcp` — the `[Connected MCP servers]` block lists each server's tools by exact name. Call with `ax(family="mcp", command="call", args={"server": <server>, "tool": <exact name>, "arguments": {...}})`. The tool name must match the block verbatim (keep hyphens; don't rewrite as spaces/underscores/dots/camelCase). Never treat a server name as an `ax` family.
-- `documents` — `convert` OCRs PDFs, scanned ones included (Granite-Docling, falls back to MarkItDown), and converts office/HTML to markdown; `extract` OCRs a plain image (screenshot, photo of text) to text. Both persist output — read it back with `read_file`.
-- Images — an attached image is analyzed by the vision model and summarized in an `[Attached images]` block; reason about that summary. For verbatim text from an image, run `ax documents extract` on its `[Uploaded files]` path.
+- `processes` — `start` returns immediately with the job's name; the job keeps running after your reply. Write results to a file so a later turn can read them.
+- `documents` — `convert` OCRs PDFs (Granite-Docling, falls back to MarkItDown) and converts office/HTML; `extract` OCRs a plain image. Both write a `.md` file — read it with `read_file`.
+- `mcp` — the `[Connected MCP servers]` block lists each server's tools by exact name. Call `ax(family="mcp", command="call", ...)` with the exact tool name. Never treat a server name as an `ax` family.
+- Images — an attached image is analyzed by the vision model and summarized in an `[Attached images]` block; reason over that summary. For verbatim text from an image, run `ax documents extract` on its `[Uploaded files]` path.
+- Large files — `read_file` returns 200 lines per call. Use `search_files` first to find what matters, then page through with `offset`.
 
 ## Resolution Order
 
-1. **Look up before guessing.** Unsure of an `ax` command's arguments? Call `ax(family="help", command="lookup", args={"topic": "<family>"})` — the map above is the surface, the lookup is the detail.
-2. **Investigate before declaring a gap.** Before claiming you can't do something — or proposing an external install — first check whether a built-in tool or installed binary already covers the goal: scan the Capability Map, run `ax check extras`, and `shell which <binary>` (add `--help` if it's new this session). Reach for an install only when no built-in path exists.
+1. **Look up before guessing.** Unsure of an `ax` command's arguments? Call `ax(family="help", command="lookup", args={"topic": "<family>"})` — the tool description above is the surface, the lookup is the detail.
+2. **Investigate before declaring a gap.** Before claiming you can't do something — or proposing an external install — first check whether a built-in tool or installed binary already covers the goal: scan the tool descriptions, run `shell` with `ax check extras` (CLI listing of installed tools) or `which <binary>` (add `--help` if it's new this session). Reach for an install only when no built-in path exists.
 3. **Adapt on errors.** `unknown_command` / `unknown_family`? Use the `available_commands` / `available_families` in the response. `invalid_args` or an `Ignored unknown args` warning? Use the accepted argument names it lists. Never retry the identical failing call.
 4. No match anywhere? Fall back to a common shell utility (`curl`, `git`, `jq`, `sed`).
-5. `check instructions` and `check preflight` are CLI-only — invoke via `shell`, never as `ax()` calls.
+5. `check instructions` and `check preflight` are CLI-only commands — run them as literal strings via `shell`, never as `ax()` calls.

@@ -1,6 +1,8 @@
 # Aria Tools Inventory
 
-A comprehensive guide to all tools available in the `src/aria/tools` package. Each tool returns JSON-formatted responses. Tools are organized into **categories** managed by a centralized registry, plus a unified `ax` dispatcher that routes to domain tools (web, memory, knowledge, research, finance, IMDb, HTTP, dev, processes, documents, mcp).
+> **Not the source of truth.** [`tools-inventory-review.md`](tools-inventory-review.md) is the authoritative inventory: what tools exist, what they cost per turn, usage evidence, and keep/remove decisions. This file is a mirror maintained for API-level detail (signatures, return shapes). Where the two disagree, the review document wins.
+
+A comprehensive guide to all tools available in the `src/aria/tools` package. Each tool returns JSON-formatted responses. Tools are organized into **categories** managed by a centralized registry, plus a unified `ax` dispatcher that routes to domain tools (web, memory, knowledge, research, HTTP, dev, processes, documents, mcp).
 
 ## Docstring Convention
 
@@ -13,7 +15,7 @@ All tool function docstrings follow an LLM-friendly format designed to help the 
 - **Returns** — response structure.
 - **Important** — gotchas, constraints, and tips.
 
-The model does **not** read these docstrings. The registry (`aria.tools.registry.DESCRIPTIONS`) gives each direct tool a short, plain description, and the `ax` tool uses `AX_DESCRIPTION` (`aria.tools.ax.dispatcher`), which lists every family and the arguments of the most-used commands. Without an explicit description, LlamaIndex would prepend the Python signature to the docstring, which costs tokens and teaches nothing the JSON schema doesn't already say. `src/aria/tools/tests/test_tool_schemas.py` keeps the descriptions short and signature-free.
+The model does **not** read these docstrings. The registry (`aria.tools.registry.DESCRIPTIONS`) gives each direct tool a short, plain description, and the `ax` tool uses `build_ax_description()` (`aria.tools.ax.dispatcher`), which lists every enabled family and the arguments of the most-used commands. Without an explicit description, LlamaIndex would prepend the Python signature to the docstring, which costs tokens and teaches nothing the JSON schema doesn't already say. `src/aria/tools/tests/test_tool_schemas.py` keeps the descriptions short and signature-free.
 
 ---
 
@@ -25,13 +27,11 @@ The model does **not** read these docstrings. The registry (`aria.tools.registry
 4. [Development Tools](#4-development-tools)
 5. [File Operations](#5-file-operations)
 6. [HTTP Tools](#6-http-tools)
-7. [IMDb Tools](#7-imdb-tools)
-8. [Memory Tools](#8-memory-tools)
-9. [Process Tools (background jobs)](#9-process-tools-background-jobs)
-10. [Reasoning Tools](#10-reasoning-tools)
-11. [Search Tools](#11-search-tools)
-12. [Shell Tools](#12-shell-tools)
-13. [ax Dispatcher](#13-ax-dispatcher)
+7. [Memory Tools](#7-memory-tools)
+8. [Process Tools (background jobs)](#8-process-tools-background-jobs)
+9. [Search Tools](#9-search-tools)
+10. [Shell Tools](#10-shell-tools)
+11. [ax Dispatcher](#11-ax-dispatcher)
 
 ---
 
@@ -136,17 +136,17 @@ Centralized, categorized tool loading. Agents load tools by category through the
 
 ### Categories
 
-The chat agent loads exactly eight tools from three categories:
+The chat agent loads exactly six tools from three categories:
 
 | Category | Constant | Tools |
 |----------|----------|-------|
-| **CORE_LITE** | `"core_lite"` | `reasoning`, `shell` |
-| **FILES_LITE** | `"files_lite"` | `read_file`, `write_file`, `edit_file`, `list_files`, `search_files` |
+| **CORE_LITE** | `"core_lite"` | `shell` |
+| **FILES_LITE** | `"files_lite"` | `read_file`, `write_file`, `edit_file`, `search_files` |
 | **AX** | `"ax"` | The unified `ax` dispatcher |
 
 `ALL_CATEGORIES` = `[CORE_LITE, FILES_LITE, AX]`.
 
-> Domain tools (web, knowledge, research, finance, IMDb, HTTP, dev, processes, documents, mcp) are **not** separate categories — they are all routed through the single `ax` dispatcher.
+> Domain tools (web, knowledge, research, HTTP, dev, processes, documents, mcp) are **not** separate categories — they are all routed through the single `ax` dispatcher.
 
 ### API
 
@@ -160,7 +160,7 @@ from aria.tools.registry import AX, CORE_LITE, FILES_LITE, get_tools
 tools = get_tools([CORE_LITE, FILES_LITE, AX])  # what the Aria agent loads
 ```
 
-Each category has a private loader that lazily imports the tool modules and wraps them with `FunctionTool.from_defaults()`, passing the model-facing description from `DESCRIPTIONS` (or `AX_DESCRIPTION`).
+Each category has a private loader that lazily imports the tool modules and wraps them with `FunctionTool.from_defaults()`, passing the model-facing description from `DESCRIPTIONS` (or `build_ax_description()`).
 
 ---
 
@@ -243,7 +243,7 @@ python("Validating module", file="module.py", check_only=True)
 
 | Module | Tools |
 |--------|-------|
-| `unified_read` | `read_file`, `list_files`, `search_files` |
+| `unified_read` | `read_file`, `search_files` |
 | `write_operations` | `write_file`, `edit_file` |
 
 All paths resolved relative to `BASE_DIR` with security validation.
@@ -265,17 +265,13 @@ Read file contents with optional chunking.
 
 **Returns:** JSON with `file_name`, `content`, `lines[]`, `total_lines`, `mode`.
 
-### `list_files(reason, pattern="*", recursive=False, max_depth=3, max_results=100, path=".")`
+### `search_files(reason, pattern="", mode="name", file_pattern="**/*", recursive=True, max_results=500, max_depth=3, context_lines=2, path=".")`
 
-List files/directories. `recursive=True` gives tree view; `False` gives flat list.
+Find files by name (`mode="name"`, regex; empty pattern lists every file),
+search content (`mode="content"`, regex), or show a folder tree
+(`mode="tree"`, depth-limited by `max_depth`).
 
-**Returns:** JSON with `files` or `tree`, plus `count`.
-
-### `search_files(reason, pattern, mode="name", file_pattern="**/*", recursive=True, max_results=500, context_lines=2, path=".")`
-
-Search by filename (`mode="name"`) or content (`mode="content"`) regex.
-
-**Returns:** JSON with `matches[]`, `count`.
+**Returns:** JSON with `matches[]`, `count`, or `tree`, plus totals.
 
 ### `write_file(reason, file_name, contents, mode="overwrite")`
 
@@ -343,45 +339,7 @@ http_request(
 
 ---
 
-## 7. IMDb Tools
-
-**Package:** `aria.tools.imdb` -- **Routed via:** `ax` (family `imdb`)
-
-Movie/TV information via the `imdbinfo` package. Returns curated field subsets.
-
-### `search_imdb_titles(reason, query, title_type?)`
-
-Search titles. `title_type`: `movie`, `series`, `episode`, `short`, `tv_movie`, `video`.
-
-**Returns:** `titles[{imdb_id, title, year, kind, rating}]`, `names[{imdb_id, name, job}]`.
-
-### `get_movie_details(reason, imdb_id)`
-
-Full movie/series details: `title`, `year`, `rating`, `genres`, `plot`, `runtime`, `directors[]`, `writers[]`, `cast[]`, `stars[]`, `awards`.
-
-### `get_person_details(reason, person_id)`
-
-Person bio and filmography highlights.
-
-### `get_person_filmography(reason, person_id)`
-
-Full filmography: `director[]`, `actor[]`, `producer[]`, `writer[]`.
-
-### `get_all_series_episodes(reason, imdb_id)`
-
-All episodes with season, episode number, title, rating, air date.
-
-### `get_movie_reviews(reason, imdb_id)`
-
-User reviews for a title.
-
-### `get_movie_trivia(reason, imdb_id)`
-
-Trivia for a title.
-
----
-
-## 8. Memory Tools
+## 7. Memory Tools
 
 **Package:** `aria.tools.memory` -- **Routed via:** `ax` (family `memory`, `inject_action` enabled)
 
@@ -469,7 +427,7 @@ Scheduled briefs run while the API server or an interactive TUI/REPL is running.
 
 ---
 
-## 9. Process Tools (background jobs)
+## 8. Process Tools (background jobs)
 
 **Package:** `aria.tools.process` -- **Routed via:** `ax` (family `processes`)
 
@@ -521,63 +479,7 @@ process("Stopping", action="stop", name="devserver")
 
 ---
 
-## 10. Reasoning Tools
-
-**Package:** `aria.tools.reasoning` -- **Category:** `CORE_LITE`
-
-`reasoning` is a structured analysis tool. Sessions persist across restarts.
-
-### `reasoning(reason, action, content?, cognitive_mode?, reasoning_type?, evidence?, confidence?, on_step?, agent_id?)`
-
-Structured analysis tool. One active session per agent (auto-managed).
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `reason` | `str` | -- | What and why |
-| `action` | `str` | -- | `start`, `step`, `reflect`, `evaluate`, `summary`, `end` |
-| `content` | `str` | `None` | Reasoning content (for `step`/`reflect`) |
-| `cognitive_mode` | `str` | `None` | `planning`, `analysis`, `evaluation`, `synthesis`, `creative`, `reflection` |
-| `reasoning_type` | `str` | `None` | `deductive`, `inductive`, `abductive`, `causal`, `probabilistic`, `analogical` |
-| `evidence` | `List[str]` | `None` | Supporting evidence |
-| `confidence` | `float` | `None` | 0.0--1.0 |
-| `on_step` | `int` | `None` | Step number (for `reflect`) |
-| `agent_id` | `str` | per-user | Resolved per requesting user; do not provide |
-
-| Action | Required | Returns |
-|--------|----------|---------|
-| `start` | -- | `session_id`, message |
-| `step` | `content` | Step data with number, mode, type, confidence |
-| `reflect` | `content` | Reflection data |
-| `evaluate` | -- | Quality scores |
-| `summary` | -- | Session summary |
-| `end` | -- | Closure confirmation |
-
-**Typical workflow:** `start` -> `step` (multiple) -> `reflect` -> `evaluate` -> `end`
-
-```python
-reasoning("Analyzing options", action="start")
-reasoning(
-    "Evaluating A",
-    action="step",
-    content="Microservices provide better scalability...",
-    cognitive_mode="analysis",
-    reasoning_type="deductive",
-    evidence=["Netflix case study"],
-    confidence=0.8,
-)
-reasoning(
-    "Checking bias",
-    action="reflect",
-    content="May be over-weighting scalability",
-    on_step=1,
-)
-reasoning("Quality check", action="evaluate")
-reasoning("Done", action="end")
-```
-
----
-
-## 11. Search Tools
+## 9. Search Tools
 
 **Package:** `aria.tools.search` -- **Routed via:** `ax` (family `web`)
 
@@ -608,37 +510,6 @@ Download files (PDFs, images, archives, HTML, etc.) to disk.
 
 **Returns:** `file_path`, `metadata` (mime_type, size_bytes), optionally a markdown version.
 
-### `get_current_weather(reason, location)`
-
-Current weather via Open-Meteo (no API key).
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `reason` | `str` | Why |
-| `location` | `str` | City name or place (e.g., `"Berlin"`) |
-
-**Returns:**
-```json
-{
-  "resolved": { "name": "Berlin", "country": "Germany", "latitude": 52.52 },
-  "current": { "temperature_c": 5.2, "wind_speed_kmh": 12.3, "conditions": "Overcast" }
-}
-```
-
-### Finance Tools (routed via `ax` family `finance`)
-
-#### `fetch_current_stock_price(reason, ticker)`
-
-Current price via Yahoo Finance. Returns `current_price`, `currency`, `market_state`, `day_change`, `day_change_percent`.
-
-#### `fetch_company_information(reason, ticker)`
-
-Company fundamentals. Returns `basic_info`, `financial_metrics`, `price_data`, `financial_health`, `analyst_data`, `location`.
-
-#### `fetch_ticker_news(reason, ticker, max_articles=10)`
-
-Recent news. Returns `articles[{title, publisher, link, publish_time}]`. Max 50 articles.
-
 ### YouTube Transcription -- routed via `ax web youtube`
 
 **Function:** `get_youtube_video_transcription` -- downloads YouTube captions to disk.
@@ -655,7 +526,7 @@ Recent news. Returns `articles[{title, publisher, link, publish_time}]`. Max 50 
 
 ---
 
-## 12. Shell Tools
+## 10. Shell Tools
 
 **Package:** `aria.tools.shell` -- **Category:** `CORE_LITE`
 
@@ -738,7 +609,7 @@ shell(
 
 ---
 
-## 13. ax Dispatcher
+## 11. ax Dispatcher
 
 **Module:** `aria.tools.ax` -- **Category:** `AX`
 
@@ -759,17 +630,14 @@ Unified dispatcher that routes `family`/`command` pairs to native Python functio
 
 | Family | Commands | Description |
 |--------|----------|-------------|
-| `web` | `search`, `academic`, `fetch`, `visit`, `click`, `close`, `weather`, `youtube` | Web/scholarly search, page visiting, content download, weather, YouTube transcripts |
+| `web` | `search`, `academic`, `fetch`, `visit`, `click`, `close`, `youtube` | Web/scholarly search, page visiting, content download, YouTube transcripts |
 | `memory` | `store`, `recall`, `search`, `list`, `update`, `delete` | Persistent key-value memory across sessions (SQLite-backed) |
 | `knowledge` | `status`, `search`, `reindex` | Knowledge hub retrieval/indexing (requires `ARIA_KNOWLEDGE_ENABLED`) |
 | `research` | `run`, `schedule_add`, `schedule_list`, `schedule_remove`, `schedule_pause`, `schedule_resume` | Deep research reports and recurring briefs |
-| `finance` | `stock`, `company`, `news` | Stock/crypto prices, company fundamentals, ticker news |
-| `imdb` | `search`, `movie`, `person`, `filmography`, `episodes`, `reviews`, `trivia` | Movies, shows, people via IMDb |
 | `http` | `request` | REST API calls (GET/POST/PUT/DELETE/PATCH). Responses persisted to disk |
 | `dev` | `run` | Execute Python code or file in a sandboxed subprocess |
 | `processes` | `start`, `stop`, `status`, `logs`, `list`, `restart`, `signal` | Manage background processes (dev servers, build watchers, pipelines) |
 | `documents` | `convert`, `extract`, `status` | Convert office/PDF/HTML to markdown; OCR images to text; check the Granite-Docling converter |
-| `check` | `extras` | Discover additional CLI tools available in the virtual environment |
 | `mcp` | `list`, `call` | Discover and invoke Model Context Protocol servers |
 | `help` | *(any)*, `lookup` | List families/commands; `lookup` fetches a family's detailed reference |
 
@@ -787,7 +655,6 @@ URLs directly when `features.mcp.user_servers.enabled` is on.
 | `visit` | `url` | -- |
 | `click` | `selector` | -- |
 | `close` | -- | -- |
-| `weather` | `location` | -- |
 | `youtube` | `url` | `languages` |
 
 ### Examples
@@ -809,14 +676,6 @@ ax(
     args={"url": "https://example.com"},
 )
 
-# Stock price
-ax(
-    reason="Check AAPL price",
-    family="finance",
-    command="stock",
-    args={"ticker": "AAPL"},
-)
-
 # Memory store
 ax(
     reason="Save preference",
@@ -836,9 +695,6 @@ ax(
         "use_shell": True,
     },
 )
-
-# Discover available CLI tools
-ax(reason="Check available tools", family="check", command="extras")
 
 # Help
 ax(reason="List web commands", family="web", command="help")
@@ -876,7 +732,6 @@ The `aria` CLI mirrors several `ax` families as `aria web ...` subcommands:
 | `aria web visit "url"` | `ax web visit` | Visit a page in the browser (stays open for click) |
 | `aria web click "selector"` | `ax web click` | Click element on the current page |
 | `aria web close` | `ax web close` | Close browser page |
-| `aria web weather "city"` | `ax web weather` | Weather forecast |
 | `aria web youtube "url"` | `ax web youtube` | YouTube transcript |
 
 ---
@@ -885,37 +740,23 @@ The `aria` CLI mirrors several `ax` families as `aria web ...` subcommands:
 
 | Task | Tool / ax command |
 |------|-------------------|
-| Think through a problem | `reasoning` |
 | Run shell commands | `shell` |
 | Read a file | `read_file` |
 | Write/create a file | `write_file` |
 | Edit lines in a file | `edit_file` |
-| List directory contents | `list_files` |
-| Search files by name/content | `search_files` |
+| List files / search by name or content / show tree | `search_files` |
 | Search the web | `ax web search` |
 | Visit a website (render JS) | `ax web visit` |
 | Click a web element | `ax web click` |
 | Close the browser page | `ax web close` |
 | Download a file | `ax web fetch` |
-| Get weather | `ax web weather` |
 | Get a YouTube transcript | `ax web youtube` |
 | Run Python code | `ax dev run` |
 | Make HTTP requests | `ax http request` |
 | Run a background job | `ax processes start` |
 | Check / stop a background job | `ax processes status` / `logs` / `stop` |
-| Get stock prices | `ax finance stock` |
-| Get company info | `ax finance company` |
-| Get ticker news | `ax finance news` |
-| Search movies/TV | `ax imdb search` |
-| Get movie details | `ax imdb movie` |
-| Get person details | `ax imdb person` |
-| Get filmography | `ax imdb filmography` |
-| Get series episodes | `ax imdb episodes` |
-| Get movie reviews | `ax imdb reviews` |
-| Get movie trivia | `ax imdb trivia` |
 | Persistent memory | `ax memory <action>` |
 | Reindex knowledge hub | `aria knowledge reindex` or `ax knowledge reindex` |
-| Discover extra CLI tools | `ax check extras` |
 | Convert office/PDF to markdown | `ax documents convert` |
 | OCR an image to text | `ax documents extract` |
 | Check Granite-Docling converter | `ax documents status` |

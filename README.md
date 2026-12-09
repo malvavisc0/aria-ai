@@ -21,19 +21,19 @@
 
 | | Feature | Description |
 |:--|:--------|:------------|
-| 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 12 domain families (48 commands) |
+| 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 9 domain families (36 commands) |
 | 🖥️ | **Terminal-first** | Textual TUI, plain REPL, one-shot CLI, and headless API |
 | 🤖 | **Local LLM Support** | Run models locally with vLLM (GPU-accelerated inference with GPTQ/AWQ quantization) |
 | 🌐 | **Browser Automation** | Lightpanda headless browser with CDP/Playwright support |
 | 🔒 | **Privacy First** | Your data stays on your machine |
-| 🌐 | **Web & Academic Research** | Web search, arXiv/PubMed/Semantic Scholar, weather, finance, and more |
+| 🌐 | **Web & Academic Research** | Web search, arXiv/PubMed/Semantic Scholar, video transcripts, and more |
 | 🔬 | **Deep Research** | `ax research run` plans sub-questions, searches web + papers + your documents, fetches open-access full text, verifies quotes, audits citations, and writes a cited report |
 | 💻 | **Code Execution** | Safe Python sandbox and shell commands |
-| 📊 | **Knowledge & Memory** | Hybrid RRF retrieval + in-process reranker, verified citations, automatic memory capture with a TUI browser, structured reasoning |
+| 📊 | **Knowledge & Memory** | Hybrid RRF retrieval + in-process reranker, verified citations, automatic memory capture with a TUI browser |
 | ⏳ | **Background Jobs & Briefs** | Long crawls, downloads, and scheduled research briefs keep going after Aria replies (`ax processes`, `ax research schedule_add`) |
 | 📄 | **Document Conversion** | Convert office/HTML/PDF uploads to markdown on demand via `ax documents convert` (MarkItDown + optional local Granite-Docling for scanned PDFs) |
 | 🔌 | **MCP Integration** | Connect stdio, SSE, and streamable-HTTP MCP servers from the CLI, TUI, and API |
-| 🔧 | **CLI Tool Commands** | Domain-specific CLI commands for search, finance, IMDb, and more |
+| 🔧 | **CLI Tool Commands** | Domain-specific CLI commands for web, memory, processes, knowledge, and more |
 
 ---
 
@@ -117,25 +117,22 @@ Aria registers a small set of named tools and route everything else through a si
 
 | Group | Tools |
 |:------|:------|
-| 🧠 Core | `reasoning` · `shell` |
-| 📁 Files | `read_file`, `write_file`, `edit_file`, `list_files`, `search_files` |
+| 🧠 Core | `shell` |
+| 📁 Files | `read_file`, `write_file`, `edit_file`, `search_files` |
 | 🔀 `ax` | The dispatcher above — routes to the domain families below |
 
-**`ax` domain families** — 12 families, 48 commands (call `ax help` in-app to list them live):
+**`ax` domain families** — 9 families, 36 commands (call `ax help` in-app to list them live):
 
 | Family | Commands |
 |:-------|:---------|
-| `web` | search, academic, fetch, visit, click, close, weather, youtube |
+| `web` | search, academic, fetch, visit, click, close, youtube |
 | `memory` | store, recall, search, list, update, delete |
 | `knowledge` | status, search, reindex |
 | `research` | run, schedule_add, schedule_list, schedule_remove, schedule_pause, schedule_resume |
-| `finance` | stock, company, news |
-| `imdb` | search, movie, person, filmography, episodes, reviews, trivia |
 | `http` | request |
 | `dev` | run |
 | `processes` | start, stop, status, logs, list, restart, signal |
 | `documents` | convert, extract, status |
-| `check` | extras |
 | `mcp` | list, call |
 
 Domain tools are also available as CLI commands via `ax` (e.g., `ax web search`, `ax memory store`, `ax dev run`).
@@ -275,7 +272,6 @@ Agent-facing commands for research, knowledge, code execution, and workflow mana
 ax web search "query"         # Web search
 ax web academic "query"       # arXiv / PubMed / Semantic Scholar
 ax web fetch "url"            # Fetch URL content
-ax web weather "city"         # Weather forecast
 
 # Deep research
 ax research run "question"    # Plan, search, verify quotes, write a cited report

@@ -88,7 +88,7 @@ COMMAND_GROUPS = [
     {
         "title": "Research",
         "commands": [
-            ("web", "Search, fetch pages, get weather"),
+            ("web", "Search, fetch pages, get transcripts"),
         ],
     },
     {

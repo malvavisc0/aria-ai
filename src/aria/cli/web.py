@@ -7,7 +7,6 @@ All internet-facing commands live here:
     aria web visit "url"           Visit a page in the browser (stays open for click)
     aria web click "selector"      Click an element on the visited page
     aria web close                 Close the current browser page
-    aria web weather "city"        Get weather conditions
     aria web youtube "url"         Fetch a YouTube transcript
 """
 
@@ -138,19 +137,8 @@ def close_cmd():
 
 
 # ------------------------------------------------------------------
-# Weather / YouTube (internet lookups)
+# YouTube (internet lookups)
 # ------------------------------------------------------------------
-
-
-@app.command("weather")
-def weather_cmd(
-    location: str = typer.Argument(..., help="City name or location"),
-):
-    """Get current weather conditions for a location."""
-    from aria.tools.search import get_current_weather
-
-    result = get_current_weather(reason="CLI weather lookup", location=location)
-    typer.echo(result)
 
 
 @app.command("youtube")
