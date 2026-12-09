@@ -436,12 +436,13 @@ def _estimate_kv_cache_mb(
     Reads ``num_hidden_layers``, ``num_key_value_heads`` (or
     ``num_attention_heads`` for MHA), and ``head_dim`` (or derives it from
     ``hidden_size / num_attention_heads``) to compute the exact KV cache
-    footprint.
+    footprint. Loop-transformer configs (``num_loops``) re-use layers, so
+    every layer contributes ``num_loops`` virtual copies of KV.
 
     Formula::
 
         bytes_per_elem = 1 if fp8, else 2 (fp16)
-        kv_per_token   = 2 × num_layers × num_kv_heads × head_dim × bytes
+        kv_per_token   = 2 × num_layers × num_loops × num_kv_heads × head_dim × bytes
         total_bytes    = kv_per_token × context_size
 
     Returns:
@@ -470,6 +471,12 @@ def _estimate_kv_cache_mb(
     )
     if attn_layers:
         num_layers = attn_layers
+
+    # Loop-transformer stacks re-use layers ``num_loops`` times and store
+    # KV for every virtual layer — scale the effective depth accordingly.
+    loops = _cfg_lookup(cfg, text_cfg, "num_loops")
+    if loops:
+        num_layers *= int(loops)
 
     # O(1) lookup for bytes per element
     bytes_per_elem = _kv_bytes_per_elem(kv_cache_dtype)

@@ -161,3 +161,30 @@ def test_kv_cache_memory_override_none_when_unreachable(
         str(tmp_path), _CTX, "fp8", 0.50
     )
     assert override is None
+
+
+def _write_looped_config(model_dir: Path) -> None:
+    """Nanbeige4.3-3B-style looped transformer: 22 layers run twice."""
+    config = {
+        "model_type": "nanbeige",
+        "num_hidden_layers": 22,
+        "num_loops": 2,
+        "num_key_value_heads": 8,
+        "head_dim": 128,
+    }
+    (model_dir / "config.json").write_text(json.dumps(config))
+
+
+def test_kv_floor_counts_loop_virtual_layers(tmp_path: Path) -> None:
+    """``num_loops`` re-uses layers; KV is stored per virtual layer.
+
+    Regression (Nanbeige4.3-3B-FP8, 2026-12-09): ignoring ``num_loops``
+    underestimated the floor by 2x (5.9 GiB vs vLLM's stated 11.0 GiB
+    need at 131072) and the engine refused to start.
+    """
+    _write_looped_config(tmp_path)
+    floor = kv_floor_mb(str(tmp_path), _CTX, "fp8")
+    assert floor is not None
+    # 44 virtual layers x 2 (K+V) x 8 kv heads x 128 dim x 1 B (fp8)
+    # x 131648 block-rounded tokens = 11313 MiB x 1.05 slack = 11878.
+    assert floor == 11878
