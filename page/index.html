@@ -21,8 +21,7 @@
     <meta name="twitter:title" content="Aria | Your local AI assistant">
     <meta name="twitter:description" content="Aria is an open-source, local-first AI assistant: an answer-first terminal notebook with cited deep research, personal memory, and a document knowledge hub — plus a headless API.">
     <meta name="twitter:image" content="https://malvavisc0.github.io/aria-ai/og.png">
-    <meta name="twitter:image:alt" content="Aria terminal notebook showing an answer with sources and a session panel">
-    <link rel="icon" href="https://raw.githubusercontent.com/malvavisc0/aria-ai/refs/heads/master/src/aria/public/favicon.png" type="image/png">
+    <meta name="twitter:image:alt" content="Aria — your own AI, in your terminal: open-source, local-first terminal AI assistant">
     <script>
         try {
             if (localStorage.getItem('aria-theme') === 'light') document.documentElement.dataset.theme = 'light';
@@ -226,7 +225,7 @@
                     </li>
                     <li class="feature">
                         <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></div>
-                        <h3>One tool registry</h3><p>The <code>ax</code> dispatcher brings web, memory, documents, finance, and your MCP servers into one interface.</p>
+                        <h3>One tool registry</h3><p>The <code>ax</code> dispatcher brings web, memory, documents, deep research, and your MCP servers into one interface.</p>
                     </li>
                     <li class="feature">
                         <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg></div>
@@ -255,19 +254,16 @@
                         <caption class="sr-only">Aria tool categories, commands, and their routes</caption>
                         <thead><tr><th scope="col">Category</th><th scope="col">Commands</th><th scope="col">Route</th></tr></thead>
                         <tbody>
-                            <tr><th scope="row">Core</th><td>reasoning, shell</td><td>direct</td></tr>
-                            <tr><th scope="row">Files</th><td>read_file, write_file, edit_file, list_files, search_files</td><td>direct</td></tr>
-                            <tr><th scope="row">Web</th><td>search, academic, fetch, visit, click, close, weather, youtube</td><td>ax</td></tr>
+                            <tr><th scope="row">Core</th><td>shell</td><td>direct</td></tr>
+                            <tr><th scope="row">Files</th><td>read_file, write_file, edit_file, search_files</td><td>direct</td></tr>
+                            <tr><th scope="row">Web</th><td>search, academic, fetch, visit, click, screenshot, close, youtube</td><td>ax</td></tr>
                             <tr><th scope="row">Memory</th><td>store, recall, search, list, update, delete</td><td>ax</td></tr>
                             <tr><th scope="row">Knowledge</th><td>status, search, reindex</td><td>ax</td></tr>
                             <tr><th scope="row">Research</th><td>run, schedule_add, schedule_list, schedule_remove, schedule_pause, schedule_resume</td><td>ax</td></tr>
-                            <tr><th scope="row">Finance</th><td>stock, company, news</td><td>ax</td></tr>
-                            <tr><th scope="row">IMDb</th><td>search, movie, person, filmography, episodes, reviews, trivia</td><td>ax</td></tr>
                             <tr><th scope="row">HTTP</th><td>request</td><td>ax</td></tr>
                             <tr><th scope="row">Dev</th><td>run</td><td>ax</td></tr>
                             <tr><th scope="row">Processes</th><td>start, stop, status, logs, list, restart, signal</td><td>ax</td></tr>
                             <tr><th scope="row">Documents</th><td>convert, extract, status</td><td>ax</td></tr>
-                            <tr><th scope="row">Check</th><td>extras</td><td>ax</td></tr>
                             <tr><th scope="row">MCP</th><td>list, call</td><td>ax</td></tr>
                         </tbody>
                     </table>

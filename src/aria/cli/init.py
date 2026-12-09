@@ -272,17 +272,15 @@ def _verify_preflight(dry_run: bool) -> None:
 
 
 def _bootstrap_aria_home() -> None:
-    """Step 1 — env file, dirs, DB, logs, assets (idempotent)."""
+    """Step 1 — env file, dirs, DB, logs (idempotent)."""
     from aria.initializer import (
         is_initialized,
         run_initialization,
-        setup_public_assets,
     )
 
     if not is_initialized():
         console.print("[cyan]→[/cyan] Bootstrapping ARIA_HOME...")
         run_initialization()
-    setup_public_assets()
 
 
 def _apply_features(

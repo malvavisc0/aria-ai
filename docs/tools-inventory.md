@@ -663,9 +663,11 @@ URLs directly when `features.mcp.user_servers.enabled` is on.
 | Command | Required | Optional |
 |---------|----------|----------|
 | `search` | `query` | `max_results` |
+| `academic` | `query` | `sources`, `max_results` |
 | `fetch` | `url` | `output`, `convert_to_markdown`, `custom_headers`, `max_size` |
 | `visit` | `url` | -- |
 | `click` | `selector` | -- |
+| `screenshot` | -- | `full_page` |
 | `close` | -- | -- |
 | `youtube` | `url` | `languages` |
 

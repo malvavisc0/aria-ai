@@ -14,14 +14,10 @@ def main():
     from aria.initializer import (
         is_initialized,
         run_initialization,
-        setup_public_assets,
     )
 
     if not is_initialized():
         run_initialization()
-
-    # Idempotent — mirrors the aria CLI entry point.
-    setup_public_assets()
 
     # Entry-point gate (Decision 3): the agent CLI needs models/tools ready,
     # so refuse every command until `aria init` has completed. Help-style

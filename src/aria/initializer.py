@@ -10,7 +10,7 @@ Creates required files and directories on first launch:
 import secrets
 from importlib.resources import as_file, files
 from pathlib import Path
-from shutil import copy2, copyfile
+from shutil import copyfile
 
 from rich.console import Console
 
@@ -169,51 +169,6 @@ def setup_database() -> None:
     console.print("   [green]✓[/green] Initialized database")
 
 
-def _copy_tree(src: Path, dest: Path) -> int:
-    """Recursively mirror files from *src* into *dest*, skipping existing.
-
-    Existing files are left untouched so user customizations (e.g. an edited
-    ``custom.css``) survive upgrades.  Returns the number of files copied.
-    """
-    copied = 0
-    for item in src.iterdir():
-        target = dest / item.name
-        if item.is_dir():
-            target.mkdir(parents=True, exist_ok=True)
-            copied += _copy_tree(item, target)
-        elif not target.exists():
-            copy2(item, target)
-            copied += 1
-    return copied
-
-
-def setup_public_assets() -> None:
-    """Sync public/ brand assets (logos, favicon) into ARIA_HOME.
-
-    When running from a pip-installed package (e.g. Docker), these files live
-    inside the installed package and must be mirrored into ARIA_HOME. Missing
-    files are copied on every boot so new assets reach existing installs.
-    """
-    import os
-
-    aria_home = Path(os.environ.get("ARIA_HOME", Path.home() / ".aria"))
-    public_dest = aria_home / "public"
-
-    public_ref = files("aria").joinpath("public")
-    with as_file(public_ref) as public_src:
-        if not public_src.is_dir():
-            return
-
-        public_dest.mkdir(parents=True, exist_ok=True)
-        copied = _copy_tree(public_src, public_dest)
-
-    if copied:
-        console.print(
-            f"   [green]✓[/green] Installed {copied} new public asset(s) "
-            "(CSS, logos, icons)"
-        )
-
-
 def setup_logs() -> None:
     """Create log file if it doesn't exist."""
     from aria.config.folders import Debug
@@ -231,5 +186,4 @@ def run_initialization() -> None:
     setup_directories()
     setup_database()
     setup_logs()
-    setup_public_assets()
     console.print()

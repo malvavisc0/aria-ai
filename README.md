@@ -468,7 +468,6 @@ ARIA_VLLM_GPU_MEMORY_UTILIZATION =
 ├── db/                    # SQLite (aria.db, tools.db) and ChromaDB
 ├── models/                # Downloaded model files
 ├── knowledge/             # Knowledge-hub documents
-├── public/                # Brand assets (logos, favicon, CSS)
 ├── logs/                  # Runtime logs
 ├── processes.json         # Background jobs started with ax processes
 └── storage/               # Tool file storage

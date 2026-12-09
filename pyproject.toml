@@ -62,7 +62,6 @@ exclude = ["*.tests", "*.tests.*"]
 aria = [
     ".env.example",
     "py.typed",
-    "public/*.png",
     "bootstrap/models.json",
 ]
 # The docling worker is installed editable from this directory

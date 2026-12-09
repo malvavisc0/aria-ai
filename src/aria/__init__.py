@@ -38,14 +38,10 @@ def main():
     from aria.initializer import (
         is_initialized,
         run_initialization,
-        setup_public_assets,
     )
 
     if not is_initialized():
         run_initialization()
-
-    # Idempotent — ensures assets exist even for already-initialized setups.
-    setup_public_assets()
 
     # Entry-point gate (Decision 3): refuse to run anything but `init` /
     # `config paths` / help until the init-completed marker exists.
