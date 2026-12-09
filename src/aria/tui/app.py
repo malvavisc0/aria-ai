@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import sys
 from collections.abc import Iterable
 from contextlib import aclosing
 from datetime import datetime
@@ -188,6 +190,7 @@ class AriaTUI(App[None]):
         *,
         model: str | None = None,
         remote: bool = False,
+        locale_hint: bool = False,
     ) -> None:
         super().__init__()
         for theme in THEMES.values():
@@ -199,6 +202,7 @@ class AriaTUI(App[None]):
         self.conversation = conversation
         self._model = model
         self._mode = "Remote" if remote else "Local"
+        self._locale_hint = locale_hint
         self._thread_ids: list[str] = []
         self._thread_titles: list[str] = []
         self._pending_delete: str | None = None
@@ -285,6 +289,17 @@ class AriaTUI(App[None]):
         self._update_hints()
         self.call_after_refresh(self._update_hints)
         self.run_worker(self._refresh_capabilities(), exclusive=True, group="session")
+        if self._locale_hint:
+            logger.warning(
+                "terminal locale is not UTF-8; rendering forced to UTF-8 — "
+                "set LANG=C.UTF-8 to avoid missing symbols"
+            )
+            self.notify(
+                "Terminal locale is not UTF-8 — symbols and emoji may be "
+                "missing. Set LANG=C.UTF-8 to fix.",
+                title="Locale",
+                severity="warning",
+            )
 
     def on_resize(self, event: events.Resize) -> None:
         self._apply_layout(event.size.width)
@@ -1322,6 +1337,30 @@ class AriaTUI(App[None]):
         await super().action_quit()
 
 
+def _ensure_utf8_rendering() -> bool:
+    """Best-effort UTF-8 switch for the Textual render stream.
+
+    Textual paints through ``sys.__stderr__``, whose encoding follows the
+    process locale; under ``LC_ALL=C`` it is ASCII and every non-ASCII
+    glyph is dropped on write. Switching the stream to UTF-8 keeps emoji
+    and symbols renderable even when the terminal locale is misconfigured.
+
+    Returns:
+        True when the locale encoding was not UTF-8, i.e. the user should
+        be told to fix their locale.
+    """
+    stream = sys.__stderr__
+    if not isinstance(stream, io.TextIOWrapper):
+        return False
+    if (stream.encoding or "").lower().startswith("utf"):
+        return False
+    try:
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    except (ValueError, OSError):
+        logger.warning("could not switch the render stream to UTF-8")
+    return True
+
+
 async def run_tui(
     engine: ConversationEngine,
     store: ConversationStore,
@@ -1329,6 +1368,7 @@ async def run_tui(
     conversation: ConversationRecord,
 ) -> None:
     """Run the TUI until the user quits."""
+    locale_hint = _ensure_utf8_rendering()
     state = get_state()
     app = AriaTUI(
         engine,
@@ -1337,5 +1377,6 @@ async def run_tui(
         conversation,
         model=state.llm.model if state.llm else None,
         remote=Vllm.remote,
+        locale_hint=locale_hint,
     )
     await app.run_async()

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Literal
@@ -48,7 +50,7 @@ from aria.core.store.store import (
     ConversationStore,
     UserRecord,
 )
-from aria.tui.app import ActivityPulse, AriaTUI
+from aria.tui.app import ActivityPulse, AriaTUI, _ensure_utf8_rendering
 from aria.tui.capabilities import CapabilitiesScreen
 from aria.tui.overlays import HelpScreen, ThemePicker
 from aria.tui.theme import (
@@ -1573,3 +1575,40 @@ async def test_memory_screen_lists_and_deletes_entries(test_tools_db) -> None:
         await pilot.press("escape")
         await pilot.pause()
         assert not isinstance(app.screen, MemoryScreen)
+
+
+class TestUtf8Rendering:
+    """Locale repair for the Textual render stream."""
+
+    def test_switches_non_utf8_stream(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="latin-1")
+        monkeypatch.setattr(sys, "__stderr__", stream)
+        assert _ensure_utf8_rendering() is True
+        assert stream.encoding == "utf-8"
+
+    def test_keeps_utf8_stream(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        monkeypatch.setattr(sys, "__stderr__", stream)
+        assert _ensure_utf8_rendering() is False
+        assert stream.encoding == "utf-8"
+
+    def test_ignores_streams_without_reconfigure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(sys, "__stderr__", io.StringIO())
+        assert _ensure_utf8_rendering() is False
+
+    async def test_locale_hint_notifies_on_mount(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        store, user, conversation, engine = _fixtures()
+        app = AriaTUI(engine, store, user, conversation, locale_hint=True)
+        notified: list[str] = []
+
+        def fake_notify(message: str, **kwargs: object) -> None:
+            notified.append(message)
+
+        monkeypatch.setattr(app, "notify", fake_notify)
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.pause()
+        assert notified and "UTF-8" in notified[0]
