@@ -32,6 +32,11 @@
     --success: #879a39;
     --success-glow: #879a3926;
     --signal-opacity: 1;
+    --stage-dot: #5598d61c;
+    --stage-center: #242322;
+    --stage-edge: #100f0f;
+    --stage-scrollbar: #6a7468;
+    --stage-scrollbar-bg: #1c1b1a;
     --sans: Geist, system-ui, sans-serif;
     --mono: 'Geist Mono', ui-monospace, monospace;
     --gutter: clamp(1.125rem, 4.5vw, 4.5rem);
@@ -58,6 +63,11 @@
     --success: #516408;
     --success-glow: #51640826;
     --signal-opacity: 0.45;
+    --stage-dot: #205ea61c;
+    --stage-center: #f2f0e5;
+    --stage-edge: #fffcf0;
+    --stage-scrollbar: #797d77;
+    --stage-scrollbar-bg: #f2f0e5;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -348,7 +358,7 @@ a, button, summary { -webkit-tap-highlight-color: var(--glow); }
     display: block;
     margin-inline: 0.5rem;
     border-radius: 0.3125rem;
-    background: #100f0f;
+    background: var(--bg);
     cursor: zoom-in;
 }
 
@@ -453,9 +463,9 @@ a, button, summary { -webkit-tap-highlight-color: var(--glow); }
     padding: 0.875rem;
     border-end-end-radius: 0.75rem;
     background:
-        radial-gradient(circle, #5598d61c 1px, transparent 1px) 0 0 / 16px 16px,
-        radial-gradient(ellipse at center, #242322, #100f0f 75%);
-    scrollbar-color: #6a7468 #1c1b1a;
+        radial-gradient(circle, var(--stage-dot) 1px, transparent 1px) 0 0 / 16px 16px,
+        radial-gradient(ellipse at center, var(--stage-center), var(--stage-edge) 75%);
+    scrollbar-color: var(--stage-scrollbar) var(--stage-scrollbar-bg);
 }
 
 .shot-stage img { width: auto; height: auto; max-height: 100%; object-fit: contain; }

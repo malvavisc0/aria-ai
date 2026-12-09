@@ -8,9 +8,39 @@ function updateThemeLabel() {
 
 theme.hidden = false;
 updateThemeLabel();
+const themedAssets = Array.from(document.querySelectorAll('[data-light]'));
+for (const asset of themedAssets) {
+    if (asset.tagName === 'SOURCE') {
+        asset.dataset.dark = asset.getAttribute('srcset');
+    } else if (asset.tagName === 'IMG') {
+        asset.dataset.dark = asset.getAttribute('src');
+        if (asset.dataset.lightAlt) asset.dataset.darkAlt = asset.alt;
+    } else {
+        asset.dataset.dark = asset.getAttribute('href');
+    }
+}
+
+function applyThemeAssets() {
+    const light = root.dataset.theme === 'light';
+    for (const asset of themedAssets) {
+        const url = light ? asset.dataset.light : asset.dataset.dark;
+        if (asset.tagName === 'SOURCE') {
+            if (asset.getAttribute('srcset') !== url) asset.setAttribute('srcset', url);
+        } else if (asset.tagName === 'IMG') {
+            if (asset.getAttribute('src') !== url) asset.setAttribute('src', url);
+            if (asset.dataset.lightAlt) asset.alt = light ? asset.dataset.lightAlt : asset.dataset.darkAlt;
+        } else if (asset.getAttribute('href') !== url) {
+            asset.setAttribute('href', url);
+        }
+    }
+}
+
+applyThemeAssets();
+
 theme.addEventListener('click', () => {
     root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
     updateThemeLabel();
+    applyThemeAssets();
     try {
         localStorage.setItem('aria-theme', root.dataset.theme);
     } catch { /* The theme still works without storage. */ }
