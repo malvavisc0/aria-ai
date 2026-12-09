@@ -437,13 +437,19 @@ def _estimate_kv_cache_mb(
     ``num_attention_heads`` for MHA), and ``head_dim`` (or derives it from
     ``hidden_size / num_attention_heads``) to compute the exact KV cache
     footprint. Loop-transformer configs (``num_loops``) re-use layers, so
-    every layer contributes ``num_loops`` virtual copies of KV.
+    every layer contributes ``num_loops`` virtual copies of KV. MLA configs
+    (``kv_lora_rank``) store one latent per token per MLA layer instead of
+    per-head K/V.
 
-    Formula::
+    Formula (GQA/MHA)::
 
         bytes_per_elem = 1 if fp8, else 2 (fp16)
         kv_per_token   = 2 × num_layers × num_loops × num_kv_heads × head_dim × bytes
         total_bytes    = kv_per_token × context_size
+
+    Formula (MLA)::
+
+        kv_per_token   = mla_layers × (kv_lora_rank + qk_rope_head_dim) × bytes
 
     Returns:
         KV cache size in MiB, or None if config.json is unavailable.
@@ -458,6 +464,55 @@ def _estimate_kv_cache_mb(
     except (json.JSONDecodeError, OSError):
         return None
 
+    text_cfg = cfg.get("text_config") or {}
+
+    # MLA latent-KV models (Kimi/Ling ``kv_lora_rank``): the cache stores one
+    # latent of ``kv_lora_rank + qk_rope_head_dim`` per token per MLA layer —
+    # the KDA/linear layers hold O(1) recurrent state and are ignored here.
+    kv_lora_rank = _cfg_lookup(cfg, text_cfg, "kv_lora_rank")
+    if kv_lora_rank:
+        rope_dim = _cfg_lookup(cfg, text_cfg, "qk_rope_head_dim") or 0
+        group = _cfg_lookup(cfg, text_cfg, "layer_group_size") or 1
+        params = _kv_arch_params(cfg)
+        num_layers = (
+            params[0]
+            if params
+            else (_cfg_lookup(cfg, text_cfg, "num_hidden_layers") or 0)
+        )
+        # Mirror vLLM's BailingMoeV3 layer split: one MLA layer per group.
+        mla_layers = sum(
+            1
+            for idx in range(num_layers)
+            if (idx + 1) % group == 0 or idx >= num_layers // group * group
+        )
+        bytes_per_elem = _kv_bytes_per_elem(kv_cache_dtype)
+        kv_per_token = mla_layers * (kv_lora_rank + rope_dim) * bytes_per_elem
+        total_bytes = kv_per_token * context_size
+        # vLLM's hybrid budget also holds one KDA recurrent state per
+        # non-MLA layer and request: a conv state (3 x heads*dim x
+        # (kernel-1)) plus the (heads, dim, dim) delta matrix — see
+        # vllm.model_executor.layers.mamba.mamba_utils.kda_state_shape.
+        kda_layers = num_layers - mla_layers
+        attn_heads = _cfg_lookup(cfg, text_cfg, "num_attention_heads") or 0
+        head_dim_val = _cfg_lookup(cfg, text_cfg, "head_dim") or 0
+        conv_kernel = _cfg_lookup(cfg, text_cfg, "short_conv_kernel_size") or 4
+        if kda_layers and attn_heads and head_dim_val:
+            proj = attn_heads * head_dim_val
+            state_elems = 3 * proj * (conv_kernel - 1) + proj * head_dim_val
+            total_bytes += kda_layers * state_elems * 2
+        kv_mb = int(total_bytes // (1024 * 1024))
+        logger.debug(
+            "KV cache from config.json (MLA): layers={} (latent), "
+            "kv_lora_rank={}, rope_dim={}, dtype={}, ctx={} → {} MiB",
+            mla_layers,
+            kv_lora_rank,
+            rope_dim,
+            kv_cache_dtype,
+            context_size,
+            kv_mb,
+        )
+        return kv_mb
+
     # Extract architecture parameters
     params = _kv_arch_params(cfg)
     if params is None:
@@ -465,7 +520,6 @@ def _estimate_kv_cache_mb(
     num_layers, num_kv_heads, head_dim = params
 
     # Account for hybrid Mamba+attention models
-    text_cfg = cfg.get("text_config") or {}
     attn_layers = _count_attn_layers(
         text_cfg.get("layer_types") or cfg.get("layer_types")
     )

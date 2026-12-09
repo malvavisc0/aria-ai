@@ -39,9 +39,6 @@ BLOCKED_COMMANDS = [
 
 # Default working directory for shell commands — the agent workspace.
 BASE_DIR = Path(
-    os.environ.get(
-        "ARIA_TOOLS_DATA_FOLDER",
-        os.environ.get("TOOLS_DATA_FOLDER", str(Workspace.path)),
-    )
+    os.environ.get("ARIA_TOOLS_DATA_FOLDER", str(Workspace.path)),
 ).resolve()
 BASE_DIR.mkdir(parents=True, exist_ok=True)

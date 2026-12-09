@@ -102,6 +102,7 @@ class Vllm:
     )
     reasoning_parser: str = get_optional_env("ARIA_VLLM_REASONING_PARSER", "")
     chat_template_kwargs: str = get_optional_env("ARIA_VLLM_CHAT_TEMPLATE_KWARGS", "")
+    attention_backend: str = get_optional_env("ARIA_VLLM_ATTENTION_BACKEND", "")
     vision_enabled: bool = (
         get_optional_env("ARIA_VLLM_VISION_ENABLED", "").lower() == "true"
     )
@@ -287,23 +288,13 @@ class Browser:
     binary is not installed. Run 'aria browser download' to install.
 
     The release binary is the ``-stealth`` build, so stealth mode is on by
-    default. Set ``ARIA_BROWSER_STEALTH=false`` (or the legacy
-    ``OBSCURA_STEALTH``) only when tracker blocking or TLS impersonation
-    breaks a specific site.
+    default. Set ``ARIA_BROWSER_STEALTH=false`` only when tracker blocking
+    or TLS impersonation breaks a specific site.
     """
 
-    version: str = get_optional_env(
-        "ARIA_BROWSER_VERSION", get_optional_env("OBSCURA_VERSION", "0.2.8")
-    )
-    port: int = int(
-        get_optional_env("ARIA_BROWSER_PORT", get_optional_env("OBSCURA_PORT", "9222"))
-    )
-    stealth: bool = (
-        get_optional_env(
-            "ARIA_BROWSER_STEALTH", get_optional_env("OBSCURA_STEALTH", "true")
-        ).lower()
-        == "true"
-    )
+    version: str = get_optional_env("ARIA_BROWSER_VERSION", "0.2.8")
+    port: int = int(get_optional_env("ARIA_BROWSER_PORT", "9222"))
+    stealth: bool = get_optional_env("ARIA_BROWSER_STEALTH", "true").lower() == "true"
 
     @classmethod
     def get_bin_path(cls) -> Path:

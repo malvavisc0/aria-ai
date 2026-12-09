@@ -54,6 +54,7 @@ class _VllmCommandMixin(_VllmContextMixin):
         tool_call_parser: str | None = None,
         reasoning_parser: str | None = None,
         chat_template_kwargs: str | None = None,
+        attention_backend: str = "",
         vision_enabled: bool = False,
         enforce_eager: bool = True,
         data_parallel_size: int = 1,
@@ -179,7 +180,12 @@ class _VllmCommandMixin(_VllmContextMixin):
 
         cmd.extend(
             _resolve_kv_cache_flags(
-                kv_cache_dtype, offloading_active, kv_offloading_backend, vision_enabled
+                kv_cache_dtype,
+                offloading_active,
+                kv_offloading_backend,
+                vision_enabled,
+                model_path=model_path,
+                attention_backend=attention_backend,
             )
         )
         cmd.extend(
@@ -266,7 +272,10 @@ class _VllmCommandMixin(_VllmContextMixin):
         # (~15% of the budget at this class) — far below the finalizer's
         # reserve, which is exactly why the override helps.
         physical = managed - weights - int(0.15 * managed)
-        needed = int(floor_mb * 1.03)
+        # 10% over the slacked floor: covers vLLM's per-block rounding plus
+        # hybrid-model block allocation (mamba states counted per block),
+        # which a 3% margin under-reserved by a few MiB at 128K.
+        needed = int(floor_mb * 1.10)
         if needed > physical:
             return None
         return needed
@@ -343,6 +352,7 @@ class _VllmCommandMixin(_VllmContextMixin):
             api_key=VllmConfig.api_key,
             served_model_name=Chat.model,
             tool_call_parser=VllmConfig.tool_call_parser,
+            attention_backend=VllmConfig.attention_backend,
             reasoning_parser=VllmConfig.reasoning_parser,
             chat_template_kwargs=VllmConfig.chat_template_kwargs or None,
             vision_enabled=VllmConfig.vision_enabled,

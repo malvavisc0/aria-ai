@@ -188,3 +188,35 @@ def test_kv_floor_counts_loop_virtual_layers(tmp_path: Path) -> None:
     # 44 virtual layers x 2 (K+V) x 8 kv heads x 128 dim x 1 B (fp8)
     # x 131648 block-rounded tokens = 11313 MiB x 1.05 slack = 11878.
     assert floor == 11878
+
+
+def _write_mla_config(model_dir: Path) -> None:
+    """Ling-3.0-tiny-style MLA/KDA hybrid: 24 layers, one MLA per group of 4."""
+    config = {
+        "model_type": "bailing_hybrid",
+        "num_hidden_layers": 24,
+        "layer_group_size": 4,
+        "num_attention_heads": 16,
+        "num_key_value_heads": 16,
+        "head_dim": 128,
+        "kv_lora_rank": 512,
+        "qk_rope_head_dim": 64,
+        "v_head_dim": 128,
+    }
+    (model_dir / "config.json").write_text(json.dumps(config))
+
+
+def test_kv_floor_mla_uses_latent_cache(tmp_path: Path) -> None:
+    """MLA caches one latent per token per MLA layer, not per-head K/V.
+
+    Regression (Ling-3.0-tiny, 2026-12-09): the dense formula estimated
+    12 GB for a 128K context when the latent cache needs ~0.43 GiB, and
+    the VRAM budget check refused to start the engine.
+    """
+    _write_mla_config(tmp_path)
+    floor = kv_floor_mb(str(tmp_path), _CTX, "fp8")
+    assert floor is not None
+    # 6 MLA layers x (512 lora + 64 rope) x 1 B (fp8) x 131648
+    # block-rounded tokens = 433 MiB, plus 18 KDA recurrent states
+    # (~10 MiB) = 443 MiB x 1.05 slack = 465.
+    assert floor == 465
