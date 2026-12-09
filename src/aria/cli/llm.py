@@ -7,8 +7,7 @@ server over HTTP.  Aria's own environment never imports vLLM.
 Commands:
     install: Build the isolated vLLM venv and install the pinned wheel
     update: Recreate the isolated venv at a newer version
-    uninstall: Remove the isolated venv (+ ``--legacy`` to purge an
-        in-Aria-env copy from before the detach)
+    uninstall: Remove the isolated venv
     status: Check installation status, version, and venv path
     info: Show vLLM configuration details
     start: Start the vLLM inference server
@@ -40,9 +39,6 @@ Example:
 
     # Remove the isolated venv
     aria llm uninstall
-
-    # Remove a legacy in-Aria-env copy
-    aria llm uninstall --legacy
     ```
 """
 
@@ -59,19 +55,6 @@ app = typer.Typer(
 
 console = Console()
 error_console = Console(stderr=True, style="bold red")
-
-
-def _print_legacy_notice() -> None:
-    """Warn if a vLLM copy lingers in Aria's own environment."""
-    from aria.scripts.vllm import detect_legacy_vllm
-
-    legacy = detect_legacy_vllm()
-    if legacy:
-        console.print(
-            f"[yellow]Note:[/yellow] vLLM {legacy} found in Aria's own "
-            "environment; it is now ignored. Remove it with "
-            "`aria llm uninstall --legacy`."
-        )
 
 
 def _remote_notice(action: str) -> bool:
@@ -111,7 +94,6 @@ def install_command(
     except Exception as e:
         error_console.print(f"[red]✗[/red] Installation failed: {e}")
         raise typer.Exit(1)
-    _print_legacy_notice()
 
 
 def _resolve_update_target(version: str | None, latest: bool) -> str:
@@ -209,31 +191,18 @@ def update_command(
 
 
 @app.command("uninstall")
-def uninstall_command(
-    legacy: bool = typer.Option(
-        False,
-        "--legacy",
-        help="Purge a vLLM copy in Aria's own .venv (from before the detach) "
-        "instead of the isolated venv.",
-    ),
-):
-    """Remove the isolated vLLM venv (or a legacy in-Aria-env copy).
+def uninstall_command():
+    """Remove the isolated vLLM venv.
 
     Example:
         ```bash
         aria llm uninstall            # remove ~/.aria/venvs/vllm + shim
-        aria llm uninstall --legacy   # remove vLLM from Aria's own .venv
         ```
     """
     if _remote_notice("uninstall"):
         return
 
-    from aria.scripts.vllm import uninstall_legacy_vllm, uninstall_vllm
-
-    if legacy:
-        uninstall_legacy_vllm()
-        console.print("[green]✓[/green] Removed vLLM from Aria's own environment.")
-        return
+    from aria.scripts.vllm import uninstall_vllm
 
     try:
         uninstall_vllm()
@@ -268,7 +237,6 @@ def check_status():
         table.add_row("Install", "Run: aria llm install")
 
     console.print(table)
-    _print_legacy_notice()
 
 
 def _or_dim(value, dim_label: str) -> str:

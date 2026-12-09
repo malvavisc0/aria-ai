@@ -5,7 +5,6 @@ Covers the detached install model: vLLM lives in an isolated venv at
 glob (never an ``import vllm`` subprocess).
 """
 
-import importlib.metadata
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,12 +14,10 @@ from aria.scripts.vllm import (
     _make_shim,
     _resolve_extra_index_url,
     detect_install_target,
-    detect_legacy_vllm,
     get_latest_vllm_version,
     get_vllm_version,
     install_vllm,
     is_vllm_installed,
-    uninstall_legacy_vllm,
     uninstall_vllm,
     update_vllm,
 )
@@ -388,44 +385,6 @@ class TestUpdateVllm:
             update_vllm()
 
         mock_install.assert_called_once_with(version="9.9.9")
-
-
-class TestLegacy:
-    """Tests for legacy in-Aria-env detection & cleanup."""
-
-    def test_detect_legacy_returns_version(self):
-        with patch.object(importlib.metadata, "version", return_value="0.20.0"):
-            assert detect_legacy_vllm() == "0.20.0"
-
-    def test_detect_legacy_returns_none_when_absent(self):
-        with patch.object(
-            importlib.metadata,
-            "version",
-            side_effect=importlib.metadata.PackageNotFoundError("vllm"),
-        ):
-            assert detect_legacy_vllm() is None
-
-    def test_uninstall_legacy_uses_uv_when_available(self):
-        with (
-            patch("aria.scripts.vllm.shutil.which", return_value="/usr/bin/uv"),
-            patch("aria.scripts.vllm.subprocess.run") as mock_run,
-        ):
-            uninstall_legacy_vllm()
-
-        mock_run.assert_called_once()
-        assert mock_run.call_args[0][0][:3] == ["uv", "pip", "uninstall"]
-
-    def test_uninstall_legacy_falls_back_to_pip(self):
-        with (
-            patch("aria.scripts.vllm.shutil.which", return_value=None),
-            patch("aria.scripts.vllm.subprocess.run") as mock_run,
-            patch("aria.scripts.vllm.sys.executable", "/usr/bin/python3"),
-        ):
-            uninstall_legacy_vllm()
-
-        cmd = mock_run.call_args[0][0]
-        assert cmd[:2] == ["/usr/bin/python3", "-m"]
-        assert "pip" in cmd and "uninstall" in cmd
 
 
 class TestExternallyManagedVenvGuard:

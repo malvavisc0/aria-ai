@@ -20,7 +20,6 @@ Example:
     ```
 """
 
-import importlib.metadata
 import json
 import shutil
 import subprocess
@@ -359,31 +358,3 @@ def update_vllm(version: str | None = None) -> None:
     target = version or get_latest_vllm_version() or Vllm.version
     uninstall_vllm()  # recreate => clean torch swap
     install_vllm(version=target)
-
-
-def detect_legacy_vllm() -> str | None:
-    """Return the version of vLLM living in Aria's OWN interpreter, else None.
-
-    Existing users (and dev machines after ``uv sync``) may still have
-    ``vllm`` installed inside Aria's ``.venv`` from before the detach.
-    That copy is now ignored (launch uses the isolated interpreter), so
-    callers surface a one-line notice when this returns a version.
-    """
-    try:
-        return importlib.metadata.version("vllm")
-    except importlib.metadata.PackageNotFoundError:
-        return None
-
-
-def uninstall_legacy_vllm() -> None:
-    """Purge a vLLM that predates the detach from Aria's own ``.venv``.
-
-    Runs ``uv pip uninstall vllm`` (or ``pip uninstall``) against the
-    active Aria environment to reclaim the multi-GB CUDA/torch stack.
-    """
-    cmd = (
-        ["uv", "pip", "uninstall", "vllm"]
-        if shutil.which("uv")
-        else [sys.executable, "-m", "pip", "uninstall", "-y", "vllm"]
-    )
-    subprocess.run(cmd, check=False)

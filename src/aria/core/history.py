@@ -1,6 +1,6 @@
 """Chat-history sanitising and budget trimming.
 
-Ported from the legacy web history helpers without the old step logic.
+Thread history helpers for the conversation store.
 The functions enforce the structural invariants required by
 OpenAI/Mistral-compatible chat templates.
 """

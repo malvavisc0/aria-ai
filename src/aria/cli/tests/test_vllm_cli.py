@@ -185,31 +185,17 @@ class TestUpdate:
 
 
 class TestUninstall:
-    """aria llm uninstall / uninstall --legacy."""
+    """aria llm uninstall."""
 
     def test_uninstall_calls_uninstall_vllm(self):
         with (
             _patch_remote(False),
             patch("aria.scripts.vllm.uninstall_vllm") as mock_uninstall,
-            patch("aria.scripts.vllm.uninstall_legacy_vllm") as mock_legacy,
         ):
             result = runner.invoke(app, ["uninstall"])
 
         assert result.exit_code == 0
         mock_uninstall.assert_called_once()
-        mock_legacy.assert_not_called()
-
-    def test_uninstall_legacy_calls_uninstall_legacy_vllm(self):
-        with (
-            _patch_remote(False),
-            patch("aria.scripts.vllm.uninstall_vllm") as mock_uninstall,
-            patch("aria.scripts.vllm.uninstall_legacy_vllm") as mock_legacy,
-        ):
-            result = runner.invoke(app, ["uninstall", "--legacy"])
-
-        assert result.exit_code == 0
-        mock_legacy.assert_called_once()
-        mock_uninstall.assert_not_called()
 
     def test_uninstall_remote_refuses(self):
         with (
@@ -224,7 +210,7 @@ class TestUninstall:
 
 
 class TestStatus:
-    """aria llm status — shows venv row + legacy notice."""
+    """aria llm status — shows venv row."""
 
     def test_status_shows_venv_row_when_installed(self):
         with (
@@ -234,7 +220,6 @@ class TestStatus:
                 "aria.config.api.Vllm.get_venv_path",
                 return_value="/home/u/.aria/venvs/vllm",
             ),
-            patch("aria.scripts.vllm.detect_legacy_vllm", return_value=None),
         ):
             result = runner.invoke(app, ["status"])
 
@@ -246,7 +231,6 @@ class TestStatus:
     def test_status_shows_install_hint_when_not_installed(self):
         with (
             patch("aria.cli.llm.is_vllm_installed", return_value=False),
-            patch("aria.scripts.vllm.detect_legacy_vllm", return_value=None),
         ):
             result = runner.invoke(app, ["status"])
 
@@ -254,37 +238,15 @@ class TestStatus:
         assert "Not installed" in result.output
         assert "aria llm install" in result.output
 
-    def test_status_shows_legacy_notice(self):
-        with (
-            patch("aria.cli.llm.is_vllm_installed", return_value=False),
-            patch("aria.scripts.vllm.detect_legacy_vllm", return_value="0.20.0"),
-        ):
-            result = runner.invoke(app, ["status"])
-
-        assert result.exit_code == 0
-        assert "ignored" in result.output
-        assert "aria llm uninstall --legacy" in result.output
-
 
 class TestInstall:
-    """aria llm install — routes to isolated installer + legacy notice."""
+    """aria llm install — routes to isolated installer."""
 
     def test_install_passes_version_flag(self):
         with (
             patch("aria.scripts.vllm.install_vllm") as mock_install,
-            patch("aria.scripts.vllm.detect_legacy_vllm", return_value=None),
         ):
             result = runner.invoke(app, ["install", "--version", "0.30.0"])
 
         assert result.exit_code == 0
         mock_install.assert_called_once_with(version="0.30.0")
-
-    def test_install_shows_legacy_notice(self):
-        with (
-            patch("aria.scripts.vllm.install_vllm"),
-            patch("aria.scripts.vllm.detect_legacy_vllm", return_value="0.20.0"),
-        ):
-            result = runner.invoke(app, ["install"])
-
-        assert result.exit_code == 0
-        assert "ignored" in result.output

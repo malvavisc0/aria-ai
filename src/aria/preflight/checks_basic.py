@@ -124,31 +124,6 @@ def _check_binaries(checks: list[CheckResult]) -> None:
         )
 
 
-def _legacy_env_note() -> str:
-    """Return a migration note when legacy artifacts or env names are present."""
-    from aria.config.folders import Bin
-
-    actions = []
-    if (Bin.path / "lightpanda").exists():
-        actions.append(f"remove {Bin.path / 'lightpanda'}")
-    if os.getenv("LIGHTPANDA_VERSION") or os.getenv("LIGHTPANDA_PORT"):
-        actions.append("rename LIGHTPANDA_* env vars to ARIA_BROWSER_*")
-    if any(
-        os.getenv(name)
-        for name in ("OBSCURA_VERSION", "OBSCURA_PORT", "OBSCURA_STEALTH")
-    ):
-        actions.append("rename OBSCURA_* env vars to ARIA_BROWSER_*")
-    if os.getenv("SERVER_HOST") or os.getenv("SERVER_PORT"):
-        actions.append(
-            "rename SERVER_HOST/SERVER_PORT to ARIA_SERVER_HOST/ARIA_SERVER_PORT"
-        )
-    if os.getenv("TOOLS_DATA_FOLDER"):
-        actions.append("rename TOOLS_DATA_FOLDER to ARIA_TOOLS_DATA_FOLDER")
-    if not actions:
-        return ""
-    return " Legacy install detected — " + " and ".join(actions) + "."
-
-
 def _check_browser(checks: list[CheckResult]) -> None:
     """Check that the browser binary is installed."""
     from aria.config.api import Browser
@@ -170,7 +145,7 @@ def _check_browser(checks: list[CheckResult]) -> None:
                 passed=False,
                 category="binaries",
                 error="Browser is not installed",
-                hint="Run: aria init  (or aria browser download)" + _legacy_env_note(),
+                hint="Run: aria init  (or aria browser download)",
             )
         )
 
