@@ -10,16 +10,16 @@ from pathlib import Path
 from aria.config.services import (
     _ENV_CLASS_BODIES,
     KnowledgeHub,
-    Lightpanda,
     Memory,
+    Obscura,
     Research,
     Vllm,
 )
 
 __all__ = [
     "KnowledgeHub",
-    "Lightpanda",
     "Memory",
+    "Obscura",
     "Path",
     "Research",
     "Vllm",

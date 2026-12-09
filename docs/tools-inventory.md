@@ -166,9 +166,9 @@ Each category has a private loader that lazily imports the tool modules and wrap
 
 ## 3. Browser Tools
 
-**Package:** `aria.tools.browser` -- **Routed via:** `ax` (family `web`: `visit`, `click`, `close`) -- **Requires:** Lightpanda (`aria lightpanda download`)
+**Package:** `aria.tools.browser` -- **Routed via:** `ax` (family `web`: `visit`, `click`, `screenshot`, `close`) -- **Requires:** Obscura (`aria obscura download`)
 
-Browser automation using Lightpanda with Playwright CDP. Bypasses anti-bot protection. Browser starts automatically with the Aria server.
+Browser automation using the self-contained Obscura headless browser with Playwright CDP. Supports rendering, screenshots, and stealth mode (default on). Browser starts automatically with the Aria server.
 
 ### `visit_url(reason, url)` -- async
 
@@ -192,12 +192,24 @@ Click an element by CSS selector on the currently open page.
 
 **Returns:** JSON with updated page content metadata.
 
+### `browser_screenshot(reason, full_page=True)` -- async
+
+Capture the current page as a PNG under the workspace browser directory, for the user to open (the model cannot view the image).
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `reason` | `str` | Yes | -- | Why you are taking the screenshot |
+| `full_page` | `bool` | No | `True` | Full scrollable page or viewport only |
+
+**Returns:** JSON with `screenshot_file`, `url`, `title`, `content_type`, `size_bytes`, and `full_page`.
+
 ### `browser_close(reason)` -- async
 
 Close the current browser page (navigates to `about:blank`; the browser itself stays running).
 
 ```python
 await browser_click("Accepting cookies", "button.accept")
+await browser_screenshot("Capturing the results table")
 await browser_click("Going to next page", "a.next-page")
 ```
 
@@ -630,7 +642,7 @@ Unified dispatcher that routes `family`/`command` pairs to native Python functio
 
 | Family | Commands | Description |
 |--------|----------|-------------|
-| `web` | `search`, `academic`, `fetch`, `visit`, `click`, `close`, `youtube` | Web/scholarly search, page visiting, content download, YouTube transcripts |
+| `web` | `search`, `academic`, `fetch`, `visit`, `click`, `screenshot`, `close`, `youtube` | Web/scholarly search, page visiting, screenshots, content download, YouTube transcripts |
 | `memory` | `store`, `recall`, `search`, `list`, `update`, `delete` | Persistent key-value memory across sessions (SQLite-backed) |
 | `knowledge` | `status`, `search`, `reindex` | Knowledge hub retrieval/indexing (requires `ARIA_KNOWLEDGE_ENABLED`) |
 | `research` | `run`, `schedule_add`, `schedule_list`, `schedule_remove`, `schedule_pause`, `schedule_resume` | Deep research reports and recurring briefs |
@@ -731,6 +743,7 @@ The `aria` CLI mirrors several `ax` families as `aria web ...` subcommands:
 | `aria web fetch "url"` | `ax web fetch` | Fetch URL content (auto-detects file vs website) |
 | `aria web visit "url"` | `ax web visit` | Visit a page in the browser (stays open for click) |
 | `aria web click "selector"` | `ax web click` | Click element on the current page |
+| `aria web screenshot` | `ax web screenshot` | Capture the current page as PNG |
 | `aria web close` | `ax web close` | Close browser page |
 | `aria web youtube "url"` | `ax web youtube` | YouTube transcript |
 
@@ -748,6 +761,7 @@ The `aria` CLI mirrors several `ax` families as `aria web ...` subcommands:
 | Search the web | `ax web search` |
 | Visit a website (render JS) | `ax web visit` |
 | Click a web element | `ax web click` |
+| Capture a page screenshot | `ax web screenshot` |
 | Close the browser page | `ax web close` |
 | Download a file | `ax web fetch` |
 | Get a YouTube transcript | `ax web youtube` |

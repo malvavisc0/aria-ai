@@ -43,7 +43,7 @@ class TestAxCliRegistration:
             "config",
             "models",
             "vllm",
-            "lightpanda",
+            "obscura",
             "system",
         ):
             # These commands should not appear as registered subcommands

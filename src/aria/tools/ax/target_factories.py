@@ -31,6 +31,12 @@ def _browser_click():
     return browser_click
 
 
+def _browser_screenshot():
+    from aria.tools.browser.functions import browser_screenshot
+
+    return browser_screenshot
+
+
 def _research_run():
     from aria.tools.research.functions import research_run
 

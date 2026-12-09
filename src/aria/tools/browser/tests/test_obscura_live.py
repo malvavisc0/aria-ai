@@ -1,39 +1,42 @@
-"""Live integration test for the Lightpanda browser manager.
+"""Live integration test for the Obscura browser manager.
 
-Starts the real Lightpanda binary, connects via CDP + Playwright,
+Starts the real Obscura binary, connects via CDP + Playwright,
 navigates to a real URL, clicks an element, and exercises concurrent
 access to verify the asyncio.Lock serialisation.
 """
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 
-from aria.tools.browser.manager import LightpandaManager
+from aria.config.api import Obscura
+from aria.tools.browser.manager import BrowserManager
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
-BINARY = Path(__file__).resolve().parents[5] / "data/bin/lightpanda/lightpanda"
+BINARY = Obscura.get_binary_path()
 PORT = 9334  # Avoid clashing with a running instance on 9222
 
-# Skip the entire module when the Lightpanda binary is not installed
+# Skip the entire module when the Obscura binary is not installed
 # (e.g. in CI / GitHub Actions).
 pytestmark = pytest.mark.skipif(
-    not BINARY.exists(),
-    reason="Lightpanda binary not installed — skipping live browser tests",
+    BINARY is None,
+    reason="Obscura binary not installed — skipping live browser tests",
 )
 
 
 @pytest.fixture()
-async def manager():
-    """Start a fresh Lightpanda instance, yield, then tear down."""
-    mgr = LightpandaManager(BINARY, port=PORT)
+async def manager() -> AsyncIterator[BrowserManager]:
+    """Start a fresh Obscura instance, yield, then tear down."""
+    assert BINARY is not None
+    mgr = BrowserManager(BINARY, port=PORT)
     started = await mgr.start()
-    assert started, "Lightpanda failed to start — is the binary installed?"
+    assert started, "Obscura failed to start — is the binary installed?"
     yield mgr
     await mgr.stop()
 
@@ -44,7 +47,7 @@ async def manager():
 
 
 @pytest.mark.asyncio
-async def test_navigate_returns_content(manager: LightpandaManager):
+async def test_navigate_returns_content(manager: BrowserManager) -> None:
     """Navigate to a simple page and verify we get structured content."""
     result = await manager.navigate(
         "https://example.com", tool="visit_url", reason="integration test"
@@ -69,7 +72,7 @@ async def test_navigate_returns_content(manager: LightpandaManager):
 
 
 @pytest.mark.asyncio
-async def test_sequential_navigations(manager: LightpandaManager):
+async def test_sequential_navigations(manager: BrowserManager) -> None:
     """Navigate to two pages sequentially — the second replaces the first."""
     r1 = await manager.navigate(
         "https://example.com", tool="visit_url", reason="page 1"
@@ -93,8 +96,8 @@ async def test_sequential_navigations(manager: LightpandaManager):
 
 @pytest.mark.asyncio
 async def test_concurrent_navigations_are_serialised(
-    manager: LightpandaManager,
-):
+    manager: BrowserManager,
+) -> None:
     """Fire two navigate() calls concurrently.
 
     Before the fix this would crash with "Execution context was destroyed".
@@ -126,7 +129,7 @@ async def test_concurrent_navigations_are_serialised(
 
 
 @pytest.mark.asyncio
-async def test_navigate_then_click(manager: LightpandaManager):
+async def test_navigate_then_click(manager: BrowserManager) -> None:
     """Navigate to httpbin.org/links/3 and click the first link."""
     r1 = await manager.navigate(
         "https://httpbin.org/links/3", tool="visit_url", reason="before click"
@@ -147,7 +150,7 @@ async def test_navigate_then_click(manager: LightpandaManager):
 
 
 @pytest.mark.asyncio
-async def test_navigate_invalid_url(manager: LightpandaManager):
+async def test_navigate_invalid_url(manager: BrowserManager) -> None:
     """Navigate to a non-existent host — should return a clean error."""
     result = await manager.navigate(
         "https://this-domain-does-not-exist-xyz123.invalid",
@@ -161,3 +164,27 @@ async def test_navigate_invalid_url(manager: LightpandaManager):
     print(
         f"\n✓ invalid URL handled gracefully: {payload['data']['error']['message'][:80]}"
     )
+
+
+# ---------------------------------------------------------------------------
+# 7. Screenshot
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_screenshot_writes_png(manager: BrowserManager) -> None:
+    """Capture the current page and verify a PNG file is written."""
+    result = await manager.navigate(
+        "https://example.com", tool="visit_url", reason="before screenshot"
+    )
+    assert json.loads(result)["status"] == "success"
+
+    result = await manager.screenshot(
+        full_page=True, tool="browser_screenshot", reason="capture"
+    )
+    payload = json.loads(result)
+    assert payload["status"] == "success"
+    screenshot = Path(payload["data"]["screenshot_file"])
+    assert screenshot.exists()
+    assert screenshot.suffix == ".png"
+    assert payload["data"]["size_bytes"] > 0

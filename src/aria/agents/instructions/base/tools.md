@@ -12,7 +12,7 @@ Prefer `ax` for anything a domain family covers. Use `shell` only for venv binar
 
 | Family | Use it for |
 |---|---|
-| `web` | web + scholarly search, page and browser fetch, video transcripts |
+| `web` | web + scholarly search, page/browser fetch, screenshots, video transcripts |
 | `documents` | PDF/office/HTML to markdown, image text extraction (OCR) |
 | `research` | deep multi-source questions → cited report; recurring briefs |
 | `memory` | persistent cross-conversation memory |

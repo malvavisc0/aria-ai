@@ -66,15 +66,15 @@ def _install_binaries(mode: str, dry_run: bool) -> list[str]:
         console.print("[dim][dry-run] would install binaries[/dim]")
         return []
     installed: list[str] = []
-    from aria.config.api import Lightpanda
-    from aria.server.lifecycle import ensure_lightpanda_installed
+    from aria.config.api import Obscura
+    from aria.server.lifecycle import ensure_obscura_installed
 
-    was_installed = Lightpanda.is_available()
-    ensure_lightpanda_installed(progress=lambda m: console.print(f"[dim]{m}[/dim]"))
+    was_installed = Obscura.is_available()
+    ensure_obscura_installed(progress=lambda m: console.print(f"[dim]{m}[/dim]"))
     if not was_installed:
-        installed.append("lightpanda")
+        installed.append("obscura")
     if was_installed:
-        console.print("[green]✓[/green] Lightpanda already installed")
+        console.print("[green]✓[/green] Obscura already installed")
 
     if mode == CHAT_MODE_LOCAL:
         from aria.scripts.vllm import install_vllm, is_vllm_installed

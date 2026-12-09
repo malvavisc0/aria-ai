@@ -27,7 +27,7 @@ class TestAriaCliRegistration:
             "vllm",
             "config",
             "system",
-            "lightpanda",
+            "obscura",
             "knowledge",
         ):
             assert cmd in result.output

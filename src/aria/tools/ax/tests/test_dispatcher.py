@@ -332,6 +332,20 @@ class TestDispatch:
             assert result == mock_response
 
     @pytest.mark.asyncio
+    async def test_dispatches_browser_screenshot(self):
+        mock_response = '{"tool":"browser_screenshot","data":{}}'
+        mock_fn = AsyncMock(return_value=mock_response)
+        with patch("aria.tools.browser.functions.browser_screenshot", new=mock_fn):
+            result = await ax(
+                reason="capture page",
+                family="web",
+                command="screenshot",
+                args={"full_page": False},
+            )
+            mock_fn.assert_awaited_once_with(reason="capture page", full_page=False)
+            assert result == mock_response
+
+    @pytest.mark.asyncio
     async def test_dispatches_memory_with_action(self):
         mock_response = '{"tool":"memory","data":{"entries":[]}}'
         with patch(

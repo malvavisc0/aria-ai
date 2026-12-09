@@ -124,15 +124,29 @@ def _check_binaries(checks: list[CheckResult]) -> None:
         )
 
 
-def _check_lightpanda(checks: list[CheckResult]) -> None:
-    """Check that Lightpanda is installed."""
-    from aria.config.api import Lightpanda
+def _legacy_lightpanda_note() -> str:
+    """Return a migration note when Lightpanda-era artifacts are present."""
+    from aria.config.folders import Bin
 
-    if Lightpanda.is_available():
-        binary = Lightpanda.get_binary_path()
+    actions = []
+    if (Bin.path / "lightpanda").exists():
+        actions.append(f"remove {Bin.path / 'lightpanda'}")
+    if os.getenv("LIGHTPANDA_VERSION") or os.getenv("LIGHTPANDA_PORT"):
+        actions.append("rename LIGHTPANDA_* env vars to OBSCURA_*")
+    if not actions:
+        return ""
+    return " Legacy Lightpanda install detected — " + " and ".join(actions) + "."
+
+
+def _check_obscura(checks: list[CheckResult]) -> None:
+    """Check that Obscura is installed."""
+    from aria.config.api import Obscura
+
+    if Obscura.is_available():
+        binary = Obscura.get_binary_path()
         checks.append(
             CheckResult(
-                name="lightpanda",
+                name="obscura",
                 passed=True,
                 category="binaries",
                 details=f"Found at {binary}",
@@ -141,11 +155,12 @@ def _check_lightpanda(checks: list[CheckResult]) -> None:
     else:
         checks.append(
             CheckResult(
-                name="lightpanda",
+                name="obscura",
                 passed=False,
                 category="binaries",
-                error="Lightpanda is not installed",
-                hint="Run: aria init  (or aria lightpanda download)",
+                error="Obscura is not installed",
+                hint="Run: aria init  (or aria obscura download)"
+                + _legacy_lightpanda_note(),
             )
         )
 

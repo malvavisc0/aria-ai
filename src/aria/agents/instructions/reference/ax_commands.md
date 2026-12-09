@@ -31,10 +31,11 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 | `fetch` | `url` | `output`, `convert_to_markdown`, `custom_headers`, `max_size` |
 | `visit` | `url` | — |
 | `click` | `selector` | — |
+| `screenshot` | — | `full_page` |
 | `close` | — | — |
 | `youtube` | `url` | `languages` |
 
-> **Flow:** `search` → `fetch` (static pages, binary downloads) or `visit` (JS-heavy HTML pages). If a search returns nothing, simplify the query and drop temporal terms; never retry the same pattern more than twice. `youtube` for transcripts, `http request` for custom API calls.
+> **Flow:** `search` → `fetch` (static pages, binary downloads) or `visit` (JS-heavy HTML pages) → `click`/`screenshot` as needed → `close` when finished. If a search returns nothing, simplify the query and drop temporal terms; never retry the same pattern more than twice. `youtube` for transcripts, `http request` for custom API calls.
 
 ## memory
 

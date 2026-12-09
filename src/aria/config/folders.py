@@ -6,7 +6,7 @@ is::
     ~/.aria/
     ├── workspace/   agent-facing workspace (file tool BASE_DIR)
     │   └── uploads/ user-uploaded files (raw + converted markdown)
-    ├── bin/         downloaded binaries (lightpanda, docling shim, etc.)
+    ├── bin/         downloaded binaries (obscura, docling shim, etc.)
     ├── venvs/       isolated tool venvs (vllm, docling)
     ├── logs/        all runtime logs (debug, tool-calls, vllm, processes)
     ├── models/      downloaded model files

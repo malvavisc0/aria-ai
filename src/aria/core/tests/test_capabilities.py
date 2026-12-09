@@ -8,7 +8,7 @@ import pytest
 
 from aria.config.folders import Bin, Data
 from aria.config.pdf import Pdf
-from aria.config.services import KnowledgeHub, Lightpanda, Vllm
+from aria.config.services import KnowledgeHub, Obscura, Vllm
 from aria.core import capabilities
 from aria.core.capabilities import Status, snapshot_capabilities
 from aria.core.engine import ConversationEngine
@@ -28,7 +28,7 @@ def runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(Pdf, "backend", "auto")
     monkeypatch.setattr(capabilities, "get_browser_manager", lambda: None)
     monkeypatch.setattr(capabilities.shutil, "which", lambda _command: None)
-    monkeypatch.setattr(Lightpanda, "is_available", lambda: False)
+    monkeypatch.setattr(Obscura, "is_available", lambda: False)
     monkeypatch.setattr(_state, "llm", None)
     monkeypatch.setattr(_state, "agents_workflow", None)
     monkeypatch.setattr(_state, "embeddings", None)
@@ -52,7 +52,7 @@ async def test_snapshot_reads_actual_tool_set_and_dependency_states(
         lambda command: command if command == "webserp" else None,
     )
     monkeypatch.setattr(capabilities, "find_spec", lambda _name: object())
-    monkeypatch.setattr(Lightpanda, "is_available", lambda: True)
+    monkeypatch.setattr(Obscura, "is_available", lambda: True)
     save_servers(
         [
             McpServerConfig(

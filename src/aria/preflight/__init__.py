@@ -26,7 +26,7 @@ from aria.preflight.checks_basic import (
     _check_data_folder,
     _check_docling,
     _check_env_vars,
-    _check_lightpanda,
+    _check_obscura,
     _check_vision,
 )
 from aria.preflight.checks_hardware import (
@@ -59,7 +59,7 @@ def run_preflight_checks() -> PreflightResult:
         1. All required environment variables are set
         2. Data folder exists
         3. vLLM is installed
-        4. Lightpanda is installed
+        4. Obscura is installed
         5. Docling worker is installed
         7. Vision (image upload) state — informational, never blocks
         8. Chat model is configured and downloaded
@@ -78,7 +78,7 @@ def run_preflight_checks() -> PreflightResult:
     _check_env_vars(checks)
     _check_data_folder(checks)
     _check_binaries(checks)
-    _check_lightpanda(checks)
+    _check_obscura(checks)
     _check_docling(checks)
     _check_vision(checks)
     _check_models(checks)

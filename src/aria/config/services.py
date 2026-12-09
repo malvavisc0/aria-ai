@@ -204,7 +204,7 @@ class Vllm:
 class KnowledgeHub:
     """Configuration for the user documents knowledge hub (mini-RAG).
 
-    Env-driven (see Lightpanda). The directory defaults to
+    Env-driven (see Obscura). The directory defaults to
     ``~/.aria/knowledge`` (under ``ARIA_HOME``).
     """
 
@@ -279,18 +279,21 @@ class Memory:
     )
 
 
-class Lightpanda:
-    """Configuration for Lightpanda browser binary (optional).
+class Obscura:
+    """Configuration for the Obscura browser binary (optional).
 
-    Lightpanda is a lightweight headless browser that provides CDP
-    (Chrome DevTools Protocol) for full browser automation via Playwright.
+    Obscura is a self-contained headless browser with a CDP server,
+    rendering, and screenshots. Browser tools are disabled if the binary
+    is not installed. Run 'aria obscura download' to install.
 
-    Browser tools are disabled if the binary is not installed.
-    Run 'aria lightpanda download' to install.
+    The release binary is the ``-stealth`` build, so stealth mode is on by
+    default. Set ``OBSCURA_STEALTH=false`` only when tracker blocking or TLS
+    impersonation breaks a specific site.
     """
 
-    version: str = get_optional_env("LIGHTPANDA_VERSION", "1.0.7")
-    port: int = int(get_optional_env("LIGHTPANDA_PORT", "9222"))
+    version: str = get_optional_env("OBSCURA_VERSION", "0.2.8")
+    port: int = int(get_optional_env("OBSCURA_PORT", "9222"))
+    stealth: bool = get_optional_env("OBSCURA_STEALTH", "true").lower() == "true"
 
     @classmethod
     def get_bin_path(cls) -> Path:
@@ -301,17 +304,15 @@ class Lightpanda:
     def get_binary_path(cls) -> Path | None:
         """Get the binary path, or None if not installed.
 
-        Lightpanda uses a single binary name across platforms.
-
         Returns:
             Path to the binary if it exists, None otherwise.
         """
-        binary = cls.get_bin_path() / "lightpanda"
+        binary = cls.get_bin_path() / "obscura"
         return binary if binary.exists() else None
 
     @classmethod
     def is_available(cls) -> bool:
-        """Check if Lightpanda is installed and ready to use.
+        """Check if Obscura is installed and ready to use.
 
         Returns:
             True if the binary exists, False otherwise.
@@ -330,7 +331,7 @@ def _extract_class_bodies() -> dict[str, str]:
 
     source = inspect.getsource(inspect.getmodule(Vllm) or __import__(__name__))
     bodies: dict[str, str] = {}
-    for name in ("Vllm", "KnowledgeHub", "Research", "Memory", "Lightpanda"):
+    for name in ("Vllm", "KnowledgeHub", "Research", "Memory", "Obscura"):
         marker = f"class {name}:"
         start = source.index(marker) + len(marker)
         rest = source[start:]

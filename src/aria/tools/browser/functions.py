@@ -1,12 +1,13 @@
-"""Browser automation tools using Lightpanda with Playwright CDP.
+"""Browser automation tools using Obscura with Playwright CDP.
 
 Tools for:
 1. Visiting URLs and getting page content
 2. Clicking elements (accept cookies, pagination, etc.)
+3. Capturing page screenshots
 
 The browser is started automatically when the Aria server starts.
-Lightpanda must be installed first:
-    aria lightpanda download
+Obscura must be installed first:
+    aria obscura download
 
 Example:
     ```python
@@ -37,7 +38,7 @@ def _get_manager(tool: str, reason: str):
             code="browser_unavailable",
             message="Browser is not available.",
             how_to_fix=(
-                "Install Lightpanda with 'aria lightpanda download' and "
+                "Install Obscura with 'aria obscura download' and "
                 "restart the app, or fall back to `ax web fetch`."
             ),
         )
@@ -128,6 +129,34 @@ async def browser_click(
         return manager
     return await manager.click(
         selector,
+        tool=get_function_name(),
+        reason=reason,
+    )
+
+
+@log_tool_call
+async def browser_screenshot(
+    reason: Reason,
+    full_page: bool = True,
+) -> str:
+    """Capture the current browser page as a PNG screenshot for the user.
+
+    Save a visual snapshot under the workspace browser directory where
+    the user can open it. You cannot view the image yourself, so keep
+    using text extraction for anything you need to read.
+
+    Args:
+        reason: Required. Brief explanation of why you are taking a screenshot.
+        full_page: Capture the full scrollable page (default) or only the viewport.
+
+    Returns:
+        JSON with the screenshot file path, URL, title, and size.
+    """
+    manager = _get_manager(get_function_name(), reason)
+    if isinstance(manager, str):
+        return manager
+    return await manager.screenshot(
+        full_page=full_page,
         tool=get_function_name(),
         reason=reason,
     )

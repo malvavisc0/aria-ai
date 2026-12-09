@@ -11,7 +11,7 @@ Sub-commands:
     users: User management (list, add, reset, edit, delete)
     models: Model management (download, list)
     vllm: vLLM inference engine management (install, status, info)
-    lightpanda: Lightpanda browser binary management (download, status)
+    obscura: Obscura browser binary management (download, status)
     server: Webserver management (run, start, stop, status)
     system: Hardware inspection and process management
     knowledge: Knowledge hub status/reindex
@@ -38,9 +38,9 @@ from aria.cli import (
     config,
     init,
     knowledge,
-    lightpanda,
     mcp,
     models,
+    obscura,
     server,
     storage,
     system,
@@ -67,7 +67,7 @@ app = typer.Typer(
 app.add_typer(users.app, name="users")
 app.add_typer(vllm_cli.app, name="vllm")
 app.add_typer(docling_cli.app, name="docling")
-app.add_typer(lightpanda.app, name="lightpanda")
+app.add_typer(obscura.app, name="obscura")
 app.add_typer(models.app, name="models")
 app.add_typer(config.app, name="config")
 app.add_typer(server.app, name="server")
@@ -156,7 +156,7 @@ COMMAND_GROUPS = [
             ("models", "Download and manage models"),
             ("vllm", "Install and manage vLLM"),
             ("docling", "Install and manage Granite-Docling worker"),
-            ("lightpanda", "Download and manage Lightpanda browser"),
+            ("obscura", "Download and manage Obscura browser"),
             ("knowledge", "Index and inspect local documents"),
             ("server", "Start or stop the API service"),
             ("system", "Inspect hardware and GPU"),

@@ -13,7 +13,7 @@ from llama_index.core.tools import BaseTool
 
 from aria.config.folders import Bin
 from aria.config.pdf import Pdf
-from aria.config.services import KnowledgeHub, Lightpanda, Vllm
+from aria.config.services import KnowledgeHub, Obscura, Vllm
 from aria.core.jobs import list_jobs
 from aria.core.mcp import McpStatus
 from aria.core.state import _state
@@ -92,14 +92,14 @@ def _research_tools(has_dispatcher: bool) -> list[Capability]:
         else Capability(
             "Web search", Status.UNAVAILABLE, "webserp wasn't found on PATH."
         ),
-        Capability("Browser", Status.LOADED, "Lightpanda is loaded for rendered pages.")
+        Capability("Browser", Status.LOADED, "Obscura is loaded for rendered pages.")
         if browser is not None and browser.is_running
         else Capability(
             "Browser",
             Status.UNAVAILABLE,
-            "Lightpanda isn't running in this session."
-            if Lightpanda.is_available()
-            else "Lightpanda isn't installed. Run aria lightpanda download.",
+            "Obscura isn't running in this session."
+            if Obscura.is_available()
+            else "Obscura isn't installed. Run aria obscura download.",
         ),
         Capability(
             "Office and HTML",

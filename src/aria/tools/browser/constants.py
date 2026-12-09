@@ -1,7 +1,7 @@
 """Constants for browser automation tools.
 
 This module contains constants specific to browser automation using
-Lightpanda with Playwright CDP. For shared constants, imports from
+Obscura with Playwright CDP. For shared constants, imports from
 aria.tools.constants.
 """
 
@@ -19,9 +19,9 @@ NAVIGATION_TIMEOUT = 15
 # because analytics, CDNs, and trackers keep connections open.
 DEFAULT_WAIT_STRATEGY = "domcontentloaded"
 
-# Default CDP port for Lightpanda serve
-LIGHTPANDA_DEFAULT_PORT = 9222
+# Default CDP port for Obscura serve
+BROWSER_DEFAULT_PORT = 9222
 
-# Persisted browser page-content captures — stored under ~/.aria/workspace/browser
+# Persisted browser content and screenshots — under ~/.aria/workspace/browser
 BROWSER_CONTENT_DIR = Workspace.path / "browser"
 BROWSER_CONTENT_DIR.mkdir(parents=True, exist_ok=True)

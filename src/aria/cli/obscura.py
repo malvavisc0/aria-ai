@@ -1,22 +1,24 @@
-"""Lightpanda browser binary management commands for the Aria CLI.
+"""Obscura browser binary management commands for the Aria CLI.
 
-This module provides commands to download and manage Lightpanda browser
-binaries from GitHub releases. Lightpanda is a lightweight headless
-browser with CDP support for Playwright automation.
+This module provides commands to download and manage the Obscura browser
+binary from GitHub releases. Obscura is a self-contained headless browser
+with a CDP server, rendering, and screenshots.
 
 Commands:
-    download: Download Lightpanda binary from GitHub releases
-    status: Check installed Lightpanda version and status
+    download: Download the Obscura binary from GitHub releases
+    status: Check installed Obscura version and status
 
 Example:
     ```bash
-    # Download the pinned Lightpanda release
-    aria lightpanda download
+    # Download the pinned Obscura release
+    aria obscura download
 
     # Check installation status
-    aria lightpanda status
+    aria obscura status
     ```
 """
+
+from __future__ import annotations
 
 from pathlib import Path
 from typing import Annotated
@@ -25,12 +27,12 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from aria.config.api import Lightpanda
-from aria.scripts.lightpanda import download_lightpanda
+from aria.config.api import Obscura
+from aria.scripts.obscura import download_obscura
 
 app = typer.Typer(
-    name="lightpanda",
-    help="Lightpanda browser binary management commands.",
+    name="obscura",
+    help="Obscura browser binary management commands.",
 )
 
 console = Console()
@@ -41,17 +43,17 @@ error_console = Console(stderr=True, style="bold red")
 def download_command(
     bin_dir: Annotated[
         Path, typer.Option(help="Directory to install the binary to")
-    ] = Lightpanda.get_bin_path(),
+    ] = Obscura.get_bin_path(),
     version: Annotated[
         str | None,
         typer.Option(help="Specific version tag to install (default: from config)"),
     ] = None,
 ):
-    """Download Lightpanda binary from GitHub releases.
+    """Download the Obscura binary from GitHub releases.
 
-    Downloads the appropriate Lightpanda binary for your platform from
-    the official GitHub releases. Lightpanda is a single binary with
-    no additional dependencies (no Chromium download needed).
+    Downloads the appropriate Obscura release for your platform from the
+    official GitHub releases. Obscura is a single binary with rendering,
+    screenshots, and a CDP server.
 
     Args:
         bin_dir: Target directory for the binary (default from config)
@@ -60,15 +62,15 @@ def download_command(
     Example:
         ```bash
         # Download to the default location
-        aria lightpanda download
+        aria obscura download
 
         # Download to custom directory
-        aria lightpanda download --bin-dir /path/to/binaries
+        aria obscura download --bin-dir /path/to/binaries
         ```
     """
     try:
-        binary_path = download_lightpanda(bin_dir=Path(bin_dir), version=version)
-        console.print(f"[green]✓[/green] Lightpanda binary installed at {binary_path}")
+        binary_path = download_obscura(bin_dir=Path(bin_dir), version=version)
+        console.print(f"[green]✓[/green] Obscura binary installed at {binary_path}")
     except Exception as e:
         error_console.print(f"[red]✗[/red] Installation failed: {e}")
         raise typer.Exit(1)
@@ -76,30 +78,31 @@ def download_command(
 
 @app.command("status")
 def check_status():
-    """Check installed Lightpanda version and status.
+    """Check installed Obscura version and status.
 
-    Displays information about the Lightpanda installation including:
+    Displays information about the Obscura installation including:
     - Installation directory
     - Binary path and existence
     - Whether browser tools are available
 
     Example:
         ```bash
-        aria lightpanda status
+        aria obscura status
         ```
     """
-    binary_path = Lightpanda.get_binary_path()
-    bin_dir = Lightpanda.get_bin_path()
+    binary_path = Obscura.get_binary_path()
+    bin_dir = Obscura.get_bin_path()
 
-    console.print("[bold]Lightpanda Browser Status[/bold]\n")
+    console.print("[bold]Obscura Browser Status[/bold]\n")
 
     table = Table(show_header=True, header_style="bold cyan")
     table.add_column("Property", style="cyan", width=20)
     table.add_column("Value", style="green")
 
     table.add_row("Binary Directory", str(bin_dir))
-    table.add_row("Configured Version", Lightpanda.version)
-    table.add_row("CDP Port", str(Lightpanda.port))
+    table.add_row("Configured Version", Obscura.version)
+    table.add_row("CDP Port", str(Obscura.port))
+    table.add_row("Stealth Mode", "Enabled" if Obscura.stealth else "Disabled")
 
     if binary_path:
         table.add_row("Binary Path", str(binary_path))
@@ -108,6 +111,6 @@ def check_status():
     else:
         table.add_row("Status", "[yellow]✗ Not installed[/yellow]")
         table.add_row("Browser Tools", "[yellow]Disabled[/yellow]")
-        table.add_row("Install Command", "aria lightpanda download")
+        table.add_row("Install Command", "aria obscura download")
 
     console.print(table)

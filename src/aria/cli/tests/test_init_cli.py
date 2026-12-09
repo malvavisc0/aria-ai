@@ -18,7 +18,7 @@ import typer
 from typer.testing import CliRunner
 
 from aria.cli.init import app
-from aria.config.api import KnowledgeHub, Lightpanda, Vllm
+from aria.config.api import KnowledgeHub, Obscura, Vllm
 
 runner = CliRunner()
 
@@ -26,7 +26,7 @@ runner = CliRunner()
 @contextmanager
 def _isolated_reloaded_config() -> Iterator[None]:
     environment = os.environ.copy()
-    classes = (Vllm, Lightpanda, KnowledgeHub)
+    classes = (Vllm, Obscura, KnowledgeHub)
     attributes = {
         cls: {
             name: value

@@ -65,6 +65,7 @@ _FAMILY_VERBS = {
     ("web", "fetch"): "Read a page",
     ("web", "visit"): "Opened a page in the browser",
     ("web", "click"): "Clicked in the browser",
+    ("web", "screenshot"): "Took a screenshot",
     ("web", "close"): "Closed the browser",
     ("web", "youtube"): "Read a video transcript",
     ("documents", "convert"): "Converted a document",

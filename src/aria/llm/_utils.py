@@ -8,7 +8,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from aria.config.api import Lightpanda
+from aria.config.api import Obscura
 from aria.config.api import Vllm as VllmConfig
 from aria.config.folders import Workspace
 from aria.config.models import Chat as ChatConfig
@@ -111,7 +111,7 @@ def get_instructions_extras(agent_name: str, add_agent_id: bool = True) -> str:
     vision = VllmConfig.vision_enabled
 
     # Browser availability — so the agent knows if browser tools work.
-    browser = Lightpanda.is_available()
+    browser = Obscura.is_available()
 
     # Workspace path so agents know their default operating directory
     workspace_path = str(Workspace.path)

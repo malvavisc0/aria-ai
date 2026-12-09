@@ -2,7 +2,7 @@
 
 A stripped-down Typer app exposing only agent-facing commands.
 Human management commands (users, server, config, system, models, vllm,
-lightpanda) are only available through the full ``aria`` CLI.
+obscura) are only available through the full ``aria`` CLI.
 """
 
 import typer

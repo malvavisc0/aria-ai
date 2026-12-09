@@ -1,6 +1,6 @@
-"""Lightpanda browser lifecycle management via Playwright CDP.
+"""Obscura browser lifecycle management via Playwright CDP.
 
-The LightpandaManager follows the same pattern as LlamaCppServerManager:
+The BrowserManager follows the same pattern as LlamaCppServerManager:
 - Started during on_app_startup() if the binary is available
 - Stopped during on_app_shutdown()
 - Agents use browser tools without worrying about lifecycle
@@ -8,12 +8,12 @@ The LightpandaManager follows the same pattern as LlamaCppServerManager:
 Example:
     ```python
     from aria.tools.browser.manager import (
-        LightpandaManager,
+        BrowserManager,
         set_browser_manager,
     )
 
     # During app startup
-    manager = LightpandaManager(binary_path, port=9222)
+    manager = BrowserManager(binary_path, port=9222)
     if await manager.start():
         set_browser_manager(manager)
 
@@ -26,6 +26,7 @@ Example:
 import asyncio
 import hashlib
 import subprocess
+import urllib.request
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
@@ -38,8 +39,8 @@ from aria.tools import tool_error_response, tool_success_response
 from aria.tools.browser.constants import (
     BROWSER_COMMAND_TIMEOUT,
     BROWSER_CONTENT_DIR,
+    BROWSER_DEFAULT_PORT,
     DEFAULT_WAIT_STRATEGY,
-    LIGHTPANDA_DEFAULT_PORT,
     NAVIGATION_TIMEOUT,
 )
 from aria.tools.browser.content import get_text_content, is_navigation_failed
@@ -47,7 +48,7 @@ from aria.tools.browser.runtime import get_browser_manager, set_browser_manager
 from aria.tools.errors import ToolError
 
 __all__ = [
-    "LightpandaManager",
+    "BrowserManager",
     "get_browser_manager",
     "set_browser_manager",
 ]
@@ -61,46 +62,54 @@ class BrowserError(ToolError):
     how_to_fix = "Use `ax web fetch` as a fallback, or retry the action."
 
 
-def _build_content_filepath(url: str, action: str) -> Path:
-    """Build a stable, timestamped path for persisted page content."""
+def _build_content_filepath(url: str, action: str, suffix: str = ".txt") -> Path:
+    """Build a stable, timestamped path for a persisted browser capture."""
     digest = hashlib.sha1(url.encode("utf-8")).hexdigest()[:12]
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"{timestamp}_{action}_{digest}.txt"
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    filename = f"{timestamp}_{action}_{digest}{suffix}"
     return BROWSER_CONTENT_DIR / filename
 
 
-class LightpandaManager:
-    """Manages Lightpanda browser lifecycle via CDP + Playwright.
+class BrowserManager:
+    """Manages Obscura browser lifecycle via CDP + Playwright.
 
     Started during on_app_startup(), stopped during on_app_shutdown().
     Agents use browser tools without worrying about lifecycle.
 
-    The manager starts Lightpanda in serve mode, which creates a CDP
+    The manager starts Obscura in serve mode, which creates a CDP
     endpoint that Playwright connects to for browser automation.
 
     Attributes:
-        _binary: Path to the Lightpanda binary.
-        _port: CDP port for Lightpanda serve.
-        _process: Subprocess running Lightpanda serve.
+        _binary: Path to the Obscura binary.
+        _port: CDP port for Obscura serve.
+        _process: Subprocess running Obscura serve.
         _playwright: Playwright instance.
         _browser: Connected Browser instance.
         _page: Current Page instance.
     """
 
-    def __init__(self, binary_path: Path, port: int = LIGHTPANDA_DEFAULT_PORT):
-        """Initialize the Lightpanda manager.
+    def __init__(
+        self,
+        binary_path: Path,
+        port: int = BROWSER_DEFAULT_PORT,
+        *,
+        stealth: bool = True,
+    ):
+        """Initialize the Obscura manager.
 
         Args:
-            binary_path: Path to the Lightpanda binary.
-            port: CDP port for Lightpanda serve (default: 9222).
+            binary_path: Path to the Obscura binary.
+            port: CDP port for Obscura serve (default: 9222).
+            stealth: Enable Obscura's stealth mode.
         """
         self._binary = binary_path
         self._port = port
+        self._stealth = stealth
         self._process: subprocess.Popen | None = None
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self._page: Page | None = None
-        # Serialise all page operations — Lightpanda serves a single page
+        # Serialise all page operations — Obscura serves a single page
         # and concurrent navigations destroy each other's execution context.
         self._page_lock = asyncio.Lock()
 
@@ -109,9 +118,9 @@ class LightpandaManager:
     # ------------------------------------------------------------------
 
     async def start(self) -> bool:
-        """Start Lightpanda serve and connect Playwright via CDP.
+        """Start Obscura serve and connect Playwright via CDP.
 
-        This starts the Lightpanda process in serve mode, waits for
+        This starts the Obscura process in serve mode, waits for
         the CDP endpoint to be ready, then connects Playwright.
 
         Returns:
@@ -126,7 +135,9 @@ class LightpandaManager:
                 "--port",
                 str(self._port),
             ]
-            logger.debug(f"Starting Lightpanda: {' '.join(cmd)}")
+            if self._stealth:
+                cmd.append("--stealth")
+            logger.debug(f"Starting Obscura: {' '.join(cmd)}")
 
             self._process = subprocess.Popen(
                 cmd,
@@ -136,7 +147,7 @@ class LightpandaManager:
             )
 
             if not await self._wait_for_cdp():
-                logger.error("Lightpanda CDP endpoint did not become ready")
+                logger.error("Obscura CDP endpoint did not become ready")
                 self._cleanup_process()
                 return False
 
@@ -144,20 +155,20 @@ class LightpandaManager:
             cdp_url = f"http://127.0.0.1:{self._port}"
             self._browser = await self._playwright.chromium.connect_over_cdp(cdp_url)
 
-            # Lightpanda workaround: ignore SSL errors
+            # Obscura workaround: ignore SSL errors
             context = await self._browser.new_context(ignore_https_errors=True)
             self._page = await context.new_page()
 
-            logger.info(f"Lightpanda browser started on port {self._port}")
+            logger.info(f"Obscura browser started on port {self._port}")
             return True
 
         except Exception as e:
-            logger.error(f"Failed to start Lightpanda: {e}")
+            logger.error(f"Failed to start Obscura: {e}")
             await self.stop()
             return False
 
     async def stop(self) -> None:
-        """Close Playwright, terminate Lightpanda process.
+        """Close Playwright, terminate Obscura process.
 
         Called from on_app_shutdown().
         """
@@ -179,10 +190,10 @@ class LightpandaManager:
 
         self._cleanup_process()
         self._page = None
-        logger.info("Lightpanda browser stopped")
+        logger.info("Obscura browser stopped")
 
     def _cleanup_process(self) -> None:
-        """Terminate the Lightpanda subprocess."""
+        """Terminate the Obscura subprocess."""
         if self._process:
             try:
                 self._process.terminate()
@@ -191,7 +202,7 @@ class LightpandaManager:
                 self._process.kill()
                 self._process.wait()
             except Exception as e:
-                logger.warning(f"Error terminating Lightpanda: {e}")
+                logger.warning(f"Error terminating Obscura: {e}")
             finally:
                 self._process = None
 
@@ -208,18 +219,19 @@ class LightpandaManager:
         Returns:
             True if CDP is ready, False if timeout.
         """
-        import urllib.request
-
         url = f"http://127.0.0.1:{self._port}/json/version"
         loop = asyncio.get_running_loop()
         start_time = loop.time()
+
+        def _probe() -> bool:
+            with urllib.request.urlopen(url, timeout=2) as response:
+                return response.status == 200
+
         while loop.time() - start_time < timeout:
             try:
-                await asyncio.get_event_loop().run_in_executor(
-                    None, lambda: urllib.request.urlopen(url, timeout=2)
-                )
-                logger.debug("CDP endpoint is ready")
-                return True
+                if await asyncio.to_thread(_probe):
+                    logger.debug("CDP endpoint is ready")
+                    return True
             except Exception as exc:
                 logger.debug(f"CDP readiness probe failed: {exc}")
             await asyncio.sleep(0.3)
@@ -368,7 +380,7 @@ class LightpandaManager:
         """Run *fn* with page validation, serialisation, and crash recovery.
 
         All page operations are serialised through ``_page_lock`` because
-        Lightpanda serves a single page — concurrent navigations destroy
+        Obscura serves a single page — concurrent navigations destroy
         each other's execution context.
 
         Ensures a valid page before calling *fn(page)*. If *fn* raises
@@ -392,7 +404,7 @@ class LightpandaManager:
                     tool=tool,
                     reason=reason,
                     how_to_fix=(
-                        "Install Lightpanda with 'aria lightpanda download' "
+                        "Install Obscura with 'aria obscura download' "
                         "and restart the app."
                     ),
                 )
@@ -519,6 +531,55 @@ class LightpandaManager:
 
         return await self._with_recovery("click", _do_click, tool=tool, reason=reason)
 
+    async def screenshot(
+        self,
+        *,
+        full_page: bool = True,
+        tool: str = "",
+        reason: str = "",
+    ) -> str:
+        """Capture the current page as a PNG.
+
+        Args:
+            full_page: Capture the full scrollable page instead of the viewport.
+            tool: Tool name for the response envelope.
+            reason: Agent reason for the response envelope.
+
+        Returns:
+            JSON string with the screenshot path and metadata.
+        """
+
+        async def _do_screenshot(page: Page) -> str:
+            timeout_ms = BROWSER_COMMAND_TIMEOUT * 1000
+            screenshot_path = _build_content_filepath(page.url, "screenshot", ".png")
+            try:
+                await page.screenshot(
+                    path=str(screenshot_path),
+                    full_page=full_page,
+                    timeout=timeout_ms,
+                )
+            except Exception:
+                screenshot_path.unlink(missing_ok=True)
+                raise
+
+            title = await self._safe_title()
+            return self._success(
+                {
+                    "url": page.url,
+                    "title": title,
+                    "screenshot_file": str(screenshot_path),
+                    "content_type": "image/png",
+                    "size_bytes": screenshot_path.stat().st_size,
+                    "full_page": full_page,
+                },
+                tool=tool,
+                reason=reason,
+            )
+
+        return await self._with_recovery(
+            "screenshot", _do_screenshot, tool=tool, reason=reason
+        )
+
     async def close_page(
         self,
         *,
@@ -527,7 +588,7 @@ class LightpandaManager:
     ) -> str:
         """Close the current page by navigating to about:blank.
 
-        Lightpanda is a single-page browser, so "closing" means
+        Obscura is a single-page browser, so "closing" means
         navigating to a blank page. The browser stays running.
 
         Args:

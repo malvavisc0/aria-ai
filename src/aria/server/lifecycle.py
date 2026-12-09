@@ -148,18 +148,18 @@ def _ensure_local_endpoint(progress: ProgressFn | None = None) -> StepResult:
     return StepResult(ok=True)
 
 
-def ensure_lightpanda_installed(progress: ProgressFn | None = None) -> None:
-    """Download Lightpanda if it is missing (no-op when installed)."""
-    from aria.config.api import Lightpanda
+def ensure_obscura_installed(progress: ProgressFn | None = None) -> None:
+    """Download Obscura if it is missing (no-op when installed)."""
+    from aria.config.api import Obscura
 
-    if Lightpanda.is_available():
+    if Obscura.is_available():
         return
 
-    from aria.scripts.lightpanda import download_lightpanda
+    from aria.scripts.obscura import download_obscura
 
     if progress:
-        progress("Lightpanda not installed — downloading...")
-    download_lightpanda(bin_dir=Lightpanda.get_bin_path(), version=Lightpanda.version)
+        progress("Obscura not installed — downloading...")
+    download_obscura(bin_dir=Obscura.get_bin_path(), version=Obscura.version)
 
 
 def download_model_snapshot(
@@ -382,10 +382,10 @@ def stop_server(
     # this call actually stopped a running API: with the web already dead,
     # the ports may belong to unrelated processes (e.g. Chrome's CDP port).
     if web_stopped:
-        from aria.config.api import Lightpanda
+        from aria.config.api import Obscura
         from aria.server.process_utils import stop_port_listeners
 
-        stop_port_listeners(Lightpanda.port, "Lightpanda", progress=progress)
+        stop_port_listeners(Obscura.port, "Obscura", progress=progress)
 
     return StopResult(
         web_stopped=web_stopped,

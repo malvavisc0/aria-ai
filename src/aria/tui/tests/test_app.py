@@ -818,7 +818,7 @@ async def test_session_panel_shows_model_context_tools_and_attention(
             ],
             "Research and files": [
                 Capability("Web search", Status.AVAILABLE, "webserp is on PATH."),
-                Capability("Browser", Status.UNAVAILABLE, "Lightpanda isn't running."),
+                Capability("Browser", Status.UNAVAILABLE, "Obscura isn't running."),
                 Capability("Office and HTML", Status.AVAILABLE, "MarkItDown."),
                 Capability("PDF conversion", Status.AVAILABLE, "MarkItDown."),
                 Capability("Image OCR", Status.AVAILABLE, "Granite-Docling."),

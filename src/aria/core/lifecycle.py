@@ -214,26 +214,28 @@ async def _safe_init_browser() -> None:
 
 
 async def _init_browser() -> None:
-    """Start the Lightpanda browser if available."""
+    """Start the Obscura browser if available."""
     # Lazy: config classes re-evaluate env on import; defer to call time.
-    from aria.config.api import Lightpanda
+    from aria.config.api import Obscura
 
-    if Lightpanda.is_available():
-        from aria.tools.browser.manager import LightpandaManager, set_browser_manager
+    if Obscura.is_available():
+        from aria.tools.browser.manager import BrowserManager, set_browser_manager
 
-        binary = Lightpanda.get_binary_path()
+        binary = Obscura.get_binary_path()
         if binary:
-            browser_mgr = LightpandaManager(binary, port=Lightpanda.port)
+            browser_mgr = BrowserManager(
+                binary, port=Obscura.port, stealth=Obscura.stealth
+            )
             if await browser_mgr.start():
                 _state.browser_manager = browser_mgr
                 set_browser_manager(browser_mgr)
-                logger.info("Lightpanda browser started successfully")
+                logger.info("Obscura browser started successfully")
             else:
                 logger.warning(
-                    "Lightpanda browser failed to start — browser tools disabled"
+                    "Obscura browser failed to start — browser tools disabled"
                 )
     else:
-        logger.info("Lightpanda not installed — browser tools disabled")
+        logger.info("Obscura not installed — browser tools disabled")
 
 
 class _Stoppable(Protocol):
@@ -289,9 +291,9 @@ async def _stop_browser() -> None:
         return
     try:
         await _state.browser_manager.stop()
-        logger.info("Lightpanda browser stopped")
+        logger.info("Obscura browser stopped")
     except Exception as exc:
-        logger.error(f"Error stopping Lightpanda browser: {exc}")
+        logger.error(f"Error stopping Obscura browser: {exc}")
     finally:
         from aria.tools.browser.manager import set_browser_manager
 

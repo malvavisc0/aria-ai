@@ -1,13 +1,15 @@
-"""Browser automation tools using Lightpanda with Playwright CDP.
+"""Browser automation tools using Obscura with Playwright CDP.
 
 This module provides tools for web browsing and interaction using
-Lightpanda, a lightweight headless browser with CDP support.
+Obscura, a self-contained headless browser with rendering and screenshots.
 The browser is managed at the application level and started during
 app startup.
 
 Tools:
     visit_url: Navigate to a URL and persist page content
     browser_click: Click elements by CSS selector
+    browser_close: Close the current page
+    browser_screenshot: Capture the current page as a PNG
 
 Example:
     ```python
@@ -21,10 +23,16 @@ Example:
     ```
 """
 
-from aria.tools.browser.functions import browser_click, browser_close, visit_url
+from aria.tools.browser.functions import (
+    browser_click,
+    browser_close,
+    browser_screenshot,
+    visit_url,
+)
 
 __all__ = [
     "browser_click",
     "browser_close",
+    "browser_screenshot",
     "visit_url",
 ]

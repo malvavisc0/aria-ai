@@ -20,6 +20,7 @@ from aria.tools.ax.target_factories import (
     _academic_search,
     _browser_click,
     _browser_close,
+    _browser_screenshot,
     _documents_convert,
     _documents_extract,
     _documents_status,
@@ -53,7 +54,7 @@ _FAMILY_LINES: dict[str, str] = {
     "web": (
         "search {query, max_results?} | fetch {url} | "
         "academic {query, sources?, max_results?} | "
-        "visit {url} | click {selector} | close | youtube {url}"
+        "visit {url} | click {selector} | screenshot | close | youtube {url}"
     ),
     "documents": (
         "convert {file_name} (PDF/Office to markdown) | "
@@ -242,6 +243,7 @@ _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
         "fetch": (_download, False),
         "visit": (_visit_url, False),
         "click": (_browser_click, False),
+        "screenshot": (_browser_screenshot, False),
         "close": (_browser_close, False),
         "youtube": (_youtube, False),
     },

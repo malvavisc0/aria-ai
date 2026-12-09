@@ -21,10 +21,10 @@
 
 | | Feature | Description |
 |:--|:--------|:------------|
-| 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 9 domain families (36 commands) |
+| 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 9 domain families (37 commands) |
 | 🖥️ | **Terminal-first** | Textual TUI, plain REPL, one-shot CLI, and headless API |
 | 🤖 | **Local LLM Support** | Run models locally with vLLM (GPU-accelerated inference with GPTQ/AWQ quantization) |
-| 🌐 | **Browser Automation** | Lightpanda headless browser with CDP/Playwright support |
+| 🌐 | **Browser Automation** | Obscura self-contained headless browser with CDP/Playwright, rendering, and screenshots |
 | 🔒 | **Privacy First** | Your data stays on your machine |
 | 🌐 | **Web & Academic Research** | Web search, arXiv/PubMed/Semantic Scholar, video transcripts, and more |
 | 🔬 | **Deep Research** | `ax research run` plans sub-questions, searches web + papers + your documents, fetches open-access full text, verifies quotes, audits citations, and writes a cited report |
@@ -59,7 +59,7 @@ aria chat            # Textual TUI; use --plain for the inline REPL
 
 `aria init` walks you through setup: it detects your GPU, picks a chat
 mode (local vLLM when an NVIDIA GPU is present, or a remote
-OpenAI-compatible endpoint), installs vLLM/Lightpanda/docling as
+OpenAI-compatible endpoint), installs vLLM/Obscura/docling as
 appropriate, and downloads the required models. Re-running it is safe —
 every step is idempotent and your `.env` customizations are preserved.
 
@@ -121,11 +121,11 @@ Aria registers a small set of named tools and route everything else through a si
 | 📁 Files | `read_file`, `write_file`, `edit_file`, `search_files` |
 | 🔀 `ax` | The dispatcher above — routes to the domain families below |
 
-**`ax` domain families** — 9 families, 36 commands (call `ax help` in-app to list them live):
+**`ax` domain families** — 9 families, 37 commands (call `ax help` in-app to list them live):
 
 | Family | Commands |
 |:-------|:---------|
-| `web` | search, academic, fetch, visit, click, close, youtube |
+| `web` | search, academic, fetch, visit, click, screenshot, close, youtube |
 | `memory` | store, recall, search, list, update, delete |
 | `knowledge` | status, search, reindex |
 | `research` | run, schedule_add, schedule_list, schedule_remove, schedule_pause, schedule_resume |
@@ -192,7 +192,7 @@ Aria ships with two CLI entry points:
 
 | CLI | Purpose | Commands |
 |:----|:--------|:---------|
-| `aria` | Assistant + management | Chat, ask, threads, server, users, models, vLLM, config, system, Lightpanda |
+| `aria` | Assistant + management | Chat, ask, threads, server, users, models, vLLM, config, system, Obscura |
 | `ax` | Agent Experience CLI | Web, memory, knowledge, dev, processes, check |
 
 ### `aria` — Management CLI
@@ -230,8 +230,8 @@ aria vllm uninstall       # Remove the isolated vLLM venv
 aria vllm uninstall --legacy  # Remove a pre-detach vLLM from Aria's own .venv
 
 # Browser
-aria lightpanda download  # Download Lightpanda headless browser
-aria lightpanda status    # Check Lightpanda installation
+aria obscura download     # Download the Obscura headless browser
+aria obscura status       # Check Obscura installation
 
 # Model management
 aria models download      # Download a model from Hugging Face
@@ -463,7 +463,7 @@ ARIA_VLLM_GPU_MEMORY_UTILIZATION =
 ~/.aria/                   # Runtime data root (ARIA_HOME)
 ├── .env                   # Configuration
 ├── workspace/             # Agent-facing workspace (uploads, reports, citations)
-├── bin/                   # Downloaded binaries (lightpanda, etc.)
+├── bin/                   # Downloaded binaries (obscura, etc.)
 ├── venvs/                 # Isolated vLLM and Docling virtualenvs
 ├── db/                    # SQLite (aria.db, tools.db) and ChromaDB
 ├── models/                # Downloaded model files

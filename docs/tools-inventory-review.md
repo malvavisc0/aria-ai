@@ -12,7 +12,7 @@ All recommendations below were implemented on 9 December 2026. Final measured st
 | Measure | Before | After |
 |---|---:|---:|
 | Model-facing tools | 8 | 6 (`ax`, `shell`, `read_file`, `write_file`, `edit_file`, `search_files`) |
-| `ax` families / commands | 12 / 48 | 9 / 36 |
+| `ax` families / commands | 12 / 48 | 9 / 37 |
 | Tool payload (all families advertised) | 10,258 chars | 8,038 chars |
 | Resident system prompt | 1,597 words / 10,469 chars | 1,416 words / 9,173 chars |
 | Payload test cap | 10,500 | 8,500 |
@@ -243,7 +243,7 @@ These do not require deleting code:
 
 - **`shell`, `read_file`, `write_file`, `edit_file`** — the working core.
 - **`ax` and `http`** — `http` earned its place as the Reddit JSON workaround (7 calls).
-- **`browser` (via `web visit/click/close`)** — only two visit snapshots exist (3 December), but it is the only path for JavaScript-rendered and anti-bot pages. It is already optional at runtime (Lightpanda is downloaded separately).
+- **`browser` (via `web visit/click/screenshot/close`)** — only two visit snapshots exist (3 December), but it is the only path for JavaScript-rendered and anti-bot pages. It is optional at runtime: the self-contained Obscura binary is downloaded separately and the browser tools gain screenshot capture.
 - **`documents`** — referenced by `read_file` as the PDF/office conversion path.
 - **`processes`** — the only safe background mechanism, and the destination `shell` explicitly points to.
 - **`memory`** — auto-memory now runs after turns, but recall/search remain useful and the payload is small.

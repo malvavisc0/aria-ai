@@ -6,6 +6,7 @@ All internet-facing commands live here:
     aria web fetch "url"           Download a file or raw URL content
     aria web visit "url"           Visit a page in the browser (stays open for click)
     aria web click "selector"      Click an element on the visited page
+    aria web screenshot            Capture the current page as a PNG
     aria web close                 Close the current browser page
     aria web youtube "url"         Fetch a YouTube transcript
 """
@@ -119,6 +120,26 @@ def click_cmd(
         browser_click(
             reason="CLI browser click",
             selector=selector,
+        )
+    )
+    typer.echo(result)
+
+
+@app.command("screenshot")
+def screenshot_cmd(
+    full_page: bool = typer.Option(
+        True,
+        "--full-page/--viewport",
+        help="Capture the full scrollable page or only the viewport",
+    ),
+):
+    """Capture the current browser page as a PNG screenshot."""
+    from aria.tools.browser.functions import browser_screenshot
+
+    result = asyncio.run(
+        browser_screenshot(
+            reason="CLI browser screenshot",
+            full_page=full_page,
         )
     )
     typer.echo(result)

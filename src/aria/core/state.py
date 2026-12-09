@@ -56,7 +56,7 @@ class AppState(BaseModel):
     agents_workflow: AgentWorkflow | None = None
     prompt_enhancer: PromptEnhancerAgent | None = None
     vllm_manager: VllmServerManager | None = None
-    # LightpandaManager stays ``Any``: importing it here would pull playwright
+    # BrowserManager stays ``Any``: importing it here would pull playwright
     # into every core import. The lifecycle module is its only consumer.
     browser_manager: Any = None
     db_engine: Engine | None = None

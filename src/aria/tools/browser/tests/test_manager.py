@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 from aria.tools.browser.content import is_navigation_failed
-from aria.tools.browser.manager import LightpandaManager
+from aria.tools.browser.manager import BrowserManager
 
 
-def _make_manager() -> LightpandaManager:
+def _make_manager() -> BrowserManager:
     """Create a manager with a placeholder binary path for unit tests."""
-    return LightpandaManager(Path("/tmp/lightpanda"))
+    return BrowserManager(Path("/tmp/obscura"))
 
 
 def test_is_running_false_when_not_started() -> None:
@@ -221,3 +221,37 @@ def test_persist_content_writes_file(tmp_path: Path) -> None:
 
     assert path.exists()
     assert path.read_text() == "hello"
+
+
+@pytest.mark.asyncio
+async def test_screenshot_writes_png_and_returns_metadata(tmp_path: Path) -> None:
+    manager = _make_manager()
+    page = Mock()
+    page.url = "https://example.com"
+    page.title = AsyncMock(return_value="Example")
+    page.is_closed = Mock(return_value=False)
+
+    screenshot_path = tmp_path / "shot.png"
+
+    async def _write_screenshot(**kwargs):
+        assert kwargs["full_page"] is True
+        assert kwargs["path"] == str(screenshot_path)
+        screenshot_path.write_bytes(b"\x89PNG")
+
+    page.screenshot = AsyncMock(side_effect=_write_screenshot)
+    manager._page = page
+    manager._ensure_page = AsyncMock(return_value=True)
+
+    with patch(
+        "aria.tools.browser.manager._build_content_filepath",
+        return_value=screenshot_path,
+    ):
+        result = await manager.screenshot(tool="browser_screenshot", reason="shot")
+
+    payload = json.loads(result)
+    assert payload["status"] == "success"
+    assert payload["data"]["screenshot_file"] == str(screenshot_path)
+    assert payload["data"]["content_type"] == "image/png"
+    assert payload["data"]["size_bytes"] == 4
+    assert payload["data"]["full_page"] is True
+    assert payload["data"]["title"] == "Example"
