@@ -37,7 +37,6 @@ class StreamAccumulator:
     answer_text: str = ""
     tools_called: list[str] = field(default_factory=list)
     has_thinking: bool = False
-    emitted: bool = False
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
 
@@ -63,11 +62,11 @@ def _record_usage(accumulator: StreamAccumulator, raw: Any) -> None:
 _FAMILY_VERBS = {
     ("web", "search"): "Searched the web",
     ("web", "fetch"): "Read a page",
-    ("web", "visit"): "Opened a page in the browser",
-    ("web", "click"): "Clicked in the browser",
-    ("web", "screenshot"): "Took a screenshot",
-    ("web", "close"): "Closed the browser",
     ("web", "youtube"): "Read a video transcript",
+    ("browser", "visit"): "Opened a page in the browser",
+    ("browser", "click"): "Clicked in the browser",
+    ("browser", "screenshot"): "Took a screenshot",
+    ("browser", "close"): "Closed the browser",
     ("documents", "convert"): "Converted a document",
     ("documents", "extract"): "Read text from an image",
     ("documents", "status"): "Checked document tools",
@@ -86,7 +85,7 @@ _FAMILY_VERBS = {
     ("processes", "list"): "Listed background jobs",
     ("processes", "restart"): "Restarted a background job",
     ("processes", "signal"): "Signalled a background job",
-    ("dev", "run"): "Ran Python",
+    ("python", "run"): "Ran Python",
     ("http", "request"): "Called an API",
     ("mcp", "list"): "Listed integrations",
     ("mcp", "call"): "Used an integration",
@@ -247,9 +246,6 @@ async def stream_agent_response(
             yield AnswerDelta(fallback)
 
     except Exception:
-        if answer_parts:
-            accumulator.answer_text = "".join(answer_parts).strip()
         raise
     finally:
         accumulator.answer_text = "".join(answer_parts).strip()
-        accumulator.emitted = bool(answer_parts)

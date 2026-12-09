@@ -71,14 +71,8 @@ def _is_bad_title(title: str) -> bool:
     )
 
 
-async def generate_thread_title(
-    user_message: str,
-    assistant_reply: str,
-) -> str | None:
+async def generate_thread_title(user_message: str) -> str | None:
     """Return a short title, or ``None`` on any failure."""
-    # Deliberately do not send the assistant reply: small utility models tend
-    # to copy its opening line, producing titles like Aria's own greeting.
-    del assistant_reply
     title = await utility_completion(
         messages=[
             {"role": "system", "content": _TITLE_SYSTEM_PROMPT},
@@ -99,12 +93,11 @@ async def generate_thread_title(
 async def maybe_title_thread(
     thread_id: str,
     user_message: str,
-    assistant_reply: str,
     store: ConversationStore,
 ) -> str | None:
     """Generate and persist a title; return it, or ``None`` on failure."""
     try:
-        title = await generate_thread_title(user_message, assistant_reply)
+        title = await generate_thread_title(user_message)
         if not title:
             logger.debug("Thread title generation returned empty; keeping default")
             return None

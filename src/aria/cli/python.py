@@ -1,4 +1,4 @@
-"""Development CLI commands.
+"""Python CLI commands.
 
 Wraps the Python execution tool as a CLI sub-command.
 """

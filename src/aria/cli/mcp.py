@@ -1,7 +1,8 @@
 """MCP server configuration CLI.
 
 Servers are stored in ``$ARIA_HOME/mcp.json`` and shared by the CLI, TUI,
-and API. Live MCP client connections are wired in the MCP milestone.
+and API. The runtime connects configured servers at startup through the
+shared MCP bridge.
 """
 
 from __future__ import annotations

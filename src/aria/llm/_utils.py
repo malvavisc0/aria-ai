@@ -8,7 +8,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from aria.config.api import Obscura
+from aria.config.api import Browser
 from aria.config.api import Vllm as VllmConfig
 from aria.config.folders import Workspace
 from aria.config.models import Chat as ChatConfig
@@ -111,7 +111,7 @@ def get_instructions_extras(agent_name: str, add_agent_id: bool = True) -> str:
     vision = VllmConfig.vision_enabled
 
     # Browser availability — so the agent knows if browser tools work.
-    browser = Obscura.is_available()
+    browser = Browser.is_available()
 
     # Workspace path so agents know their default operating directory
     workspace_path = str(Workspace.path)
@@ -171,7 +171,7 @@ def _venv_line() -> str | None:
     """Return the venv-CLIs hint bullet, or None when no venv extras exist.
 
     The full categorized list stays on demand: available via
-    ``ax check extras``.
+    ``ax doctor extras``.
     """
     from aria.cli.extras import venv_extras_available
 
@@ -179,7 +179,7 @@ def _venv_line() -> str | None:
         if venv_extras_available():
             return (
                 "- **Venv CLIs**: extra CLI tools are installed in the active "
-                "venv — list via `ax check extras`."
+                "venv — list via `ax doctor extras`."
             )
     except OSError as e:
         logger.warning(f"Failed to list venv extras: {e}")

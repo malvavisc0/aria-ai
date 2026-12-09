@@ -15,18 +15,17 @@ from aria.config.folders import Workspace
 # ============================================================================
 
 # Base directory for all file operations (agent workspace)
-BASE_DIR = Path(os.environ.get("TOOLS_DATA_FOLDER", str(Workspace.path))).resolve()
+BASE_DIR = Path(
+    os.environ.get(
+        "ARIA_TOOLS_DATA_FOLDER",
+        os.environ.get("TOOLS_DATA_FOLDER", str(Workspace.path)),
+    )
+).resolve()
 BASE_DIR.mkdir(parents=True, exist_ok=True)
 
 # Derived directories
-CODE_DIR = BASE_DIR / "code"
-CODE_DIR.mkdir(exist_ok=True)
-
 DOWNLOADS_DIR = BASE_DIR / "downloads"
 DOWNLOADS_DIR.mkdir(exist_ok=True)
-
-REPORTS_DIR = BASE_DIR / "reports"
-REPORTS_DIR.mkdir(exist_ok=True)
 
 # ============================================================================
 # Size and Timeout Limits

@@ -13,7 +13,7 @@ class TestStripIrrelevantExtras:
             "- **Date**: August 16th 2026 17:00 (CEST)\n"
             "- **Managed binaries**: `/home/d/.aria/bin` (on $PATH) — docling, vllm\n"
             "- **Venv CLIs**: extra CLI tools are installed in the active venv — "
-            "list via `ax check extras`.\n"
+            "list via `ax doctor extras`.\n"
         )
         stripped = PromptEnhancerAgent._strip_irrelevant_extras(extras)
         assert "Managed binaries" not in stripped

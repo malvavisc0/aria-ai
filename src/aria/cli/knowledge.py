@@ -41,7 +41,7 @@ def _docling_value(installed: bool) -> str:
     return (
         "[green]installed[/green]"
         if installed
-        else "[red]NOT installed[/red] (Run: aria docling install)"
+        else "[red]NOT installed[/red] (Run: aria documents install)"
     )
 
 

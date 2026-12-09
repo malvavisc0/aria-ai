@@ -294,7 +294,7 @@ class TestCheckDocling:
         assert checks[0].warning is True
         assert checks[0].category == "binaries"
         assert "not installed" in checks[0].details
-        assert "aria docling install" in checks[0].details
+        assert "aria documents install" in checks[0].details
 
     @patch("aria.scripts.docling.is_installed", return_value=True)
     @patch("aria.scripts.docling.detect_device", return_value="cpu")
@@ -316,7 +316,7 @@ class TestCheckDocling:
 class TestCheckVision:
     """Vision is opt-in and has no installable artifact: the check is
     purely informational in both states (mirrors the GUI wizard row and
-    ``aria check preflight`` CLI rendering — parity)."""
+    ``ax doctor preflight`` CLI rendering — parity)."""
 
     @patch("aria.config.api.Vllm.vision_enabled", True)
     def test_enabled_is_informational_enabled_message(self) -> None:

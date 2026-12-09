@@ -11,10 +11,6 @@ def _patch_nvidia(monkeypatch, *, vram: int, cuda: str) -> None:
 
     monkeypatch.setattr(nv, "get_total_vram_mb", lambda: vram)
     monkeypatch.setattr(nv, "get_cuda_version", lambda: cuda or "")
-    # detect_hardware imports the names lazily inside its try block, so
-    # also patch the lazy-import path used there.
-    monkeypatch.setattr("aria.helpers.nvidia.get_total_vram_mb", lambda: vram)
-    monkeypatch.setattr("aria.helpers.nvidia.get_cuda_version", lambda: cuda or "")
 
 
 def test_detect_nvidia_gpu(monkeypatch) -> None:
@@ -57,12 +53,10 @@ def test_detect_rocm_reporting_only(monkeypatch) -> None:
 
 def test_detect_metal_platform(monkeypatch) -> None:
     _patch_nvidia(monkeypatch, vram=0, cuda="")
-    import subprocess
-
     with (
         patch("aria.bootstrap.detect._detect_rocm", return_value=False),
         patch("aria.bootstrap.detect.platform.system", return_value="Darwin"),
-        patch.object(subprocess, "check_output", return_value=b"arm64"),
+        patch("aria.bootstrap.detect.platform.machine", return_value="arm64"),
     ):
         profile = detect_hardware()
     assert profile.platform == "metal"
@@ -83,16 +77,15 @@ def test_detect_never_raises_on_failure(monkeypatch) -> None:
         raise RuntimeError("no nvidia-smi")
 
     monkeypatch.setattr("aria.helpers.nvidia.get_total_vram_mb", _boom)
-    with patch("aria.bootstrap.detect._detect_rocm", return_value=False):
+    with (
+        patch("aria.bootstrap.detect._detect_rocm", return_value=False),
+        patch("aria.bootstrap.detect.platform.system", return_value="Linux"),
+    ):
         profile = detect_hardware()
-    assert (
-        profile
-        == HardwareProfile(
-            has_nvidia_gpu=False,
-            has_rocm=False,
-            cuda_version="",
-            vram_mb=0,
-            platform="cpu",
-        )
-        or profile.has_nvidia_gpu is False
+    assert profile == HardwareProfile(
+        has_nvidia_gpu=False,
+        has_rocm=False,
+        cuda_version="",
+        vram_mb=0,
+        platform="cpu",
     )

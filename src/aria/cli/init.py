@@ -66,13 +66,13 @@ def _install_binaries(mode: str, dry_run: bool) -> list[str]:
         console.print("[dim][dry-run] would install binaries[/dim]")
         return []
     installed: list[str] = []
-    from aria.config.api import Obscura
-    from aria.server.lifecycle import ensure_obscura_installed
+    from aria.config.api import Browser
+    from aria.server.lifecycle import ensure_browser_installed
 
-    was_installed = Obscura.is_available()
-    ensure_obscura_installed(progress=lambda m: console.print(f"[dim]{m}[/dim]"))
+    was_installed = Browser.is_available()
+    ensure_browser_installed(progress=lambda m: console.print(f"[dim]{m}[/dim]"))
     if not was_installed:
-        installed.append("obscura")
+        installed.append("browser")
     if was_installed:
         console.print("[green]✓[/green] Obscura already installed")
 

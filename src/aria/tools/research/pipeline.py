@@ -22,8 +22,8 @@ from typing import Any
 
 from loguru import logger
 
+from aria.config.api import Research
 from aria.config.folders import Workspace
-from aria.config.services import Research
 from aria.llm.utility import json_object, utility_completion
 from aria.tools.identity import storage_key
 from aria.tools.research.sources import (

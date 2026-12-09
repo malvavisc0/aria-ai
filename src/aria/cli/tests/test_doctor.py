@@ -1,16 +1,16 @@
-"""Tests for check CLI commands (preflight and instructions)."""
+"""Tests for doctor CLI commands (preflight and instructions)."""
 
 from unittest.mock import patch
 
 from typer.testing import CliRunner
 
-from aria.cli.check import app
+from aria.cli.doctor import app
 
 runner = CliRunner()
 
 
 class TestCheckPreflight:
-    """Test the ``aria check preflight`` subcommand."""
+    """Test the ``ax doctor preflight`` subcommand."""
 
     @patch("aria.preflight.run_preflight_checks")
     def test_preflight_runs_all_checks(self, mock_run):
@@ -54,37 +54,35 @@ class TestCheckPreflight:
 
 
 class TestCheckInstructions:
-    """Test the ``aria check instructions`` subcommand."""
+    """Test the ``ax doctor instructions`` subcommand."""
 
     @patch("aria.agents.prompt_enhancer.PromptEnhancerAgent.get_instructions")
     @patch("aria.agents.aria.ChatterAgent.get_instructions")
     def test_instructions_all_agents(self, mock_aria, mock_pe):
-        """Should display instructions for all agents when no filter given."""
+        """Should display both instruction bodies when no filter is given."""
         mock_aria.return_value = "# Aria instructions"
         mock_pe.return_value = "# PE instructions"
 
         result = runner.invoke(app, ["instructions"])
         assert result.exit_code == 0
+        assert "Aria instructions" in result.output
+        assert "PE instructions" in result.output
         mock_aria.assert_called_once()
         mock_pe.assert_called_once()
 
+    @patch("aria.agents.prompt_enhancer.PromptEnhancerAgent.get_instructions")
     @patch("aria.agents.aria.ChatterAgent.get_instructions")
-    def test_instructions_specific_agent(self, mock_aria):
-        """Should display instructions for only the requested agent."""
+    def test_instructions_specific_agent(self, mock_aria, mock_pe):
+        """Should display only the requested agent's instructions."""
         mock_aria.return_value = "# Aria instructions"
+        mock_pe.return_value = "# PE instructions"
 
         result = runner.invoke(app, ["instructions", "--agent", "aria"])
         assert result.exit_code == 0
+        assert "Aria instructions" in result.output
+        assert "PE instructions" not in result.output
         mock_aria.assert_called_once()
-
-    @patch("aria.agents.aria.ChatterAgent.get_instructions")
-    def test_instructions_short_flag(self, mock_aria):
-        """Should accept -a as short flag for --agent."""
-        mock_aria.return_value = "# Aria instructions"
-
-        result = runner.invoke(app, ["instructions", "-a", "aria"])
-        assert result.exit_code == 0
-        mock_aria.assert_called_once()
+        mock_pe.assert_not_called()
 
     def test_instructions_unknown_agent(self):
         """Should exit with error for unknown agent name."""
@@ -149,9 +147,6 @@ class TestCheckInstructions:
         assert "PE prompt" in result.output
 
 
-# ── _print_category parity with the GUI wizard _icon_for ──────────────────
-
-
 def _ck(**kw) -> "object":
     """Build a minimal check stand-in for _print_category tests."""
     from types import SimpleNamespace
@@ -171,7 +166,7 @@ def _ck(**kw) -> "object":
 
 def test_print_category_informational_renders_info_icon() -> None:
     """A disabled-feature check renders as ℹ (neutral), not ✓ (pass)."""
-    from aria.cli.check import _print_category, console
+    from aria.cli.doctor import _print_category, console
 
     with console.capture() as cap:
         _print_category("binaries", [_ck(informational=True, details="Disabled")])
@@ -184,7 +179,7 @@ def test_print_category_informational_renders_info_icon() -> None:
 
 
 def test_print_category_warning_renders_warn_icon() -> None:
-    from aria.cli.check import _print_category, console
+    from aria.cli.doctor import _print_category, console
 
     with console.capture() as cap:
         _print_category("binaries", [_ck(warning=True, details="degraded")])
@@ -195,7 +190,7 @@ def test_print_category_warning_renders_warn_icon() -> None:
 
 
 def test_print_category_clean_pass_renders_tick() -> None:
-    from aria.cli.check import _print_category, console
+    from aria.cli.doctor import _print_category, console
 
     with console.capture() as cap:
         _print_category("binaries", [_ck(details="ok")])
@@ -207,7 +202,7 @@ def test_print_category_clean_pass_renders_tick() -> None:
 
 
 def test_print_category_failure_renders_cross() -> None:
-    from aria.cli.check import _print_category, console
+    from aria.cli.doctor import _print_category, console
 
     with console.capture() as cap:
         _print_category("binaries", [_ck(passed=False, error="missing", hint="fix")])

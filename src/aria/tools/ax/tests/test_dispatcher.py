@@ -338,7 +338,7 @@ class TestDispatch:
         with patch("aria.tools.browser.functions.browser_screenshot", new=mock_fn):
             result = await ax(
                 reason="capture page",
-                family="web",
+                family="browser",
                 command="screenshot",
                 args={"full_page": False},
             )
@@ -559,10 +559,3 @@ class TestDispatch:
         assert data["data"]["agent"] == "aria"
         assert "agent_id" in data["warning"]
         assert "reason" in data["warning"]
-
-    @pytest.mark.asyncio
-    async def test_worker_family_is_gone(self):
-        result = await ax(reason="test", family="worker", command="spawn", args={})
-        data = json.loads(result)
-        assert data["data"]["error"]["code"] == "unknown_family"
-        assert "worker" not in data["data"]["error"]["available_families"]

@@ -1,3 +1,5 @@
+"""SQLite and ChromaDB path configuration."""
+
 from pathlib import Path
 
 from aria.config import get_required_env

@@ -1,16 +1,16 @@
-"""Check CLI commands for Aria.
+"""Doctor CLI commands for Aria.
 
-Provides subcommands under ``aria check``:
+Provides subcommands under ``ax doctor``:
 
-- ``aria check preflight`` — verify all prerequisites for running the runtime
-- ``aria check instructions`` — display the full system prompt for each agent
+- ``ax doctor preflight`` — verify all prerequisites for running the runtime
+- ``ax doctor instructions`` — display the full system prompt for each agent
 
 Example:
     ```bash
-    aria check preflight
-    aria check instructions
-    aria check instructions --agent aria
-    aria check instructions --raw
+    ax doctor preflight
+    ax doctor instructions
+    ax doctor instructions --agent aria
+    ax doctor instructions --raw
     ```
 """
 
@@ -26,7 +26,7 @@ logging.getLogger("markdown_it").setLevel(logging.WARNING)
 logging.getLogger("markdownify").setLevel(logging.WARNING)
 
 app = typer.Typer(
-    name="check",
+    name="doctor",
     help="Verify system prerequisites and view agent instructions.",
     rich_markup_mode="rich",
     add_completion=False,
@@ -34,8 +34,6 @@ app = typer.Typer(
 
 console = Console()
 error_console = Console(stderr=True, style="bold red")
-
-# ── Category display configuration ──────────────────────────────────────────
 
 CATEGORY_CONFIG = {
     "environment": {"icon": "📦", "label": "Environment Variables"},
@@ -46,9 +44,6 @@ CATEGORY_CONFIG = {
     "connectivity": {"icon": "🌐", "label": "Connectivity"},
     "tools": {"icon": "🔧", "label": "Tools"},
 }
-
-
-# ── Preflight helpers ────────────────────────────────────────────────────────
 
 
 def _print_check_header():
@@ -140,9 +135,6 @@ def _print_summary_panel(total_passed: int, total_failed: int, hints: list):
     )
 
 
-# ── Preflight subcommand ────────────────────────────────────────────────────
-
-
 @app.command("preflight")
 def preflight():
     """Verify all prerequisites for running the Aria runtime.
@@ -161,7 +153,7 @@ def preflight():
 
     Example:
         ```bash
-        aria check preflight
+        ax doctor preflight
         ```
     """
     from sqlalchemy import text
@@ -196,12 +188,10 @@ def preflight():
         grouped["storage"] = []
     grouped["storage"].append(db_check)
 
-    # Track totals
     total_passed = 0
     total_failed = 0
     all_hints = []
 
-    # Print each category in defined order
     for category in CATEGORY_CONFIG.keys():
         if category in grouped:
             passed, failed = _print_category(category, grouped[category])
@@ -211,14 +201,11 @@ def preflight():
                 if not check.passed and check.hint:
                     all_hints.append(check.hint)
 
-    # Print summary
     _print_summary_panel(total_passed, total_failed, all_hints)
 
     if total_failed > 0:
         raise typer.Exit(1)
 
-
-# ── Instructions subcommand ─────────────────────────────────────────────────
 
 # Agent registry: name → (label, class)
 # Lazy-loaded to avoid import-time side effects.
@@ -264,13 +251,13 @@ def instructions(
     Example:
         ```bash
         # Show all agents
-        aria check instructions
+        ax doctor instructions
 
         # Show specific agent
-        aria check instructions --agent aria
+        ax doctor instructions --agent aria
 
         # Raw markdown for piping
-        aria check instructions --raw > instructions.md
+        ax doctor instructions --raw > instructions.md
         ```
     """
     registry = _get_agent_registry()
@@ -312,9 +299,6 @@ def instructions(
         console.print()
 
 
-# ── Extras subcommand ───────────────────────────────────────────────────────
-
-
 @app.command("extras")
 def extras(
     filter_term: str | None = typer.Option(
@@ -344,16 +328,16 @@ def extras(
     Example:
         ```bash
         # Show all extras
-        ax check extras
+        ax doctor extras
 
         # Filter by term
-        ax check extras --filter http
+        ax doctor extras --filter http
 
         # Raw markdown for piping
-        ax check extras --raw
+        ax doctor extras --raw
 
         # JSON output for agents
-        ax check extras --json
+        ax doctor extras --json
         ```
     """
     import json

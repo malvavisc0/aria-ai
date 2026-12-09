@@ -94,6 +94,7 @@ def _print_startup_failure(message: str) -> None:
 
 
 def _get_captured_startup_error() -> str | None:
+    # seam for tests
     return ServerManager.get_startup_error()
 
 
@@ -205,6 +206,7 @@ def _wait_for_health(
     process_alive: Callable[[], bool] | None = None,
 ) -> bool:
     """Wait for the API to become healthy (delegates to shared lifecycle)."""
+    # seam for tests
     return wait_for_web_health(host, port, timeout, process_alive=process_alive)
 
 
@@ -231,9 +233,6 @@ def server_run():
         manager.run()
     except KeyboardInterrupt:
         console.print("\n[yellow]Aria API stopped[/yellow]")
-    except RuntimeError as e:
-        _print_startup_failure(_get_startup_failure_message(e))
-        raise typer.Exit(1)
     except Exception as e:
         _print_startup_failure(_get_startup_failure_message(e))
         raise typer.Exit(1)
@@ -253,6 +252,7 @@ def server_run():
 
 def _is_vllm_healthy() -> bool:
     """Check if the vLLM chat server is responding to health checks."""
+    # seam for tests
     return is_vllm_healthy()
 
 
@@ -430,9 +430,7 @@ def server_stop(
     else:
         console.print("[yellow]Aria API is not running[/yellow]")
 
-    if result.vllm_skipped:
-        pass
-    else:
+    if not result.vllm_skipped:
         from aria.config.api import Vllm as VllmConfig
 
         if VllmConfig.remote:
@@ -459,36 +457,30 @@ def server_status():
     manager = ServerManager()
     status = manager.get_status()
 
-    # WebUI status table
+    # API status table
     table = Table(title="Aria Webserver Status", show_header=True)
     table.add_column("Property", style="cyan", width=12)
     table.add_column("Value", style="green")
 
-    # Status with colored indicator
     if status.running:
         table.add_row("Status", "● Running")
     else:
         table.add_row("Status", "○ Stopped")
 
-    # PID
     table.add_row("PID", str(status.pid) if status.pid else "N/A")
 
-    # Host and port
     table.add_row("Host", status.host)
     table.add_row("Port", str(status.port))
 
-    # URL
     from aria.config.service import Server
 
     table.add_row("URL", Server.get_base_url())
 
-    # Start time
     if status.started_at:
         table.add_row("Started", status.started_at.strftime("%Y-%m-%d %H:%M:%S"))
     else:
         table.add_row("Started", "N/A")
 
-    # Uptime
     if status.uptime_seconds is not None:
         hours, remainder = divmod(int(status.uptime_seconds), 3600)
         minutes, seconds = divmod(remainder, 60)
@@ -522,20 +514,17 @@ def server_status():
         vllm_table.add_column("Port", style="yellow")
         vllm_table.add_column("Status", style="green")
 
-        for role, get_port in [
-            ("chat", Chat.get_port),
-        ]:
-            port = get_port()
-            try:
-                with urlopen(f"http://localhost:{port}/health", timeout=2) as resp:
-                    is_running = resp.status == 200
-            except (URLError, OSError):
-                is_running = False
+        port = Chat.get_port()
+        try:
+            with urlopen(f"http://localhost:{port}/health", timeout=2) as resp:
+                is_running = resp.status == 200
+        except (URLError, OSError):
+            is_running = False
 
-            vllm_table.add_row(
-                role,
-                str(port),
-                "● Running" if is_running else "○ Stopped",
-            )
+        vllm_table.add_row(
+            "chat",
+            str(port),
+            "● Running" if is_running else "○ Stopped",
+        )
 
         console.print(vllm_table)

@@ -1,7 +1,8 @@
 """Unified file read operations.
 
 This module provides 2 unified read tools:
-- read_file: Merges read_full_file + read_file_chunk
+- read_file: Read a file from ``offset`` for ``length`` lines (0 length
+  reads up to ``max_lines``), with line numbers and metadata.
 - search_files: Find files by name, search contents, or show a folder tree
 """
 

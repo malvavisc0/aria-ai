@@ -85,29 +85,6 @@ _MIME_BY_EXT = {
     ".mp3": "audio/mpeg",
     ".mp4": "video/mp4",
 }
-_LANG_BY_EXT = {
-    ".py": "python",
-    ".js": "javascript",
-    ".ts": "typescript",
-    ".json": "json",
-    ".csv": "csv",
-    ".yaml": "yaml",
-    ".yml": "yaml",
-    ".toml": "toml",
-    ".xml": "xml",
-    ".sh": "bash",
-    ".css": "css",
-    ".html": "html",
-    ".htm": "html",
-    ".tex": "latex",
-    ".sql": "sql",
-    ".go": "go",
-    ".rs": "rust",
-    ".c": "c",
-    ".cpp": "cpp",
-    ".java": "java",
-    ".rb": "ruby",
-}
 
 
 class CitationRef(NamedTuple):
@@ -187,11 +164,6 @@ def sources_footer(names: list[str]) -> str:
     return "\n\n**Sources:** " + " · ".join(names) if names else ""
 
 
-def language_for(path: str | Path) -> str:
-    """Return a syntax-highlighting language hint for *path*."""
-    return _LANG_BY_EXT.get(Path(path).suffix.lower(), "")
-
-
 def _kind_for(ext: str) -> str:
     if ext in _IMAGE_EXTS:
         return "image"
@@ -224,11 +196,6 @@ def local_artifact(path: str) -> Artifact:
 def _safe_slug(name: str) -> str:
     slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", name).strip("-")
     return slug[:60] or "citation"
-
-
-def _local_artifacts(paths: Sequence[str]) -> list[Artifact]:
-    """Build artifacts for local files (blocking stat calls; thread-friendly)."""
-    return [local_artifact(path) for path in paths]
 
 
 def _save_citation(
@@ -278,7 +245,9 @@ async def create_artifacts(
     answer's markdown link remains clickable.
     """
     # stat/mkdir/write are blocking file work: keep them off the event loop.
-    artifacts = await asyncio.to_thread(_local_artifacts, list(paths))
+    artifacts = await asyncio.to_thread(
+        lambda: [local_artifact(path) for path in paths]
+    )
     fetched = await fetch_citations(
         [(ref.name or _fallback_name(ref.url), ref.url) for ref in refs]
     )

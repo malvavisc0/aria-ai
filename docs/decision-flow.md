@@ -95,7 +95,7 @@ graph TD
 
 | Node | Description | Source |
 |------|-------------|--------|
-| **Install / Side-effect code / Sudo / Change user files?** | Before executing sensitive actions, check if user approval is needed. Read-only research, isolated `ax dev run` calculations, and new notes or reports in the workspace never need approval. | `aria.md` — Confirmation |
+| **Install / Side-effect code / Sudo / Change user files?** | Before executing sensitive actions, check if user approval is needed. Read-only research, isolated `ax python run` calculations, and new notes or reports in the workspace never need approval. | `aria.md` — Confirmation |
 | **Ask User for Explicit Approval** | Present the action with a brief reason and wait for approval. | `aria.md` — Confirmation |
 
 ### 6. Budget Monitoring

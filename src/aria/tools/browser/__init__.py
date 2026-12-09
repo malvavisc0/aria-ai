@@ -1,7 +1,8 @@
-"""Browser automation tools using Obscura with Playwright CDP.
+"""Browser automation tools using a self-contained headless browser.
 
 This module provides tools for web browsing and interaction using
-Obscura, a self-contained headless browser with rendering and screenshots.
+a self-contained headless browser with Playwright CDP, rendering, and
+screenshots.
 The browser is managed at the application level and started during
 app startup.
 

@@ -46,6 +46,26 @@ def _call(tool: str, **kwargs: Any) -> ToolCall:
         (
             _call(
                 "ax",
+                reason="open it",
+                family="browser",
+                command="visit",
+                args={"url": "https://example.org/a"},
+            ),
+            "Opened a page in the browser — https://example.org/a",
+        ),
+        (
+            _call(
+                "ax",
+                reason="compute it",
+                family="python",
+                command="run",
+                args={"code": "print(1)"},
+            ),
+            "Ran Python",
+        ),
+        (
+            _call(
+                "ax",
                 reason="r",
                 family="documents",
                 command="convert",

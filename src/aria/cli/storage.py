@@ -57,9 +57,12 @@ def _iter_orphans() -> list[tuple[str, int]]:
     return orphans
 
 
-def sweep_orphans() -> tuple[int, int]:
+def sweep_orphans(
+    orphans: list[tuple[str, int]] | None = None,
+) -> tuple[int, int]:
     """Delete orphaned artifact files; return ``(deleted_count, bytes)``."""
-    orphans = _iter_orphans()
+    if orphans is None:
+        orphans = _iter_orphans()
     deleted = 0
     reclaimed = 0
     for rel, size in orphans:
@@ -101,7 +104,7 @@ def sweep_cmd(
     if not yes:
         typer.confirm("Delete these files?", abort=True)
 
-    deleted, reclaimed = sweep_orphans()
+    deleted, reclaimed = sweep_orphans(orphans)
     console.print(
         f"[green]✓[/green] Deleted {deleted} of {len(orphans)} orphaned file(s) "
         f"({format_size(reclaimed)} reclaimed)."

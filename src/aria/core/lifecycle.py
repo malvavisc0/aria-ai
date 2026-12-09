@@ -108,33 +108,30 @@ def _init_vllm_servers() -> None:
     logger.info("All vLLM servers ready")
 
 
-async def _start_local_vllm_with_embeddings(embed_task: asyncio.Task[None]) -> bool:
+async def _start_local_vllm_with_embeddings(embed_task: asyncio.Task[None]) -> None:
     try:
         logger.info("Starting vLLM inference servers...")
         await asyncio.to_thread(_init_vllm_servers)
-        return True
     except Exception as exc:
         await _cancel_embed_task(embed_task)
         await _abort_startup(exc, "vLLM")
-        return False
 
 
 async def _start_remote_vllm_with_embeddings(
     embed_task: asyncio.Task[None],
-) -> tuple[bool, dict[str, Any] | None]:
+) -> dict[str, Any] | None:
     logger.info(
         "Remote vLLM mode — skipping local server startup "
         f"(endpoint: {ChatConfig.api_url})"
     )
     ready, models_payload = await _probe_remote_vllm(ChatConfig.api_url)
     if ready:
-        return True, models_payload
+        return models_payload
     await _cancel_embed_task(embed_task)
     await _abort_startup(
         RuntimeError(f"Remote vLLM endpoint not reachable at {ChatConfig.api_url}"),
         "vLLM",
     )
-    return False, None
 
 
 async def _init_critical_infra(*, console_logs: bool) -> None:
@@ -149,15 +146,13 @@ async def _init_critical_infra(*, console_logs: bool) -> None:
     logger.info("Native conversation store ready")
 
 
-async def _finalize_subsystems(embed_task: asyncio.Task[None]) -> bool:
+async def _finalize_subsystems(embed_task: asyncio.Task[None]) -> None:
     try:
         await embed_task
         logger.info("Embeddings model loaded")
-        return True
     except Exception as exc:
         logger.error(f"Embeddings model failed to load: {exc}")
         await _abort_startup(exc, "embeddings")
-        return False
 
 
 def _log_reindex_result(task: asyncio.Task[dict[str, object]]) -> None:
@@ -214,28 +209,26 @@ async def _safe_init_browser() -> None:
 
 
 async def _init_browser() -> None:
-    """Start the Obscura browser if available."""
+    """Start the browser if available."""
     # Lazy: config classes re-evaluate env on import; defer to call time.
-    from aria.config.api import Obscura
+    from aria.config.api import Browser
 
-    if Obscura.is_available():
+    if Browser.is_available():
         from aria.tools.browser.manager import BrowserManager, set_browser_manager
 
-        binary = Obscura.get_binary_path()
+        binary = Browser.get_binary_path()
         if binary:
             browser_mgr = BrowserManager(
-                binary, port=Obscura.port, stealth=Obscura.stealth
+                binary, port=Browser.port, stealth=Browser.stealth
             )
             if await browser_mgr.start():
                 _state.browser_manager = browser_mgr
                 set_browser_manager(browser_mgr)
-                logger.info("Obscura browser started successfully")
+                logger.info("Browser started successfully")
             else:
-                logger.warning(
-                    "Obscura browser failed to start — browser tools disabled"
-                )
+                logger.warning("Browser failed to start — browser tools disabled")
     else:
-        logger.info("Obscura not installed — browser tools disabled")
+        logger.info("Browser not installed — browser tools disabled")
 
 
 class _Stoppable(Protocol):
@@ -291,9 +284,9 @@ async def _stop_browser() -> None:
         return
     try:
         await _state.browser_manager.stop()
-        logger.info("Obscura browser stopped")
+        logger.info("Browser stopped")
     except Exception as exc:
-        logger.error(f"Error stopping Obscura browser: {exc}")
+        logger.error(f"Error stopping browser: {exc}")
     finally:
         from aria.tools.browser.manager import set_browser_manager
 
@@ -398,29 +391,25 @@ async def startup(
         models_payload: dict[str, Any] | None = None
         if VllmConfig.remote:
             with _startup_step(progress, "Checking remote LLM endpoint"):
-                vllm_ready, models_payload = await _start_remote_vllm_with_embeddings(
-                    embed_task
-                )
+                models_payload = await _start_remote_vllm_with_embeddings(embed_task)
         else:
             with _startup_step(progress, "Starting local vLLM"):
-                vllm_ready = await _start_local_vllm_with_embeddings(embed_task)
+                await _start_local_vllm_with_embeddings(embed_task)
 
         if not embed_task.done() and progress is not None:
             progress("Waiting for embeddings model...")
-        if not await _finalize_subsystems(embed_task):
-            return
+        await _finalize_subsystems(embed_task)
         if progress is not None:
             progress(
                 f"Embeddings model ready ({time.monotonic() - embed_started:.1f}s)"
             )
 
         llm_ready = False
-        if vllm_ready:
-            with _startup_step(progress, "Initializing chat client"):
-                llm_ready = await _safe_init_chat_llm()
-            if llm_ready:
-                with _startup_step(progress, "Resolving context window"):
-                    await _resolve_context_window(models_payload)
+        with _startup_step(progress, "Initializing chat client"):
+            llm_ready = await _safe_init_chat_llm()
+        if llm_ready:
+            with _startup_step(progress, "Resolving context window"):
+                await _resolve_context_window(models_payload)
 
         with _startup_step(progress, "Opening vector database"):
             await _safe_init_vector_db()

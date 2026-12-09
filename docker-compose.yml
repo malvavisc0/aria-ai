@@ -20,7 +20,7 @@ services:
     image: ghcr.io/malvavisc0/aria-ai-cuda:latest
     container_name: aria
     ports:
-      - "${SERVER_PORT:-9876}:9876"
+      - "${ARIA_SERVER_PORT:-9876}:9876"
     volumes:
       - ./data:/app/data
       - ./.env:/app/.env:ro
@@ -40,7 +40,7 @@ services:
     image: ghcr.io/malvavisc0/aria-ai-arm64:latest
     container_name: aria-arm64
     ports:
-      - "${SERVER_PORT:-9876}:9876"
+      - "${ARIA_SERVER_PORT:-9876}:9876"
     volumes:
       - ./data:/app/data
       - ./.env:/app/.env:ro

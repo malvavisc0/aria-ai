@@ -18,31 +18,31 @@ Commands:
 Example:
     ```bash
     # Install vLLM with auto-detected hardware target
-    aria vllm install
+    aria llm install
 
     # Install a specific pinned release
-    aria vllm install --version 0.24.0
+    aria llm install --version 0.24.0
 
     # Update to the latest PyPI release (recreates the venv)
-    aria vllm update
+    aria llm update
 
     # Check installation status
-    aria vllm status
+    aria llm status
 
     # Start the vLLM server
-    aria vllm start
+    aria llm start
 
     # Restart only the vLLM server (no API / model-download side effects)
-    aria vllm restart
+    aria llm restart
 
     # Stop the vLLM server
-    aria vllm stop
+    aria llm stop
 
     # Remove the isolated venv
-    aria vllm uninstall
+    aria llm uninstall
 
     # Remove a legacy in-Aria-env copy
-    aria vllm uninstall --legacy
+    aria llm uninstall --legacy
     ```
 """
 
@@ -53,8 +53,8 @@ from rich.table import Table
 from aria.scripts.vllm import get_vllm_version, is_vllm_installed
 
 app = typer.Typer(
-    name="vllm",
-    help="vLLM inference engine management commands.",
+    name="llm",
+    help="LLM inference engine management commands (vLLM).",
 )
 
 console = Console()
@@ -70,7 +70,7 @@ def _print_legacy_notice() -> None:
         console.print(
             f"[yellow]Note:[/yellow] vLLM {legacy} found in Aria's own "
             "environment; it is now ignored. Remove it with "
-            "`aria vllm uninstall --legacy`."
+            "`aria llm uninstall --legacy`."
         )
 
 
@@ -100,8 +100,8 @@ def install_command(
 
     Example:
         ```bash
-        aria vllm install
-        aria vllm install --version 0.24.0
+        aria llm install
+        aria llm install --version 0.24.0
         ```
     """
     from aria.scripts.vllm import install_vllm
@@ -151,9 +151,7 @@ def _report_update_result(target: str, was_running: bool) -> None:
         VllmServerManager().start_all()
         console.print(f"[green]✓[/green] vLLM updated to {target} and restarted.")
     else:
-        console.print(
-            f"[green]✓[/green] vLLM updated to {target}. Run: aria vllm start"
-        )
+        console.print(f"[green]✓[/green] vLLM updated to {target}. Run: aria llm start")
 
 
 @app.command("update")
@@ -223,8 +221,8 @@ def uninstall_command(
 
     Example:
         ```bash
-        aria vllm uninstall            # remove ~/.aria/venvs/vllm + shim
-        aria vllm uninstall --legacy   # remove vLLM from Aria's own .venv
+        aria llm uninstall            # remove ~/.aria/venvs/vllm + shim
+        aria llm uninstall --legacy   # remove vLLM from Aria's own .venv
         ```
     """
     if _remote_notice("uninstall"):
@@ -251,7 +249,7 @@ def check_status():
 
     Example:
         ```bash
-        aria vllm status
+        aria llm status
         ```
     """
     from aria.config.api import Vllm as VllmConfig
@@ -267,7 +265,7 @@ def check_status():
         table.add_row("Venv", str(VllmConfig.get_venv_path()))
     else:
         table.add_row("vLLM", "[red]✗ Not installed[/red]")
-        table.add_row("Install", "Run: aria vllm install")
+        table.add_row("Install", "Run: aria llm install")
 
     console.print(table)
     _print_legacy_notice()
@@ -356,7 +354,7 @@ def info_command():
 
     Example:
         ```bash
-        aria vllm info
+        aria llm info
         ```
     """
     _print_info_section("Engine", _engine_table())
@@ -373,7 +371,7 @@ def start_command():
 
     Example:
         ```bash
-        aria vllm start
+        aria llm start
         ```
     """
     if _remote_notice("start"):
@@ -386,10 +384,8 @@ def start_command():
     from aria.config.models import Chat
     from aria.server.vllm import VllmServerManager
 
-    # Ensure log directory exists
     DebugConfig.path.mkdir(parents=True, exist_ok=True)
 
-    # Check if already running
     port = Chat.get_port()
     try:
         with urlopen(f"http://localhost:{port}/health", timeout=3) as resp:
@@ -429,7 +425,7 @@ def stop_command(
 
     Example:
         ```bash
-        aria vllm stop
+        aria llm stop
         ```
     """
     if _remote_notice("stop"):
@@ -450,7 +446,6 @@ def stop_command(
     vllm = VllmServerManager()
 
     if not vllm._pids:
-        # Double-check for orphaned processes
         orphans = VllmServerManager._find_orphan_pids()
         if not orphans:
             console.print("[yellow]vLLM server is not running[/yellow]")
@@ -476,7 +471,7 @@ def restart_command():
 
     Example:
         ```bash
-        aria vllm restart
+        aria llm restart
         ```
     """
     if _remote_notice("restart"):

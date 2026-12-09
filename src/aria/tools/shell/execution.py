@@ -50,9 +50,7 @@ def _head_tail_preview(text: str) -> str:
 
 
 def _build_response(
-    operation: str,
     command: str,
-    working_dir: str,
     *,
     stdout: str = "",
     stderr: str = "",
@@ -66,9 +64,7 @@ def _build_response(
     plus small head/tail previews so the agent can read more if needed.
 
     Args:
-        operation: The operation name (unused, kept for API compat).
         command: The command that was executed.
-        working_dir: The resolved working directory path.
         stdout: Captured standard output.
         stderr: Captured standard error.
         return_code: Process exit code.
@@ -101,7 +97,6 @@ def _build_response(
 
 
 def _execute_command_internal(
-    operation: str,
     display_command: str,
     run_target: str | list[str],
     working_dir: Path,
@@ -113,7 +108,6 @@ def _execute_command_internal(
     """Execute a command and return a standardized response dict.
 
     Args:
-        operation: The operation name (e.g. ``execute_command``).
         display_command: Human-readable command for response payload.
         run_target: Command passed to ``subprocess.run``.
             When ``shell=True`` this should be a string.
@@ -127,8 +121,6 @@ def _execute_command_internal(
         Standardized response dictionary from :func:`_build_response`.
     """
     start_time = time.time()
-    working_dir_str = str(working_dir)
-
     try:
         result = subprocess.run(
             run_target,
@@ -147,9 +139,7 @@ def _execute_command_internal(
         if result.stderr:
             logger.debug("stderr: {}", result.stderr[:2000])
         return _build_response(
-            operation,
             display_command,
-            working_dir_str,
             stdout=result.stdout,
             stderr=result.stderr,
             return_code=result.returncode,
@@ -165,9 +155,7 @@ def _execute_command_internal(
         partial_stdout = exc.stdout if isinstance(exc.stdout, str) else ""
         partial_stderr = exc.stderr if isinstance(exc.stderr, str) else ""
         return _build_response(
-            operation,
             display_command,
-            working_dir_str,
             stdout=partial_stdout,
             stderr=partial_stderr,
             execution_time=elapsed,
@@ -178,9 +166,7 @@ def _execute_command_internal(
         cmd_name = _extract_command_name(display_command)
         logger.error(f"Command not found: {cmd_name}")
         return _build_response(
-            operation,
             display_command,
-            working_dir_str,
             stderr=f"Command not found: {cmd_name}",
             return_code=127,
         )
@@ -188,9 +174,7 @@ def _execute_command_internal(
     except PermissionError:
         logger.error(f"Permission denied executing command: {display_command}")
         return _build_response(
-            operation,
             display_command,
-            working_dir_str,
             stderr="Permission denied",
             return_code=1,
         )
@@ -198,9 +182,7 @@ def _execute_command_internal(
     except Exception as exc:
         logger.error(f"Unexpected error executing command: {exc}")
         return _build_response(
-            operation,
             display_command,
-            working_dir_str,
             stderr=str(exc),
             return_code=1,
         )

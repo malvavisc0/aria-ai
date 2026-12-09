@@ -1,6 +1,6 @@
 """Internal helpers for URL download functionality.
 
-This module contains internal functions used by get_file_from_url.
+This module contains internal functions used by :func:`download`.
 These are not part of the public API and may change without notice.
 """
 
@@ -146,8 +146,8 @@ def _retry_delay(attempt: int) -> float:
 
 def _fetch_attempt(
     client: httpx.Client, url: str, max_size: int, attempt: int
-) -> tuple[str | bytes, str, str | None] | None:
-    """Single fetch attempt; returns (content, content_type, filename) or None to retry."""
+) -> tuple[str | bytes, str, str | None]:
+    """Single fetch attempt; returns (content, content_type, filename)."""
 
     if attempt > 0:
         time.sleep(_retry_delay(attempt))
@@ -195,9 +195,7 @@ def _fetch_file(
     ) as client:
         for attempt in range(MAX_RETRIES):
             try:
-                result = _fetch_attempt(client, url, max_size, attempt)
-                if result is not None:
-                    return result
+                return _fetch_attempt(client, url, max_size, attempt)
             except httpx.TimeoutException as exc:
                 last_exc = exc
                 last_error = f"Request timeout (attempt {attempt + 1}/{MAX_RETRIES})"

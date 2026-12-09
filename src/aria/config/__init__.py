@@ -1,9 +1,11 @@
 """Configuration utilities for the Aria application.
 
-Environment loading is lazy: the .env file is read on the first call to
-``get_required_env()``, ``get_optional_env()``, or ``get_bool_env()`` —
-**not** at import time.  This prevents import-time side effects and avoids
-overriding monkeypatched env vars in tests.
+The .env file is loaded once, on first access: importing this module
+evaluates ``DEBUG`` through ``get_bool_env()``, which triggers
+``_ensure_env()``. Later ``get_required_env()``, ``get_optional_env()``,
+and ``get_bool_env()`` calls reuse the loaded environment.  This avoids
+re-reading .env on every lookup and avoids overriding monkeypatched env
+vars in tests after the first load.
 """
 
 import os
@@ -41,11 +43,11 @@ def _ensure_env() -> None:
 def reload_env() -> None:
     """Force-reload the .env file from ARIA_HOME and refresh config classes.
 
-    Call this after the wizard or GUI writes new values to .env so that
-    subsequent ``get_*_env()`` calls and config attribute reads pick up
-    the changes.  Re-executes the class bodies in ``config.api`` (whose
-    attributes are evaluated once at import) and clears memoized
-    ``_Lazy`` values in ``config.models``/``config.pdf``.
+    Call this after ``aria init`` rewrites .env so that subsequent
+    ``get_*_env()`` calls and config attribute reads pick up the changes.
+    Re-executes the class bodies in ``config.api`` (whose attributes are
+    evaluated once at import) and clears memoized ``_Lazy`` values in
+    ``config.models``/``config.pdf``.
     """
     from pathlib import Path
 
@@ -79,7 +81,7 @@ def reload_env() -> None:
         api.KnowledgeHub,
         api.Research,
         api.Memory,
-        api.Obscura,
+        api.Browser,
     ):
         namespace: dict = {}
         exec(  # noqa: S102 - re-evaluate env-derived attrs in a fresh namespace

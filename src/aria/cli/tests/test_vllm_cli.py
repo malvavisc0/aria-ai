@@ -1,10 +1,10 @@
-"""Tests for aria vllm CLI commands (install/update/uninstall/restart/etc)."""
+"""Tests for aria llm CLI commands (install/update/uninstall/restart/etc)."""
 
 from unittest.mock import patch
 
 from typer.testing import CliRunner
 
-from aria.cli.vllm import app
+from aria.cli.llm import app
 
 runner = CliRunner()
 
@@ -14,7 +14,7 @@ def _patch_remote(value: bool):
 
 
 class TestRestart:
-    """aria vllm restart — stop then start, with remote guard."""
+    """aria llm restart — stop then start, with remote guard."""
 
     def test_restart_calls_stop_then_start(self):
         with (
@@ -53,7 +53,7 @@ class TestRestart:
 
 
 class TestStart:
-    """aria vllm start — remote guard."""
+    """aria llm start — remote guard."""
 
     def test_start_in_remote_mode_refuses(self):
         with (
@@ -68,7 +68,7 @@ class TestStart:
 
 
 class TestStop:
-    """aria vllm stop — remote guard."""
+    """aria llm stop — remote guard."""
 
     def test_stop_in_remote_mode_refuses(self):
         with (
@@ -83,7 +83,7 @@ class TestStop:
 
 
 class TestUpdate:
-    """aria vllm update."""
+    """aria llm update."""
 
     def test_already_up_to_date_skips_reinstall(self):
         with (
@@ -136,25 +136,25 @@ class TestUpdate:
         assert result.exit_code == 0
         mock_update.assert_called_once_with(version="0.25.0")
         mgr_instance.stop_all.assert_not_called()
-        assert "Run: aria vllm start" in result.output
+        assert "Run: aria llm start" in result.output
 
     def test_update_offline_falls_back_to_pinned_version(self):
         with (
             _patch_remote(False),
             patch("aria.scripts.vllm.get_vllm_version", return_value="0.24.0"),
             patch("aria.scripts.vllm.get_latest_vllm_version", return_value=None),
-            patch("aria.config.api.Vllm.version", "0.24.0"),
+            patch("aria.config.api.Vllm.version", "0.25.0"),
             patch("aria.scripts.vllm.update_vllm") as mock_update,
             patch("aria.server.vllm.VllmServerManager") as MockMgr,
         ):
             MockMgr.return_value._pids = {}
             MockMgr._find_orphan_pids.return_value = []
-            result = runner.invoke(app, ["update", "--no-latest"])
+            result = runner.invoke(app, ["update"])
 
-        # target == Vllm.version == installed → already up to date
+        # PyPI lookup failed, so the pinned Vllm.version is the target.
         assert result.exit_code == 0
-        assert "already up to date" in result.output
-        mock_update.assert_not_called()
+        mock_update.assert_called_once_with(version="0.25.0")
+        assert "updated to 0.25.0" in result.output
 
     def test_update_remote_refuses(self):
         with (
@@ -185,7 +185,7 @@ class TestUpdate:
 
 
 class TestUninstall:
-    """aria vllm uninstall / uninstall --legacy."""
+    """aria llm uninstall / uninstall --legacy."""
 
     def test_uninstall_calls_uninstall_vllm(self):
         with (
@@ -224,12 +224,12 @@ class TestUninstall:
 
 
 class TestStatus:
-    """aria vllm status — shows venv row + legacy notice."""
+    """aria llm status — shows venv row + legacy notice."""
 
     def test_status_shows_venv_row_when_installed(self):
         with (
-            patch("aria.cli.vllm.is_vllm_installed", return_value=True),
-            patch("aria.cli.vllm.get_vllm_version", return_value="0.24.0"),
+            patch("aria.cli.llm.is_vllm_installed", return_value=True),
+            patch("aria.cli.llm.get_vllm_version", return_value="0.24.0"),
             patch(
                 "aria.config.api.Vllm.get_venv_path",
                 return_value="/home/u/.aria/venvs/vllm",
@@ -245,29 +245,29 @@ class TestStatus:
 
     def test_status_shows_install_hint_when_not_installed(self):
         with (
-            patch("aria.cli.vllm.is_vllm_installed", return_value=False),
+            patch("aria.cli.llm.is_vllm_installed", return_value=False),
             patch("aria.scripts.vllm.detect_legacy_vllm", return_value=None),
         ):
             result = runner.invoke(app, ["status"])
 
         assert result.exit_code == 0
         assert "Not installed" in result.output
-        assert "aria vllm install" in result.output
+        assert "aria llm install" in result.output
 
     def test_status_shows_legacy_notice(self):
         with (
-            patch("aria.cli.vllm.is_vllm_installed", return_value=False),
+            patch("aria.cli.llm.is_vllm_installed", return_value=False),
             patch("aria.scripts.vllm.detect_legacy_vllm", return_value="0.20.0"),
         ):
             result = runner.invoke(app, ["status"])
 
         assert result.exit_code == 0
         assert "ignored" in result.output
-        assert "aria vllm uninstall --legacy" in result.output
+        assert "aria llm uninstall --legacy" in result.output
 
 
 class TestInstall:
-    """aria vllm install — routes to isolated installer + legacy notice."""
+    """aria llm install — routes to isolated installer + legacy notice."""
 
     def test_install_passes_version_flag(self):
         with (

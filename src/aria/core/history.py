@@ -1,4 +1,4 @@
-"""Chat-history sanitising, fingerprinting, and budget trimming.
+"""Chat-history sanitising and budget trimming.
 
 Ported from the legacy web history helpers without the old step logic.
 The functions enforce the structural invariants required by
@@ -7,7 +7,7 @@ OpenAI/Mistral-compatible chat templates.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 
 from llama_index.core.base.llms.types import (
     ChatMessage,
@@ -113,17 +113,6 @@ def _sanitize_chat_history(
         _validate_tool_groups(_deduplicate_messages(chat_history)),
         drop_trailing_user,
     )
-
-
-def _history_fingerprint(messages: Sequence[ChatMessage]) -> int:
-    """Stable hash of a chat-history list for change detection."""
-    h = 0
-    for m in messages:
-        role = getattr(m, "role", None)
-        role_name = getattr(role, "value", role)
-        content = getattr(m, "content", "") or ""
-        h ^= hash((role_name, content))
-    return h
 
 
 def _last_user_assistant_pair(messages: list[ChatMessage]) -> list[ChatMessage]:

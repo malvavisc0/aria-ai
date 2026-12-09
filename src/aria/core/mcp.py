@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shlex
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from contextlib import suppress
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
@@ -37,7 +37,9 @@ except ImportError:  # mcp >= 2 renamed the client and takes an http_client
     )
 
     @asynccontextmanager
-    async def streamablehttp_client(*, url: str, headers: dict[str, str]):
+    async def streamablehttp_client(
+        *, url: str, headers: dict[str, str]
+    ) -> AsyncIterator[tuple[Any, Any]]:
         client = create_mcp_http_client(headers=headers or None)
         async with client:
             async with streamable_http_client(url=url, http_client=client) as streams:
@@ -195,9 +197,10 @@ class _Connection:
 class McpRegistry:
     """Live MCP ``ClientSession``s for one engine/session scope.
 
-    The engine creates a registry per thread and sets it as the current
-    registry around each turn, so tool calls can resolve sessions without
-    any UI framework state. Background processes never inherit a registry.
+    The conversation engine creates one registry per engine instance and
+    sets it as the current registry around each turn, so tool calls can
+    resolve sessions without any UI framework state. Background processes
+    never inherit a registry.
     """
 
     def __init__(self, servers: Sequence[McpServerConfig] | None = None) -> None:

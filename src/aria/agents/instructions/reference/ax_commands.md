@@ -6,7 +6,7 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 ```json
 {
   "reason": "Run a Python script that sends a test email",
-  "family": "dev",
+  "family": "python",
   "command": "run",
   "args": {
     "code": "import smtplib\nprint('hello')",
@@ -17,7 +17,7 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 
 **Incorrect** — do not encode `args` as a JSON string (the dispatcher spreads `args` into the target function's parameters, so a string value fails):
 ```json
-{"reason": "...", "family": "dev", "command": "run", "args": "{\"code\": \"...\", \"check_only\": false}"}
+{"reason": "...", "family": "python", "command": "run", "args": "{\"code\": \"...\", \"check_only\": false}"}
 ```
 
 `reason` is a **required top-level field** — pass it at the top level, never inside `args`. If you omit it, the call still runs but the response carries a warning; always pass reason. `action` is injected automatically from `command` (do not pass it).
@@ -29,13 +29,20 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 | `search` | `query` | `max_results` |
 | `academic` | `query` | `sources`, `max_results` |
 | `fetch` | `url` | `output`, `convert_to_markdown`, `custom_headers`, `max_size` |
+| `youtube` | `url` | `languages` |
+
+> **Flow:** `search` → `fetch` (static pages, binary downloads) or `browser visit` (JS-heavy HTML pages). If a search returns nothing, simplify the query and drop temporal terms; never retry the same pattern more than twice. `youtube` for transcripts, `http request` for custom API calls.
+
+## browser
+
+| Command | Required | Optional |
+|---------|----------|----------|
 | `visit` | `url` | — |
 | `click` | `selector` | — |
 | `screenshot` | — | `full_page` |
 | `close` | — | — |
-| `youtube` | `url` | `languages` |
 
-> **Flow:** `search` → `fetch` (static pages, binary downloads) or `visit` (JS-heavy HTML pages) → `click`/`screenshot` as needed → `close` when finished. If a search returns nothing, simplify the query and drop temporal terms; never retry the same pattern more than twice. `youtube` for transcripts, `http request` for custom API calls.
+> **Flow:** `visit` (stays open for click) → `click`/`screenshot` as needed → `close` when finished. `screenshot` writes a PNG to the workspace for the user to open.
 
 ## memory
 
@@ -75,13 +82,17 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 |---------|----------|----------|
 | `request` | `method`, `url` | `headers`, `body`, `timeout` |
 
-## dev
+## python
 
 | Command | Required | Optional |
 |---------|----------|----------|
 | `run` | `code` (or `file`) | `args`, `timeout`, `check_only` |
 
 > **Prefer over `shell` for computation** — parsing JSON/XML/CSV, calculations, data transformations. Not for CLI tools, file I/O, or long-running processes.
+>
+> ```json
+> {"reason": "Parse the JSON output", "family": "python", "command": "run", "args": {"code": "import json; print(json.loads('[1,2]'))"}}
+> ```
 
 ## processes
 

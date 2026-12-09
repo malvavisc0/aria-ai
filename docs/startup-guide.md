@@ -120,14 +120,14 @@ removes log sinks. The CLI and API both call these functions.
 - **Legacy database error** — the new store does not migrate the Chainlit
   schema. Delete `~/.aria/db/aria.db` and `~/.aria/db/chromadb/` (or use a
   fresh `ARIA_HOME`), then rerun `aria init`.
-- **vLLM not healthy** — run `aria vllm status` / `aria vllm install`, or set
+- **vLLM not healthy** — run `aria llm status` / `aria llm install`, or set
   `ARIA_VLLM_REMOTE=true` and configure `CHAT_OPENAI_API`.
 - **Logs** — `~/.aria/logs/debug.log`, `tools.log`, and the vLLM logs.
-- **Preflight** — `aria check preflight`.
+- **Preflight** — `ax doctor preflight`.
 
 ## Entry points
 
 | CLI | Purpose |
 |:----|:--------|
 | `aria` | Assistant (`chat`, `ask`, `threads`) + management |
-| `ax` | Agent-facing tool dispatcher (web, memory, knowledge, dev, processes, …) |
+| `ax` | Agent-facing tool dispatcher (browser, knowledge, memory, processes, python, web, …) |

@@ -53,7 +53,6 @@ streams them as SSE.
 - `messages`
 - `tool_runs`
 - `artifacts`
-- `feedback`
 
 There is no migration from the Chainlit schema. Startup refuses to run when the
 legacy `steps`/`elements`/`feedbacks` tables are present and tells the user to

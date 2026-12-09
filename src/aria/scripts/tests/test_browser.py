@@ -1,4 +1,4 @@
-"""Tests for the Obscura release download helpers."""
+"""Tests for the browser release download helpers."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from aria.scripts.obscura import (
+from aria.scripts.browser import (
     _extract_binary,
     _get_platform_asset_name,
     _parse_checksum,
@@ -35,13 +35,13 @@ class TestPlatformAsset:
     )
     def test_known_platforms(self, system: str, machine: str, expected: str) -> None:
         with (
-            patch("aria.scripts.obscura.platform.system", return_value=system),
-            patch("aria.scripts.obscura.platform.machine", return_value=machine),
+            patch("aria.scripts.browser.platform.system", return_value=system),
+            patch("aria.scripts.browser.platform.machine", return_value=machine),
         ):
             assert _get_platform_asset_name() == expected
 
     def test_unsupported_platform(self) -> None:
-        with patch("aria.scripts.obscura.platform.system", return_value="Windows"):
+        with patch("aria.scripts.browser.platform.system", return_value="Windows"):
             assert _get_platform_asset_name() is None
 
 
@@ -117,14 +117,14 @@ class TestDownloadOrchestration:
             binary.write_bytes(b"bin")
 
         monkeypatch.setattr(
-            "aria.scripts.obscura._get_platform_asset_name", lambda: ASSET
+            "aria.scripts.browser._get_platform_asset_name", lambda: ASSET
         )
-        monkeypatch.setattr("aria.scripts.obscura._fetch_checksum", fake_fetch)
-        monkeypatch.setattr("aria.scripts.obscura._download_file", fake_download)
+        monkeypatch.setattr("aria.scripts.browser._fetch_checksum", fake_fetch)
+        monkeypatch.setattr("aria.scripts.browser._download_file", fake_download)
         monkeypatch.setattr(
-            "aria.scripts.obscura._sha256", lambda _path: computed_digest
+            "aria.scripts.browser._sha256", lambda _path: computed_digest
         )
-        monkeypatch.setattr("aria.scripts.obscura._extract_binary", fake_extract)
+        monkeypatch.setattr("aria.scripts.browser._extract_binary", fake_extract)
 
     @pytest.mark.parametrize(
         ("version", "expected_tag"),

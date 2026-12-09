@@ -14,7 +14,6 @@ from aria.tools.shell.exceptions import (
     WorkingDirectoryError,
 )
 from aria.tools.shell.validation import (
-    _extract_all_command_names,
     _extract_command_name,
     _is_blocked_command,
     _validate_command,
@@ -96,39 +95,6 @@ class TestIsBlockedCommand:
         assert _is_blocked_command("cat file.txt") is False
         assert _is_blocked_command("chmod 755 file") is False
         assert _is_blocked_command("ifconfig") is False
-
-
-class TestExtractAllCommandNames:
-    """Tests for _extract_all_command_names function."""
-
-    def test_simple_command(self):
-        """Test extracting from simple command."""
-        assert _extract_all_command_names("git status") == ["git"]
-
-    def test_pipe(self):
-        """Test extracting from piped commands."""
-        result = _extract_all_command_names("cat file | grep pattern")
-        assert result == ["cat", "grep"]
-
-    def test_and_chain(self):
-        """Test extracting from && chained commands."""
-        result = _extract_all_command_names("make && make install")
-        assert result == ["make", "make"]
-
-    def test_or_chain(self):
-        """Test extracting from || chained commands."""
-        result = _extract_all_command_names("cmd1 || cmd2")
-        assert result == ["cmd1", "cmd2"]
-
-    def test_semicolon(self):
-        """Test extracting from semicolon-separated commands."""
-        result = _extract_all_command_names("echo a; echo b")
-        assert result == ["echo", "echo"]
-
-    def test_env_prefix(self):
-        """Test extracting with env var prefix."""
-        result = _extract_all_command_names("FOO=bar git status")
-        assert result == ["git"]
 
 
 class TestValidateCommand:

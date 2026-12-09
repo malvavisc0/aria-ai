@@ -117,18 +117,6 @@ def _atomic_write(file_path: Path, content: str) -> None:
         raise FileOperationError(f"Failed to write file: {exc}") from exc
 
 
-def _should_skip_index(i: int, offset: int, length: int) -> bool:
-    return offset < i < offset + length
-
-
-def _is_insert_position(i: int, offset: int) -> bool:
-    return i == offset
-
-
-def _is_before_offset(i: int, offset: int) -> bool:
-    return i < offset
-
-
 def _process_position(
     i: int,
     line: str,
@@ -138,13 +126,13 @@ def _process_position(
     outfile,
     counter: list[int],
 ) -> None:
-    if _is_before_offset(i, offset):
+    if i < offset:
         _emit_line(line, outfile, counter)
-    elif _is_insert_position(i, offset):
+    elif i == offset:
         _emit_insert_lines(new_lines, outfile, counter)
         if length == 0:
             _emit_line(line, outfile, counter)
-    elif not _should_skip_index(i, offset, length):
+    elif not (offset < i < offset + length):
         _emit_line(line, outfile, counter)
 
 
@@ -265,30 +253,23 @@ def _write_file_overwrite(reason: str, file_name: str, contents: str) -> str:
     """Overwrite or create a file atomically."""
     logger.info(f"Writing file (overwrite): {file_name}")
 
-    # Resolve path
     resolved_path = _secure_resolve_path(file_name, check_exists=False)
 
-    # Check if file exists
     file_existed = resolved_path.exists()
 
-    # Create backup if file exists
     backup_path = None
     if file_existed:
         backup_path = _create_backup(resolved_path)
 
-    # Create parent directories
     resolved_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Write content atomically
     _atomic_write(resolved_path, contents)
 
-    # Calculate metrics
     bytes_written = len(contents.encode("utf-8"))
     lines_written = contents.count("\n")
     if not contents.endswith("\n") and contents:
         lines_written += 1
 
-    # Build and return response
     data = {
         "file_name": file_name,
         "mode": "overwrite",
@@ -309,7 +290,6 @@ def _write_file_append(reason: str, file_name: str, contents: str) -> str:
     """
     logger.info(f"Appending to file: {file_name}")
 
-    # Resolve path
     resolved_path = _secure_resolve_path(file_name)
 
     separator_needed = False
@@ -318,18 +298,15 @@ def _write_file_append(reason: str, file_name: str, contents: str) -> str:
             f.seek(-1, 2)
             separator_needed = f.read(1) != b"\n"
 
-    # Append content
     with open(resolved_path, "a", encoding="utf-8") as f:
         if separator_needed:
             f.write("\n")
         f.write(contents)
 
-    # Calculate metrics
     bytes_appended = len(contents.encode("utf-8")) + (1 if separator_needed else 0)
     new_total_lines = _count_lines_efficiently(resolved_path)
     new_file_size = resolved_path.stat().st_size
 
-    # Build and return response
     data = {
         "file_name": file_name,
         "mode": "append",
@@ -386,7 +363,6 @@ def edit_file(
         f"Editing file {file_name}: {operation} (offset={offset}, length={length})"
     )
 
-    # Resolve path
     resolved_path = _secure_resolve_path(file_name)
 
     # Validate offset against the real file: an offset past the end of the
@@ -412,7 +388,6 @@ def edit_file(
     lines_removed = min(length, max(0, old_total_lines - offset))
     lines_affected = max(lines_removed, len(new_lines or []))
 
-    # Build and return response
     data = {
         "file_name": file_name,
         "operation": operation,

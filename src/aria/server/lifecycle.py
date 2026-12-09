@@ -35,7 +35,6 @@ class StopResult:
 
     web_stopped: bool
     vllm_skipped: bool
-    vllm_had_pids: bool
     blocked_by_digest: bool = False
     vllm_killed_any: bool = False
 
@@ -148,18 +147,18 @@ def _ensure_local_endpoint(progress: ProgressFn | None = None) -> StepResult:
     return StepResult(ok=True)
 
 
-def ensure_obscura_installed(progress: ProgressFn | None = None) -> None:
-    """Download Obscura if it is missing (no-op when installed)."""
-    from aria.config.api import Obscura
+def ensure_browser_installed(progress: ProgressFn | None = None) -> None:
+    """Download the browser binary if it is missing (no-op when installed)."""
+    from aria.config.api import Browser
 
-    if Obscura.is_available():
+    if Browser.is_available():
         return
 
-    from aria.scripts.obscura import download_obscura
+    from aria.scripts.browser import download_obscura
 
     if progress:
         progress("Obscura not installed — downloading...")
-    download_obscura(bin_dir=Obscura.get_bin_path(), version=Obscura.version)
+    download_obscura(bin_dir=Browser.get_bin_path(), version=Browser.version)
 
 
 def download_model_snapshot(
@@ -350,7 +349,6 @@ def stop_server(
         return StopResult(
             web_stopped=False,
             vllm_skipped=skip_vllm,
-            vllm_had_pids=False,
             blocked_by_digest=True,
         )
 
@@ -382,14 +380,17 @@ def stop_server(
     # this call actually stopped a running API: with the web already dead,
     # the ports may belong to unrelated processes (e.g. Chrome's CDP port).
     if web_stopped:
-        from aria.config.api import Obscura
+        from aria.config.api import Browser
         from aria.server.process_utils import stop_port_listeners
 
-        stop_port_listeners(Obscura.port, "Obscura", progress=progress)
+        stop_port_listeners(Browser.port, "Browser", progress=progress)
+
+    from aria.tools.database import get_tools_database
+
+    get_tools_database().close()
 
     return StopResult(
         web_stopped=web_stopped,
         vllm_skipped=skip_vllm,
-        vllm_had_pids=bool(vllm_pids),
         vllm_killed_any=vllm_killed_any,
     )

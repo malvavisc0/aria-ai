@@ -55,8 +55,6 @@ from aria.tui.capabilities import CapabilitiesScreen
 from aria.tui.overlays import HelpScreen, ThemePicker
 from aria.tui.theme import (
     DEFAULT_THEME,
-    NOTEBOOK_DARK,
-    NOTEBOOK_LIGHT,
     THEME_CHOICES,
     THEMES,
 )
@@ -820,7 +818,7 @@ async def test_session_panel_shows_model_context_tools_and_attention(
             ],
             "Research and files": [
                 Capability("Web search", Status.AVAILABLE, "webserp is on PATH."),
-                Capability("Browser", Status.UNAVAILABLE, "Obscura isn't running."),
+                Capability("Browser", Status.UNAVAILABLE, "Browser isn't running."),
                 Capability("Office and HTML", Status.AVAILABLE, "MarkItDown."),
                 Capability("PDF conversion", Status.AVAILABLE, "MarkItDown."),
                 Capability("Image OCR", Status.AVAILABLE, "Granite-Docling."),
@@ -962,7 +960,9 @@ async def test_new_reply_cue_appears_only_when_scrolled_away(
         assert not cue.display
 
 
-@pytest.mark.parametrize("theme", [NOTEBOOK_DARK, NOTEBOOK_LIGHT], ids=lambda t: t.name)
+@pytest.mark.parametrize(
+    "theme", [THEMES[DEFAULT_THEME], THEMES["aria-paper"]], ids=lambda t: t.name
+)
 async def test_narrow_terminal_keeps_title_hints_and_placeholder(theme: Theme) -> None:
     store, user, _, engine = _fixtures()
     long_title = "A very long thread title that still leaves room for the prompt"
@@ -1572,6 +1572,20 @@ async def test_memory_screen_lists_and_deletes_entries(test_tools_db) -> None:
         assert isinstance(app.screen, MemoryScreen)
         options = app.screen.query_one("#knowledge-list", OptionList)
         assert options.option_count == 1
+        await app.workers.wait_for_complete()
+
+        # Delete is a two-step confirm: the first click arms, the second
+        # removes the entry and refreshes the list.
+        await pilot.click("#knowledge-remove")
+        await pilot.pause()
+        assert app.screen._pending_delete is not None
+        app.screen.query_one("#knowledge-remove", Button).press()
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert options.option_count == 0
+        assert get_database().list_entries("aria") == []
         await pilot.press("escape")
         await pilot.pause()
         assert not isinstance(app.screen, MemoryScreen)

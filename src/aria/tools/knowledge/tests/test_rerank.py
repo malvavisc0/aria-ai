@@ -65,7 +65,7 @@ async def test_rerank_failure_falls_back(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_knowledge_search_requires_enabled_hub(monkeypatch):
-    from aria.config.services import KnowledgeHub
+    from aria.config.api import KnowledgeHub
     from aria.tools.knowledge.functions import knowledge_search
 
     monkeypatch.setattr(KnowledgeHub, "enabled", False)
@@ -74,7 +74,7 @@ async def test_knowledge_search_requires_enabled_hub(monkeypatch):
 
 
 def test_preload_reranker_skips_when_hub_disabled(monkeypatch):
-    from aria.config.services import KnowledgeHub
+    from aria.config.api import KnowledgeHub
     from aria.server.knowledge_hub import preload_reranker_sync
 
     monkeypatch.setattr(KnowledgeHub, "enabled", False)
@@ -82,7 +82,7 @@ def test_preload_reranker_skips_when_hub_disabled(monkeypatch):
 
 
 def test_preload_reranker_skips_when_rerank_disabled(monkeypatch):
-    from aria.config.services import KnowledgeHub
+    from aria.config.api import KnowledgeHub
     from aria.server.knowledge_hub import preload_reranker_sync
 
     monkeypatch.setattr(KnowledgeHub, "enabled", True)
@@ -92,7 +92,7 @@ def test_preload_reranker_skips_when_rerank_disabled(monkeypatch):
 
 def test_preload_reranker_downloads_and_caches(monkeypatch, tmp_path):
     import aria.server.knowledge_hub as hub
-    from aria.config.services import KnowledgeHub
+    from aria.config.api import KnowledgeHub
 
     loaded = []
 

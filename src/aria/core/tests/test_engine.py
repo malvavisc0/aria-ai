@@ -291,7 +291,6 @@ async def _notitle() -> str | None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.asyncio
 async def test_turn_records_generation_duration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

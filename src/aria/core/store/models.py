@@ -7,7 +7,6 @@ The schema is intentionally small and UI-agnostic:
 - ``messages``       user/assistant turns
 - ``tool_runs``      one agent tool call attached to an assistant message
 - ``artifacts``      files, citations, and audio produced by a turn
-- ``feedback``       optional per-message feedback
 """
 
 from __future__ import annotations
@@ -142,21 +141,3 @@ class Artifact(Base):
     message: Mapped["Message"] = relationship(back_populates="artifacts")
 
     __table_args__ = (Index("ix_artifacts_message_id", "message_id"),)
-
-
-class Feedback(Base):
-    """Optional feedback on an assistant message."""
-
-    __tablename__ = "feedback"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    message_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False
-    )
-    value: Mapped[int] = mapped_column(Integer, nullable=False)
-    comment: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[str] = mapped_column(Text, nullable=False)
-
-    message: Mapped["Message"] = relationship()
-
-    __table_args__ = (Index("ix_feedback_message_id", "message_id"),)

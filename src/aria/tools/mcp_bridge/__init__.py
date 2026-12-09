@@ -23,11 +23,6 @@ from aria.tools.utils import tool_response
 _PERSIST_THRESHOLD = 2000  # chars
 
 
-def _unwrap_client(entry: ClientSession | Any) -> ClientSession:
-    """Return the client session (kept for a stable call-site signature)."""
-    return entry
-
-
 def resolve_session(server: str) -> ClientSession | None:
     """Return the connected ClientSession for *server*, or None.
 
@@ -39,11 +34,11 @@ def resolve_session(server: str) -> ClientSession | None:
     if not sessions:
         return None
     if server in sessions:
-        return _unwrap_client(sessions[server])
+        return sessions[server]
     lowered = server.lower()
     for name, entry in sessions.items():
         if name.lower() == lowered:
-            return _unwrap_client(entry)
+            return entry
     return None
 
 
@@ -121,7 +116,7 @@ async def list_servers(reason: str = "mcp list") -> str:
             row["error"] = errors[name]
         if name in sessions:
             try:
-                tools = await _unwrap_client(sessions[name]).list_tools()
+                tools = await sessions[name].list_tools()
                 row["tools"] = len(tools.tools)
             except Exception as exc:
                 row["error"] = str(exc)

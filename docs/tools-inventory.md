@@ -2,7 +2,7 @@
 
 > **Not the source of truth.** [`tools-inventory-review.md`](tools-inventory-review.md) is the authoritative inventory: what tools exist, what they cost per turn, usage evidence, and keep/remove decisions. This file is a mirror maintained for API-level detail (signatures, return shapes). Where the two disagree, the review document wins.
 
-A comprehensive guide to all tools available in the `src/aria/tools` package. Each tool returns JSON-formatted responses. Tools are organized into **categories** managed by a centralized registry, plus a unified `ax` dispatcher that routes to domain tools (web, memory, knowledge, research, HTTP, dev, processes, documents, mcp).
+A comprehensive guide to all tools available in the `src/aria/tools` package. Each tool returns JSON-formatted responses. Tools are organized into **categories** managed by a centralized registry, plus a unified `ax` dispatcher that routes to domain tools (web, browser, memory, knowledge, research, HTTP, python, processes, documents, mcp).
 
 ## Docstring Convention
 
@@ -24,12 +24,12 @@ The model does **not** read these docstrings. The registry (`aria.tools.registry
 1. [Core Infrastructure](#1-core-infrastructure)
 2. [Tool Registry](#2-tool-registry)
 3. [Browser Tools](#3-browser-tools)
-4. [Development Tools](#4-development-tools)
+4. [Python Tools](#4-python-tools)
 5. [File Operations](#5-file-operations)
 6. [HTTP Tools](#6-http-tools)
 7. [Memory Tools](#7-memory-tools)
 8. [Process Tools (background jobs)](#8-process-tools-background-jobs)
-9. [Search Tools](#9-search-tools)
+9. [Web Tools](#9-web-tools)
 10. [Shell Tools](#10-shell-tools)
 11. [ax Dispatcher](#11-ax-dispatcher)
 
@@ -47,10 +47,8 @@ Shared utilities, decorators, constants, error handling, and retry mechanisms us
 
 | Constant | Value | Description |
 |----------|-------|-------------|
-| `BASE_DIR` | `Path` | Base directory for file operations (defaults to `Data.path`, overridable via `TOOLS_DATA_FOLDER`) |
-| `CODE_DIR` | `BASE_DIR / "code"` | Directory for code files |
+| `BASE_DIR` | `Path` | Base directory for file operations (defaults to `Data.path`, overridable via `ARIA_TOOLS_DATA_FOLDER`) |
 | `DOWNLOADS_DIR` | `BASE_DIR / "downloads"` | Directory for downloads |
-| `REPORTS_DIR` | `BASE_DIR / "reports"` | Directory for reports |
 | `MAX_FILE_SIZE` | `5 * 1024 * 1024` | Maximum file size for processing (5 MB) |
 | `DEFAULT_TIMEOUT` | `30` | Default timeout for operations (env: `ARIA_DEFAULT_TIMEOUT`) |
 | `MAX_TIMEOUT` | `600` | Maximum timeout limit (env: `ARIA_MAX_TIMEOUT`) |
@@ -146,7 +144,7 @@ The chat agent loads exactly six tools from three categories:
 
 `ALL_CATEGORIES` = `[CORE_LITE, FILES_LITE, AX]`.
 
-> Domain tools (web, knowledge, research, HTTP, dev, processes, documents, mcp) are **not** separate categories — they are all routed through the single `ax` dispatcher.
+> Domain tools (web, browser, knowledge, research, HTTP, python, processes, documents, mcp) are **not** separate categories — they are all routed through the single `ax` dispatcher.
 
 ### API
 
@@ -166,7 +164,7 @@ Each category has a private loader that lazily imports the tool modules and wrap
 
 ## 3. Browser Tools
 
-**Package:** `aria.tools.browser` -- **Routed via:** `ax` (family `web`: `visit`, `click`, `screenshot`, `close`) -- **Requires:** Obscura (`aria obscura download`)
+**Package:** `aria.tools.browser` -- **Routed via:** `ax` (family `browser`: `visit`, `click`, `screenshot`, `close`) -- **Requires:** Browser (`aria browser download`)
 
 Browser automation using the self-contained Obscura headless browser with Playwright CDP. Supports rendering, screenshots, and stealth mode (default on). Browser starts automatically with the Aria server.
 
@@ -215,9 +213,9 @@ await browser_click("Going to next page", "a.next-page")
 
 ---
 
-## 4. Development Tools
+## 4. Python Tools
 
-**Package:** `aria.tools.development` -- **Routed via:** `ax` (family `dev`, command `run`)
+**Package:** `aria.tools.development` -- **Routed via:** `ax` (family `python`, command `run`)
 
 Consolidates `check_python_syntax`, `check_python_file_syntax`, `execute_python_code`, `execute_python_file` into one tool.
 
@@ -491,7 +489,7 @@ process("Stopping", action="stop", name="devserver")
 
 ---
 
-## 9. Search Tools
+## 9. Web Tools
 
 **Package:** `aria.tools.search` -- **Routed via:** `ax` (family `web`)
 
@@ -642,12 +640,13 @@ Unified dispatcher that routes `family`/`command` pairs to native Python functio
 
 | Family | Commands | Description |
 |--------|----------|-------------|
-| `web` | `search`, `academic`, `fetch`, `visit`, `click`, `screenshot`, `close`, `youtube` | Web/scholarly search, page visiting, screenshots, content download, YouTube transcripts |
+| `web` | `search`, `academic`, `fetch`, `youtube` | Web/scholarly search, content download, YouTube transcripts |
+| `browser` | `visit`, `click`, `screenshot`, `close` | Render pages, click elements, capture screenshots, close the page |
 | `memory` | `store`, `recall`, `search`, `list`, `update`, `delete` | Persistent key-value memory across sessions (SQLite-backed) |
 | `knowledge` | `status`, `search`, `reindex` | Knowledge hub retrieval/indexing (requires `ARIA_KNOWLEDGE_ENABLED`) |
 | `research` | `run`, `schedule_add`, `schedule_list`, `schedule_remove`, `schedule_pause`, `schedule_resume` | Deep research reports and recurring briefs |
 | `http` | `request` | REST API calls (GET/POST/PUT/DELETE/PATCH). Responses persisted to disk |
-| `dev` | `run` | Execute Python code or file in a sandboxed subprocess |
+| `python` | `run` | Execute Python code or file in a sandboxed subprocess |
 | `processes` | `start`, `stop`, `status`, `logs`, `list`, `restart`, `signal` | Manage background processes (dev servers, build watchers, pipelines) |
 | `documents` | `convert`, `extract`, `status` | Convert office/PDF/HTML to markdown; OCR images to text; check the Granite-Docling converter |
 | `mcp` | `list`, `call` | Discover and invoke Model Context Protocol servers |
@@ -665,11 +664,16 @@ URLs directly when `features.mcp.user_servers.enabled` is on.
 | `search` | `query` | `max_results` |
 | `academic` | `query` | `sources`, `max_results` |
 | `fetch` | `url` | `output`, `convert_to_markdown`, `custom_headers`, `max_size` |
+| `youtube` | `url` | `languages` |
+
+### Browser command arguments
+
+| Command | Required | Optional |
+|---------|----------|----------|
 | `visit` | `url` | -- |
 | `click` | `selector` | -- |
 | `screenshot` | -- | `full_page` |
 | `close` | -- | -- |
-| `youtube` | `url` | `languages` |
 
 ### Examples
 
@@ -685,7 +689,7 @@ ax(
 # Visit a page (renders JS)
 ax(
     reason="Reading docs",
-    family="web",
+    family="browser",
     command="visit",
     args={"url": "https://example.com"},
 )
@@ -730,24 +734,25 @@ ax(
 | `unknown_command` | Invalid command for the family. Lists available commands. |
 | `import_error` | Could not load the target module. |
 | `invalid_args` | Wrong arguments passed to the target function. Includes `accepted_args`. |
-| `dispatch_error` | `AxDispatchError` raised by the target. |
 | `execution_error` | Runtime error in the target function. |
 
 ---
 
 ## CLI Access
 
-The `aria` CLI mirrors several `ax` families as `aria web ...` subcommands:
+Web and browser access are available through the `ax` CLI:
 
-| CLI Command | ax equivalent | Description |
-|-------------|---------------|-------------|
-| `aria web search "query"` | `ax web search` | Web search |
-| `aria web fetch "url"` | `ax web fetch` | Fetch URL content (auto-detects file vs website) |
-| `aria web visit "url"` | `ax web visit` | Visit a page in the browser (stays open for click) |
-| `aria web click "selector"` | `ax web click` | Click element on the current page |
-| `aria web screenshot` | `ax web screenshot` | Capture the current page as PNG |
-| `aria web close` | `ax web close` | Close browser page |
-| `aria web youtube "url"` | `ax web youtube` | YouTube transcript |
+| Command | Description |
+|---------|-------------|
+| `ax web search "query"` | Web search |
+| `ax web academic "query"` | arXiv / PubMed / Semantic Scholar search |
+| `ax web fetch "url"` | Fetch URL content (auto-detects file vs website) |
+| `ax web youtube "url"` | YouTube transcript |
+| `ax browser visit "url"` | Visit a page in the browser (stays open for click) |
+| `ax browser click "selector"` | Click element on the current page |
+| `ax browser screenshot` | Capture the current page as PNG |
+| `ax browser close` | Close browser page |
+| `ax python run "file"` | Run a Python file |
 
 ---
 
@@ -761,13 +766,13 @@ The `aria` CLI mirrors several `ax` families as `aria web ...` subcommands:
 | Edit lines in a file | `edit_file` |
 | List files / search by name or content / show tree | `search_files` |
 | Search the web | `ax web search` |
-| Visit a website (render JS) | `ax web visit` |
-| Click a web element | `ax web click` |
-| Capture a page screenshot | `ax web screenshot` |
-| Close the browser page | `ax web close` |
+| Visit a website (render JS) | `ax browser visit` |
+| Click a web element | `ax browser click` |
+| Capture a page screenshot | `ax browser screenshot` |
+| Close the browser page | `ax browser close` |
 | Download a file | `ax web fetch` |
 | Get a YouTube transcript | `ax web youtube` |
-| Run Python code | `ax dev run` |
+| Run Python code | `ax python run` |
 | Make HTTP requests | `ax http request` |
 | Run a background job | `ax processes start` |
 | Check / stop a background job | `ax processes status` / `logs` / `stop` |

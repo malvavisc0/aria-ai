@@ -126,8 +126,8 @@ def _consume_skip_vllm_sentinel() -> bool:
         return False
     try:
         sentinel.unlink()
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.warning(f"Failed to remove vLLM shutdown sentinel '{sentinel}': {exc}")
     return True
 
 

@@ -3,8 +3,8 @@
 Categories:
 - core_lite: ``shell``
 - files_lite: ``read_file``, ``write_file``, ``edit_file``, ``search_files``
-- ax: the unified dispatcher (web, knowledge, research, memory, processes,
-  dev, http, documents, mcp)
+- ax: the unified dispatcher (web, browser, knowledge, research, memory,
+  processes, python, http, documents, mcp)
 
 Each tool gets a short, plain description written for the model. LlamaIndex
 would otherwise prepend the Python signature to the docstring, which costs
@@ -32,7 +32,7 @@ DESCRIPTIONS = {
     "shell": (
         "Execute terminal commands and return stdout/stderr with parsed exit "
         "codes. Use this to run CLI tools, git, or any shell binary. Writes to "
-        "the workspace only. Not for Python computations — use `ax dev run` "
+        "the workspace only. Not for Python computations — use `ax python run` "
         "for those. Not for background jobs — use `ax processes start`; never "
         "background anything with `&` or `nohup` here."
     ),

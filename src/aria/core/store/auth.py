@@ -25,10 +25,8 @@ def hash_password(password: str) -> str:
         >>> verify_password("wrongpassword", hashed)
         False
     """
-    # Generate a random 16-byte (32 hex chars) salt
     salt = secrets.token_hex(16)
 
-    # Hash the password with PBKDF2-HMAC-SHA256
     pwd_hash = hashlib.pbkdf2_hmac(
         "sha256",
         password.encode("utf-8"),
@@ -36,7 +34,6 @@ def hash_password(password: str) -> str:
         100000,  # 100,000 iterations
     )
 
-    # Return salt and hash separated by $
     return f"{salt}${pwd_hash.hex()}"
 
 
@@ -58,10 +55,8 @@ def verify_password(password: str, hashed: str) -> bool:
         False
     """
     try:
-        # Split salt and hash
         salt, expected_hash = hashed.split("$")
 
-        # Hash the provided password with the same salt
         pwd_hash = hashlib.pbkdf2_hmac(
             "sha256", password.encode("utf-8"), salt.encode("utf-8"), 100000
         )

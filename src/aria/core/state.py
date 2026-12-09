@@ -22,23 +22,12 @@ from aria.config.api import Vllm as VllmConfig
 from aria.core.store.store import ConversationStore
 from aria.server.vllm import VllmServerManager
 
-ROOT_MESSAGE_TYPES = ["user_message", "assistant_message"]
-
 
 class AppStateNotInitializedError(RuntimeError):
     """Raised when application state is accessed before startup completes."""
 
     def __init__(self, message: str = "AppState is not fully initialized") -> None:
         super().__init__(message)
-
-
-_REQUIRED_FIELDS = (
-    "llm",
-    "embeddings",
-    "vector_db",
-    "agents_workflow",
-    "db_engine",
-)
 
 
 class AppState(BaseModel):
@@ -70,21 +59,6 @@ class AppState(BaseModel):
     schedule_task: asyncio.Task[None] | None = None
     startup_complete: bool = False
     startup_event: asyncio.Event = asyncio.Event()
-
-    def is_initialized(self) -> bool:
-        """Return True when every required subsystem is ready."""
-        return (
-            all(getattr(self, field) is not None for field in _REQUIRED_FIELDS)
-            and self.startup_complete
-        )
-
-    def validate_initialized(self) -> None:
-        """Raise :class:`AppStateNotInitializedError` when startup is incomplete."""
-        if not self.is_initialized():
-            missing = [f for f in _REQUIRED_FIELDS if getattr(self, f) is None]
-            if not self.startup_complete:
-                missing.append("startup_complete")
-            raise AppStateNotInitializedError(f"Not initialized: {', '.join(missing)}")
 
     def served_context_window(self) -> int | None:
         """Return the window the chat endpoint serves, or the config fallback.

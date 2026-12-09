@@ -24,12 +24,13 @@ class TestAxCliRegistration:
         result = runner.invoke(app, [])
         assert result.exit_code == 0
         for cmd in (
-            "web",
-            "memory",
+            "browser",
+            "doctor",
             "knowledge",
-            "dev",
+            "memory",
             "processes",
-            "check",
+            "python",
+            "web",
         ):
             assert cmd in result.output
 
@@ -42,8 +43,8 @@ class TestAxCliRegistration:
             "server",
             "config",
             "models",
-            "vllm",
-            "obscura",
+            "llm",
+            "documents",
             "system",
         ):
             # These commands should not appear as registered subcommands
@@ -53,7 +54,14 @@ class TestAxCliRegistration:
         """The web subcommand should be registered and respond to --help."""
         result = runner.invoke(app, ["web", "--help"])
         assert result.exit_code == 0
-        assert "search" in result.output.lower() or "web" in result.output.lower()
+        assert "search" in result.output.lower()
+
+    def test_browser_subcommand_registered(self):
+        """The browser subcommand should expose page operations."""
+        result = runner.invoke(app, ["browser", "--help"])
+        assert result.exit_code == 0
+        for cmd in ("visit", "click", "screenshot", "close"):
+            assert cmd in result.output.lower()
 
     def test_memory_subcommand_registered(self):
         """The memory subcommand should be registered."""
@@ -71,10 +79,11 @@ class TestAxCliRegistration:
         assert result.exit_code == 0
         assert "force" in result.output.lower()
 
-    def test_dev_subcommand_registered(self):
-        """The dev subcommand should be registered."""
-        result = runner.invoke(app, ["dev", "--help"])
+    def test_python_subcommand_registered(self):
+        """The python subcommand should be registered."""
+        result = runner.invoke(app, ["python", "--help"])
         assert result.exit_code == 0
+        assert "run" in result.output.lower()
 
     def test_worker_subcommand_removed(self):
         """Workers were removed; background jobs use processes."""
@@ -105,28 +114,7 @@ class TestAxCliRegistration:
         assert result.exit_code == 0
         assert calls["working_dir"] == str(tmp_path)
 
-    def test_check_subcommand_registered(self):
-        """The check subcommand should be registered."""
-        result = runner.invoke(app, ["check", "--help"])
+    def test_doctor_subcommand_registered(self):
+        """The doctor subcommand should be registered."""
+        result = runner.invoke(app, ["doctor", "--help"])
         assert result.exit_code == 0
-
-
-class TestAxCliMain:
-    """Test the ax main entry point function."""
-
-    def test_main_calls_app(self):
-        """ax_cli.main() should invoke the Typer app."""
-        # Verify main is a callable function, not a module
-        import types
-
-        from aria.ax_cli import main as ax_main
-
-        assert not isinstance(ax_main, types.ModuleType)
-        assert callable(ax_main)
-
-    def test_main_module_has_main_function(self):
-        """The ax_cli package __init__ should export main()."""
-        import aria.ax_cli
-
-        assert hasattr(aria.ax_cli, "main")
-        assert callable(aria.ax_cli.main)

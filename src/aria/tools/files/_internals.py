@@ -51,7 +51,7 @@ def _error_response(
     elif isinstance(exc, FileOperationError):
         error_msg = f"File operation failed: {str(exc)}"
         logger.error(f"File operation failed for {file_name}: {exc}")
-    elif isinstance(exc, (OSError, PermissionError)):
+    elif isinstance(exc, OSError):
         error_msg = "File access denied or not found"
         logger.warning(f"File access denied for {file_name}")
     else:
@@ -257,10 +257,7 @@ def _secure_resolve_dir(
         # Resolve the path
         dir_path = dir_path.resolve()
         _enforce_report_owner(dir_path)
-
-        # Check for path traversal attacks - path must be within BASE_DIR
-        if enforce_base_dir and not str(dir_path).startswith(str(base_dir_resolved)):
-            raise FileSecurityError("Path traversal attempt detected")
+        _enforce_base_dir(dir_path, base_dir_resolved, enforce_base_dir)
 
         # Check it's actually a directory if required
         if check_exists and not dir_path.is_dir():

@@ -1,11 +1,10 @@
-"""Tests for chat-history sanitising, fingerprinting, and trimming."""
+"""Tests for chat-history sanitising and trimming."""
 
 from __future__ import annotations
 
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
 from aria.core.history import (
-    _history_fingerprint,
     _sanitize_chat_history,
     _trim_to_budget,
     messages_to_chat_history,
@@ -68,22 +67,6 @@ class TestSanitizeChatHistory:
 
     def test_empty_history_returns_empty(self) -> None:
         assert _sanitize_chat_history([]) == []
-
-
-class TestHistoryFingerprint:
-    """``_history_fingerprint`` — stable change detection."""
-
-    def test_identical_lists_share_fingerprint(self) -> None:
-        a = [_msg(MessageRole.USER, "x"), _msg(MessageRole.ASSISTANT, "y")]
-        b = [_msg(MessageRole.USER, "x"), _msg(MessageRole.ASSISTANT, "y")]
-
-        assert _history_fingerprint(a) == _history_fingerprint(b)
-
-    def test_content_change_alters_fingerprint(self) -> None:
-        a = [_msg(MessageRole.USER, "x")]
-        b = [_msg(MessageRole.USER, "z")]
-
-        assert _history_fingerprint(a) != _history_fingerprint(b)
 
 
 class TestTrimToBudget:

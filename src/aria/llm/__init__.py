@@ -20,7 +20,7 @@ from ._state import (
 )
 from ._utils import generate_agent_id, get_instructions_extras
 from .context_window import fetch_context_window, resolve_window
-from .memory import BackgroundFlushMemory, IdempotentVectorMemoryBlock, wrap_memory
+from .memory import BackgroundFlushMemory, IdempotentVectorMemoryBlock
 from .utility import utility_completion
 
 __all__ = [
@@ -29,7 +29,6 @@ __all__ = [
     # memory
     "BackgroundFlushMemory",
     "IdempotentVectorMemoryBlock",
-    "wrap_memory",
     # _state
     "StatefulAgentWorkflow",
     "WorkflowState",

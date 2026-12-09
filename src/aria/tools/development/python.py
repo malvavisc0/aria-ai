@@ -9,7 +9,7 @@ from typing import Any, cast
 from loguru import logger
 
 from aria.tools import Reason
-from aria.tools.constants import DEFAULT_TIMEOUT, MAX_TIMEOUT
+from aria.tools.constants import DEFAULT_TIMEOUT
 from aria.tools.decorators import tool_function
 from aria.tools.development._internals import (
     _build_response,
@@ -18,10 +18,7 @@ from aria.tools.development._internals import (
     _read_file_safely,
     _validate_timeout,
 )
-from aria.tools.development.decorators import (
-    with_input_validation,
-    with_runner_error_handling,
-)
+from aria.tools.development.decorators import with_runner_error_handling
 from aria.tools.development.exceptions import PythonSecurityError
 
 
@@ -43,9 +40,7 @@ def _setup_file_context(
 
 @tool_function(
     "python",
-    validate={},
     error_handler=with_runner_error_handling,
-    validation_decorator=with_input_validation,
 )
 def python(
     reason: Reason,
@@ -67,7 +62,7 @@ def python(
         code: Python code string to execute or validate.
         file: Path to a Python file to execute or validate.
         args: CLI arguments for sys.argv (execution only).
-        timeout: Max seconds (default: 30, max: 300).
+        timeout: Max seconds (default: 30, capped at MAX_TIMEOUT (default 600)).
         check_only: If True, validate syntax without executing.
 
     Returns:
@@ -130,7 +125,6 @@ def _error_response(
     exc: Exception,
     error_type: str | None = None,
     security_note: str | None = None,
-    include_tb: bool = True,
     reason: str = "",
 ) -> str:
     """Build an error response for Python execution.
@@ -142,7 +136,6 @@ def _error_response(
         exc: The exception that occurred.
         error_type: Override for exception type name.
         security_note: Optional security-related note.
-        include_tb: Whether to include traceback.
 
     Returns:
         JSON response string.
@@ -151,9 +144,8 @@ def _error_response(
         "success": False,
         "error_type": error_type or type(exc).__name__,
         "message": str(exc),
+        "traceback": traceback.format_exc(),
     }
-    if include_tb:
-        result["traceback"] = traceback.format_exc()
     if security_note:
         result["security_note"] = security_note
 
@@ -171,7 +163,7 @@ def _error_response(
 _EXECUTION_ERRORS: dict[type[Exception], tuple[str, str | None]] = {
     TimeoutError: ("TimeoutError", None),
     NameError: ("NameError", "This may be due to restricted builtins"),
-    ImportError: ("ImportError", "Imports are restricted for security"),
+    ImportError: ("ImportError", "Check the module name and that it is installed"),
 }
 
 
@@ -256,14 +248,10 @@ def _python_execute(
 
     logger.info(f"Executing Python {source_kind}: {filename} (timeout={timeout}s)")
 
-    if not timeout:
-        raise ValueError(
-            f"Invalid timeout: {timeout} (must be 1-{MAX_TIMEOUT} seconds)"
-        )
-    _validate_timeout(timeout)
+    timeout = _validate_timeout(timeout)
 
     if file is not None:
-        filename = os.path.abspath(file) if os.path.exists(file) else file
+        filename = os.path.abspath(file)
 
     safe_globals = _create_safe_globals()
     _setup_file_context(safe_globals, is_file, filename)

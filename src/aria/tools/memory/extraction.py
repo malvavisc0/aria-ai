@@ -16,7 +16,7 @@ from typing import Any
 
 from loguru import logger
 
-from aria.config.services import Memory as MemoryConfig
+from aria.config.api import Memory as MemoryConfig
 from aria.llm.utility import json_object, utility_completion
 from aria.tools.memory.database import get_database
 

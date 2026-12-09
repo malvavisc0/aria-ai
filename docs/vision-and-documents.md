@@ -171,14 +171,14 @@ versus 83.8 s for 258M; the first V2 run also downloads/loads the model.
 Install:
 
 ```bash
-uv run aria docling install
+uv run aria documents install
 ```
 
 This auto-pulls CUDA torch when an NVIDIA GPU is detected, else CPU
 torch. Check the worker state with either of:
 
 ```bash
-uv run aria docling status
+uv run aria documents status
 # or, agent-side:
 ax documents status
 ```
@@ -221,7 +221,7 @@ reads the error and adapts (e.g. falls back, or reports the failure).
 | `ARIA_DOCLING_VENV` | — | Override the isolated venv path |
 
 Model artifacts are cached by Hugging Face. Run
-`aria docling download` to pre-fetch the selected model; the worker
+`aria documents download` to pre-fetch the selected model; the worker
 resolves the Docling preset through that cache on first conversion.
 
 ## Source files

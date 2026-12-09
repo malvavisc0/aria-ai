@@ -35,7 +35,6 @@ class KnowledgeScreen(ModalScreen[None]):
 
     def __init__(self) -> None:
         super().__init__()
-        self._docs: list[dict[str, Any]] = []
         self._paths: list[str] = []
         self._pending_remove: str | None = None
         self._busy = False
@@ -106,7 +105,6 @@ class KnowledgeScreen(ModalScreen[None]):
             return
         if not self.is_attached:
             return
-        self._docs = docs
         self._paths = [str(doc["path"]) for doc in docs]
         indexed = sum(doc["state"] == "indexed" for doc in docs)
         skipped = sum(doc["state"] == "skipped" for doc in docs)

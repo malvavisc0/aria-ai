@@ -12,16 +12,11 @@ import asyncio
 from loguru import logger
 
 from aria.config.models import Embeddings as EmbeddingsConfig
-from aria.core.history import (
-    _history_fingerprint,
-    _sanitize_chat_history,
-    _trim_to_budget,
-    messages_to_chat_history,
-)
+from aria.core.history import _trim_to_budget, messages_to_chat_history
 from aria.core.state import _state
 from aria.core.store.store import ConversationStore, MessageRecord
 from aria.llm import get_default_memory
-from aria.llm.memory import BackgroundFlushMemory, wrap_memory
+from aria.llm.memory import BackgroundFlushMemory
 
 _RESUME_BUDGET_HEADROOM = 0.9
 
@@ -50,7 +45,7 @@ def create_memory(thread_id: str) -> BackgroundFlushMemory:
     assert vector_db is not None
     embed_model = _state.embeddings
     assert embed_model is not None
-    return wrap_memory(
+    return BackgroundFlushMemory(
         get_default_memory(
             vector_db=vector_db,
             thread_id=thread_id,
@@ -68,36 +63,6 @@ async def drain_memory(memory: BackgroundFlushMemory | None) -> None:
         await memory.drain()
     except Exception:
         logger.warning("Failed to drain background memory flush", exc_info=True)
-
-
-async def wait_for_initialization(timeout: float = 30.0) -> bool:
-    """Wait for the application state to be fully initialized."""
-    try:
-        await asyncio.wait_for(_state.startup_event.wait(), timeout=timeout)
-        return True
-    except TimeoutError:
-        return False
-
-
-async def _rollback_memory(memory: BackgroundFlushMemory | None) -> None:
-    """Repair dangling/partial turns left by a failed workflow run."""
-    if memory is None:
-        return
-    try:
-        messages = await memory.aget_all()
-        if not messages:
-            return
-        before = _history_fingerprint(messages)
-        repaired = _sanitize_chat_history(messages)
-        after = _history_fingerprint(repaired)
-        if before != after:
-            logger.debug(
-                "Rolling back dangling/partial turn from memory "
-                f"({len(messages)} → {len(repaired)} messages)"
-            )
-            await memory.aset(repaired)
-    except Exception:
-        logger.warning("Failed to rollback memory", exc_info=True)
 
 
 async def _reset_memory_for_edit(

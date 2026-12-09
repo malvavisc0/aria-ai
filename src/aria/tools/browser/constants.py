@@ -1,7 +1,7 @@
 """Constants for browser automation tools.
 
 This module contains constants specific to browser automation using
-Obscura with Playwright CDP. For shared constants, imports from
+a self-contained headless browser with Playwright CDP. For shared constants, imports from
 aria.tools.constants.
 """
 
@@ -19,7 +19,7 @@ NAVIGATION_TIMEOUT = 15
 # because analytics, CDNs, and trackers keep connections open.
 DEFAULT_WAIT_STRATEGY = "domcontentloaded"
 
-# Default CDP port for Obscura serve
+# Default CDP port for browser serve
 BROWSER_DEFAULT_PORT = 9222
 
 # Persisted browser content and screenshots — under ~/.aria/workspace/browser

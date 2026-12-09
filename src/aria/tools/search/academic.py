@@ -182,7 +182,7 @@ async def search_semantic_scholar(
 ) -> list[dict[str, Any]]:
     """Search Semantic Scholar's graph API (no key required, rate-limited)."""
     headers: dict[str, str] = {}
-    from aria.config.services import Research
+    from aria.config.api import Research
 
     if Research.semantic_scholar_api_key:
         headers["x-api-key"] = Research.semantic_scholar_api_key
@@ -248,7 +248,7 @@ def _parse_sources(sources: str | list[str] | None) -> list[str]:
         # Semantic Scholar rate-limits shared IPs hard without a key; keep it
         # opt-in (explicit sources= or SEMANTIC_SCHOLAR_API_KEY) so the default
         # research path stays reliable.
-        from aria.config.services import Research
+        from aria.config.api import Research
 
         default = ["arxiv", "pubmed"]
         if Research.semantic_scholar_api_key:
@@ -319,14 +319,14 @@ async def academic_search(
         reason: Required. Brief explanation of why you need scholarly sources.
         query: Keywords; the exact phrase is quoted on every source.
         sources: Restrict to specific sources ("arxiv", "pubmed",
-            "semantic_scholar"); default searches all three.
+            "semantic_scholar"); defaults to arXiv + PubMed, plus
+            Semantic Scholar when its API key is configured.
         max_results: Maximum results per source (default 5).
 
     Returns:
         JSON with ``results`` (title, url, source, authors, year, venue,
-        abstract) and ``sources_queried``/``sources_failed``. Errors use
-        stable codes (``missing_query``, ``unknown_source``,
-        ``all_sources_failed``).
+        abstract) and ``sources_used``/``errors``. Errors use stable codes
+        (``missing_query``, ``unknown_source``, ``all_sources_failed``).
     """
     if not query.strip():
         from aria.tools import err

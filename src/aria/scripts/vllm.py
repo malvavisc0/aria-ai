@@ -120,11 +120,6 @@ def detect_install_target() -> str:
     return "cpu"
 
 
-# ---------------------------------------------------------------------------
-# Detection (cheap; no torch import, no subprocess)
-# ---------------------------------------------------------------------------
-
-
 def _find_vllm_dist_info() -> Path | None:
     """Locate the ``vllm-*.dist-info`` directory in the isolated venv.
 
@@ -165,11 +160,6 @@ def get_vllm_version() -> str:
     return di.name[len("vllm-") : -len(".dist-info")]
 
 
-# ---------------------------------------------------------------------------
-# Extra-index resolution (preserve CUDA-13 "no index" special case)
-# ---------------------------------------------------------------------------
-
-
 def _resolve_extra_index_url(target: str) -> str | None:
     """Resolve the PyTorch extra-index-url for an install target.
 
@@ -183,14 +173,10 @@ def _resolve_extra_index_url(target: str) -> str | None:
 
             if pypi_torch_supports_cuda(get_cuda_version()):
                 return None  # CUDA 13+ uses default PyPI wheels
-        except Exception:
-            pass  # keep cu126 extra-index-url as fallback
+        except (ImportError, OSError, ValueError) as exc:
+            logger.debug(f"PyPI torch CUDA support check failed: {exc}")
+            # keep cu126 extra-index-url as fallback
     return url
-
-
-# ---------------------------------------------------------------------------
-# venv + shim helpers
-# ---------------------------------------------------------------------------
 
 
 def _create_venv(venv: Path) -> None:
@@ -231,14 +217,7 @@ def _make_shim(venv: Path) -> Path:
     return shim
 
 
-# ---------------------------------------------------------------------------
-# Install / uninstall / update
-# ---------------------------------------------------------------------------
-
-
-def install_vllm(
-    version: str | None = None, extra_index_url: str | None = None
-) -> None:
+def install_vllm(version: str | None = None) -> None:
     """Build the isolated vLLM venv and install the pinned wheel.
 
     Creates ``Vllm.get_venv_path()`` (preferring ``uv venv``), installs
@@ -247,9 +226,6 @@ def install_vllm(
 
     Args:
         version: Target vLLM version (default: :attr:`Vllm.version`).
-        extra_index_url: Override the PyTorch extra-index-url.  When
-            *None* (default), the URL is derived from
-            :func:`detect_install_target`.
 
     Raises:
         RuntimeError: On macOS, or if pip/uv exits non-zero.
@@ -281,8 +257,7 @@ def install_vllm(
 
     version = version or Vllm.version
     target = detect_install_target()
-    if extra_index_url is None:
-        extra_index_url = _resolve_extra_index_url(target)
+    extra_index_url = _resolve_extra_index_url(target)
 
     venv = Vllm.get_venv_path()
     console.print(
@@ -384,11 +359,6 @@ def update_vllm(version: str | None = None) -> None:
     target = version or get_latest_vllm_version() or Vllm.version
     uninstall_vllm()  # recreate => clean torch swap
     install_vllm(version=target)
-
-
-# ---------------------------------------------------------------------------
-# Legacy (in-Aria-.venv) detection & cleanup
-# ---------------------------------------------------------------------------
 
 
 def detect_legacy_vllm() -> str | None:

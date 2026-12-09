@@ -1,28 +1,19 @@
-"""Web CLI — search, browse, fetch, and interact with the internet.
+"""Web CLI — search, fetch, and read video transcripts.
 
-All internet-facing commands live here:
+Internet-facing commands live here:
 
-    aria web search "query"        Search the web
-    aria web fetch "url"           Download a file or raw URL content
-    aria web visit "url"           Visit a page in the browser (stays open for click)
-    aria web click "selector"      Click an element on the visited page
-    aria web screenshot            Capture the current page as a PNG
-    aria web close                 Close the current browser page
-    aria web youtube "url"         Fetch a YouTube transcript
+    ax web search "query"        Search the web
+    ax web fetch "url"           Download a file or raw URL content
+    ax web youtube "url"         Fetch a YouTube transcript
+
+Interactive pages live in ``ax browser`` (visit, click, screenshot, close).
 """
 
 import asyncio
 
 import typer
 
-app = typer.Typer(
-    help="Search the web, browse pages, fetch content, and interact with websites."
-)
-
-
-# ------------------------------------------------------------------
-# Search
-# ------------------------------------------------------------------
+app = typer.Typer(help="Search the web, fetch content, and read video transcripts.")
 
 
 @app.command("search")
@@ -34,7 +25,7 @@ def search_cmd(
 ):
     """Search the web and return matching results.
 
-    Returns URLs only — use ``aria web visit`` or ``aria web fetch``
+    Returns URLs only — use ``ax browser visit`` or ``ax web fetch``
     to get page content.
     """
     from aria.tools.search import web_search
@@ -47,11 +38,6 @@ def search_cmd(
     typer.echo(result)
 
 
-# ------------------------------------------------------------------
-# Fetch / Visit / Click / Close (browser & download)
-# ------------------------------------------------------------------
-
-
 @app.command("fetch")
 def fetch_cmd(
     url: str = typer.Argument(..., help="URL to fetch"),
@@ -62,7 +48,7 @@ def fetch_cmd(
     or a website. Files are downloaded directly; websites are rendered
     via the browser and saved as text artifacts.
 
-    For interactive browsing (visit -> click -> close), use ``aria web visit``.
+    For interactive browsing (visit -> click -> close), use ``ax browser visit``.
     """
     from aria.tools.search import download as _download
     from aria.tools.search._url_classifier import URLType, classify_url
@@ -81,85 +67,6 @@ def fetch_cmd(
             )
         )
     typer.echo(result)
-
-
-@app.command("visit")
-def visit_cmd(
-    url: str = typer.Argument(..., help="URL to visit in the browser"),
-):
-    """Visit a web page in the browser and extract its content.
-
-    The page stays open so you can interact with it using
-    ``aria web click``. When done, close it with ``aria web close``.
-    """
-    from aria.tools.browser.functions import visit_url as _visit_url
-
-    result = asyncio.run(
-        _visit_url(
-            reason="CLI browser visit",
-            url=url,
-        )
-    )
-    typer.echo(result)
-
-
-@app.command("click")
-def click_cmd(
-    selector: str = typer.Argument(
-        ..., help="CSS selector (e.g. 'button.accept', '#submit')"
-    ),
-):
-    """Click an element on the currently open page.
-
-    Use after ``aria web visit`` has loaded a page. Returns the updated
-    page content after the click.
-    """
-    from aria.tools.browser.functions import browser_click
-
-    result = asyncio.run(
-        browser_click(
-            reason="CLI browser click",
-            selector=selector,
-        )
-    )
-    typer.echo(result)
-
-
-@app.command("screenshot")
-def screenshot_cmd(
-    full_page: bool = typer.Option(
-        True,
-        "--full-page/--viewport",
-        help="Capture the full scrollable page or only the viewport",
-    ),
-):
-    """Capture the current browser page as a PNG screenshot."""
-    from aria.tools.browser.functions import browser_screenshot
-
-    result = asyncio.run(
-        browser_screenshot(
-            reason="CLI browser screenshot",
-            full_page=full_page,
-        )
-    )
-    typer.echo(result)
-
-
-@app.command("close")
-def close_cmd():
-    """Close the current browser page.
-
-    Navigates back to a blank page. The browser itself stays running.
-    """
-    from aria.tools.browser.functions import browser_close
-
-    result = asyncio.run(browser_close(reason="CLI browser close"))
-    typer.echo(result)
-
-
-# ------------------------------------------------------------------
-# YouTube (internet lookups)
-# ------------------------------------------------------------------
 
 
 @app.command("youtube")

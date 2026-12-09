@@ -16,7 +16,6 @@ from aria.tools import tool_error_response, utc_timestamp
 from aria.tools._output import write_tool_output
 from aria.tools.constants import MAX_TIMEOUT
 from aria.tools.development.constants import RESTRICTED_BUILTINS
-from aria.tools.development.exceptions import PythonSecurityError
 
 
 def _build_response(
@@ -74,78 +73,6 @@ def _error_response(
     )
 
 
-def _validate_code(code: str | None) -> None:
-    if code is None:
-        return
-    if not isinstance(code, str):
-        raise PythonSecurityError("Code must be a string")
-    if len(code) > 10_000_000:
-        raise PythonSecurityError("Code size exceeds maximum limit (10MB)")
-
-
-def _validate_timeout_value(timeout: int | None) -> None:
-    if timeout is None:
-        return
-    if not isinstance(timeout, int):
-        raise ValueError("Timeout must be an integer")
-    if timeout <= 0:
-        raise ValueError("Timeout must be positive")
-    if timeout > MAX_TIMEOUT:
-        raise ValueError(
-            f"Timeout {timeout} exceeds maximum limit of {MAX_TIMEOUT} seconds"
-        )
-
-
-def _validate_no_traversal(value: str, label: str, exc_cls: type[Exception]) -> None:
-    if ".." in value:
-        raise exc_cls(f"Path traversal attempt detected in {label}")
-
-
-def _validate_filename(filename: str | None) -> None:
-    if filename is None:
-        return
-    if not isinstance(filename, str):
-        raise PythonSecurityError("Filename must be a string")
-    _validate_no_traversal(filename, "filename", PythonSecurityError)
-
-
-def _validate_file_path(file_path: str | None) -> None:
-    if file_path is None:
-        return
-    if not isinstance(file_path, str):
-        raise PythonSecurityError("File path must be a string")
-    if len(file_path) == 0:
-        raise PythonSecurityError("File path cannot be empty")
-    _validate_no_traversal(file_path, "file path", PythonSecurityError)
-
-
-def _validate_inputs(
-    code: str | None = None,
-    timeout: int | None = None,
-    filename: str | None = None,
-    file_path: str | None = None,
-) -> None:
-    """Comprehensive input validation for Python runner operations.
-
-    Validates code, timeout, and filename parameters to prevent
-    security vulnerabilities and invalid operations.
-
-    Args:
-        code: Python code to validate (default: None)
-        timeout: Timeout value to validate (default: None)
-        filename: Filename for error reporting (default: None)
-        file_path: File path to validate (default: None)
-
-    Raises:
-        PythonSecurityError: If validation fails due to security violations
-        ValueError: If validation fails due to invalid values
-    """
-    _validate_code(code)
-    _validate_timeout_value(timeout)
-    _validate_filename(filename)
-    _validate_file_path(file_path)
-
-
 def _create_safe_globals() -> dict[str, Any]:
     """Create restricted global namespace for safe execution.
 
@@ -155,13 +82,11 @@ def _create_safe_globals() -> dict[str, Any]:
         file I/O stay available by design — the sandbox is process
         isolation, not a capability sandbox.
     """
-    # Get standard builtins
     if isinstance(__builtins__, dict):
         builtins_dict = __builtins__
     else:
         builtins_dict = __builtins__.__dict__
 
-    # Filter out dangerous builtins
     safe_builtins = {
         name: builtin
         for name, builtin in builtins_dict.items()
@@ -177,7 +102,7 @@ def _create_safe_globals() -> dict[str, Any]:
 
 
 @contextmanager
-def _time_limit(seconds: int):
+def _time_limit(seconds: float):
     """Context manager to enforce execution timeout.
 
     Args:
@@ -197,17 +122,17 @@ def _time_limit(seconds: int):
     is_main_thread = threading.current_thread() is threading.main_thread()
 
     if is_main_thread:
-        # Use signal-based timeout in main thread
+
         def signal_handler(_signum, _frame):
             raise TimeoutError(f"Execution exceeded {seconds} second(s)")
 
         old_handler = signal.signal(signal.SIGALRM, signal_handler)
-        signal.alarm(seconds)
+        signal.setitimer(signal.ITIMER_REAL, seconds)
 
         try:
             yield
         finally:
-            signal.alarm(0)
+            signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, old_handler)
     else:
         # Use threading-based timeout in worker threads
@@ -306,19 +231,23 @@ def _capture_execution_output(
     return stdout_path, stderr_path
 
 
-def _validate_timeout(timeout: int) -> None:
-    """Validate timeout parameter.
+def _validate_timeout(timeout: int | None) -> int:
+    """Validate timeout parameter and return it narrowed to ``int``.
 
     Args:
         timeout: Timeout value to validate
 
+    Returns:
+        The validated timeout.
+
     Raises:
         ValueError: If timeout is invalid
     """
-    if timeout <= 0 or timeout > MAX_TIMEOUT:
+    if timeout is None or timeout <= 0 or timeout > MAX_TIMEOUT:
         raise ValueError(
             f"Invalid timeout: {timeout} (must be 1-{MAX_TIMEOUT} seconds)"
         )
+    return timeout
 
 
 def _read_file_safely(file_path: str) -> str:

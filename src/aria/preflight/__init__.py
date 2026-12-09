@@ -23,10 +23,10 @@ Example:
 from aria.preflight.checks_basic import (
     REQUIRED_ENV_VARS,
     _check_binaries,
+    _check_browser,
     _check_data_folder,
     _check_docling,
     _check_env_vars,
-    _check_obscura,
     _check_vision,
 )
 from aria.preflight.checks_hardware import (
@@ -59,13 +59,14 @@ def run_preflight_checks() -> PreflightResult:
         1. All required environment variables are set
         2. Data folder exists
         3. vLLM is installed
-        4. Obscura is installed
+        4. Browser is installed
         5. Docling worker is installed
-        7. Vision (image upload) state — informational, never blocks
-        8. Chat model is configured and downloaded
-        9. Embeddings model is configured and downloaded
-       10. Token limit is within context bounds
-       11. Memory requirements fit available hardware
+        6. Vision (image upload) state — informational, never blocks
+        7. Chat model is configured and downloaded
+        8. Embeddings model is configured and downloaded
+        9. Token limit is within context bounds
+       10. Memory requirements fit available hardware
+       11. KV cache memory fits VRAM or can be offloaded to RAM
        12. LLM server connectivity (informational)
        13. Knowledge database access
        14. Tool loading
@@ -78,7 +79,7 @@ def run_preflight_checks() -> PreflightResult:
     _check_env_vars(checks)
     _check_data_folder(checks)
     _check_binaries(checks)
-    _check_obscura(checks)
+    _check_browser(checks)
     _check_docling(checks)
     _check_vision(checks)
     _check_models(checks)

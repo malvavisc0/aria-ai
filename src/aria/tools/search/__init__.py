@@ -1,3 +1,5 @@
+"""Search, download, and academic source tools."""
+
 from .academic import academic_search
 from .download import download
 from .webserp import web_search

@@ -49,19 +49,11 @@ def _detect_platform(has_nvidia: bool) -> str:
     """Compute platform label, mirroring ``checks_hardware`` priority."""
     if has_nvidia:
         return "nvidia"
-    if platform.system() == "Darwin":
-        import subprocess
-
-        try:
-            arch = subprocess.check_output(
-                ["uname", "-m"], stderr=subprocess.DEVNULL
-            ).decode()
-            if arch.strip() == "arm64":
-                return "metal"
-        except Exception as exc:
-            from loguru import logger
-
-            logger.debug(f"Platform architecture probe failed: {exc}")
+    if platform.system() == "Darwin" and platform.machine().lower() in {
+        "arm64",
+        "aarch64",
+    }:
+        return "metal"
     return "cpu"
 
 

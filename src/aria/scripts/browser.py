@@ -7,7 +7,7 @@ can run with ``--stealth`` when configured.
 Example:
     ```python
     from pathlib import Path
-    from aria.scripts.obscura import download_obscura
+    from aria.scripts.browser import download_obscura
 
     # Download the pinned release to the default bin directory
     download_obscura(bin_dir=Path("bin"))
@@ -51,7 +51,7 @@ def download_obscura(bin_dir: Path, version: str | None = None) -> Path:
 
     Args:
         bin_dir: Directory to install the binary to.
-        version: Specific release tag (default: configured ``Obscura.version``).
+        version: Specific release tag (default: configured ``Browser.version``).
 
     Returns:
         Path to the installed binary.
@@ -63,9 +63,9 @@ def download_obscura(bin_dir: Path, version: str | None = None) -> Path:
     bin_dir = Path(bin_dir)
     bin_dir.mkdir(parents=True, exist_ok=True)
 
-    from aria.config.api import Obscura
+    from aria.config.api import Browser
 
-    raw_version = (version or Obscura.version).strip()
+    raw_version = (version or Browser.version).strip()
     # Named tags ("nightly") pass through; bare semver gets the "v" prefix.
     tag = f"v{raw_version}" if raw_version[:1].isdigit() else raw_version
     logger.info(f"Downloading Obscura {tag}")

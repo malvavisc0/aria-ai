@@ -344,8 +344,3 @@ async def _await_task(task: asyncio.Task, message: str) -> None:
         pass
     except Exception:
         logger.warning(message, exc_info=True)
-
-
-def wrap_memory(memory: Memory) -> BackgroundFlushMemory:
-    """Return a background-flush wrapper around *memory*."""
-    return BackgroundFlushMemory(memory)

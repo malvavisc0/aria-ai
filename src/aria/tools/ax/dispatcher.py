@@ -4,6 +4,7 @@ Replaces shell-based `ax <family> <command>` calls with direct function
 dispatch. Same structured JSON responses, zero subprocess overhead.
 """
 
+import asyncio
 import inspect
 import json
 import re
@@ -15,7 +16,6 @@ from loguru import logger
 from pydantic import BaseModel, Field, create_model
 
 from aria.tools import Reason, tool_response
-from aria.tools.ax.exceptions import AxDispatchError
 from aria.tools.ax.target_factories import (
     _academic_search,
     _browser_click,
@@ -52,10 +52,11 @@ from aria.tools.decorators import log_tool_call
 
 _FAMILY_LINES: dict[str, str] = {
     "web": (
-        "search {query, max_results?} | fetch {url} | "
+        "search {query, max_results?} | "
         "academic {query, sources?, max_results?} | "
-        "visit {url} | click {selector} | screenshot | close | youtube {url}"
+        "fetch {url} | youtube {url}"
     ),
+    "browser": "visit {url} | click {selector} | screenshot | close",
     "documents": (
         "convert {file_name} (PDF/Office to markdown) | "
         "extract {file_name} (image or scan to text) | status"
@@ -72,7 +73,7 @@ _FAMILY_LINES: dict[str, str] = {
         "run {question, max_sources?, depth?} (deep research to cited report) | "
         "schedule_* (args via help)"
     ),
-    "dev": "run {code} (sandboxed Python)",
+    "python": "run {code} (sandboxed)",
     "http": "request {method, url, headers?, body?}",
     "knowledge": "status | search {query, top_k?} | reindex",
     "mcp": "list {server?} | call {server, tool, arguments}",
@@ -80,11 +81,12 @@ _FAMILY_LINES: dict[str, str] = {
 
 _DESC_ORDER = (
     "web",
+    "browser",
     "documents",
     "memory",
     "processes",
     "research",
-    "dev",
+    "python",
     "http",
     "knowledge",
     "mcp",
@@ -241,11 +243,13 @@ _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
         "search": (_web_search, False),
         "academic": (_academic_search, False),
         "fetch": (_download, False),
+        "youtube": (_youtube, False),
+    },
+    "browser": {
         "visit": (_visit_url, False),
         "click": (_browser_click, False),
         "screenshot": (_browser_screenshot, False),
         "close": (_browser_close, False),
-        "youtube": (_youtube, False),
     },
     "memory": {
         "store": (_memory, True),
@@ -271,7 +275,7 @@ _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
     "http": {
         "request": (_http_request, False),
     },
-    "dev": {
+    "python": {
         "run": (_python, False),
     },
     "processes": {
@@ -528,7 +532,7 @@ async def _invoke_target(
     try:
         if inspect.iscoroutinefunction(fn):
             return await fn(**kwargs)
-        return fn(**kwargs)
+        return await asyncio.to_thread(fn, **kwargs)
     except TypeError as exc:
         logger.warning(f"ax dispatch: TypeError calling {family}.{command}: {exc}")
         extra: dict[str, Any] = {"recoverable": True}
@@ -544,8 +548,6 @@ async def _invoke_target(
             ),
             **extra,
         )
-    except AxDispatchError as exc:
-        return _ax_error(reason, "dispatch_error", str(exc), recoverable=False)
     except Exception as exc:
         logger.error(
             f"ax dispatch: {family}.{command} raised {type(exc).__name__}: {exc}"

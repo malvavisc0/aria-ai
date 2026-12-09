@@ -84,10 +84,10 @@ def _output_dir() -> Path:
 _inflight: set[Path] = set()
 
 
-def _unique_path(stem: str, ext: str = ".md") -> Path:
-    dest = _output_dir() / f"{stem}{ext}"
+def _unique_path(stem: str) -> Path:
+    dest = _output_dir() / f"{stem}.md"
     if dest.exists() or dest in _inflight:
-        dest = _output_dir() / f"{stem}_{uuid.uuid4().hex[:8]}{ext}"
+        dest = _output_dir() / f"{stem}_{uuid.uuid4().hex[:8]}.md"
     return dest
 
 
@@ -138,7 +138,7 @@ def _warn_if_model_uncached() -> None:
     if not Pdf.is_model_cached():
         logger.warning(
             "aria.tools.documents: Docling model is not cached; "
-            "conversion may download it. Run: uv run aria docling download"
+            "conversion may download it. Run: uv run aria documents download"
         )
 
 
@@ -165,12 +165,12 @@ def _convert_docling(
                 reason,
                 "worker_not_installed",
                 "ARIA_PDF_BACKEND=granite-docling but docling worker not "
-                "installed (run: uv run aria docling install)",
-                how_to_fix="Run: uv run aria docling install",
+                "installed (run: uv run aria documents install)",
+                how_to_fix="Run: uv run aria documents install",
             )
         logger.info(
             "aria.tools.documents: docling worker not installed; falling back to "
-            "markitdown. Install with: uv run aria docling install"
+            "markitdown. Install with: uv run aria documents install"
         )
         return _convert_markitdown(batch[0], reason)
     _warn_if_model_uncached()

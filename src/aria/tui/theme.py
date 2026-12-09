@@ -208,10 +208,6 @@ THEME_CHOICES = tuple(
     (spec.name, spec.label, spec.description) for spec in _THEME_SPECS
 ) + (("system", "System", "follow terminal"),)
 
-# The original names stay as aliases for callers and tests that use them.
-NOTEBOOK_DARK = THEMES[DEFAULT_THEME]
-NOTEBOOK_LIGHT = THEMES["aria-paper"]
-
 
 def detect_system_theme() -> str:
     """Best-effort light/dark guess from the terminal background color."""

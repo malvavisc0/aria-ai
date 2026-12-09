@@ -1,9 +1,9 @@
-"""Obscura browser lifecycle management via Playwright CDP.
+"""Browser lifecycle management via Playwright CDP.
 
-The BrowserManager follows the same pattern as LlamaCppServerManager:
-- Started during on_app_startup() if the binary is available
-- Stopped during on_app_shutdown()
-- Agents use browser tools without worrying about lifecycle
+The BrowserManager owns the browser process: it starts during
+on_app_startup() if the binary is available, stops during
+on_app_shutdown(), and agents use browser tools without worrying about
+lifecycle.
 
 Example:
     ```python
@@ -71,18 +71,18 @@ def _build_content_filepath(url: str, action: str, suffix: str = ".txt") -> Path
 
 
 class BrowserManager:
-    """Manages Obscura browser lifecycle via CDP + Playwright.
+    """Manages browser lifecycle via CDP + Playwright.
 
     Started during on_app_startup(), stopped during on_app_shutdown().
     Agents use browser tools without worrying about lifecycle.
 
-    The manager starts Obscura in serve mode, which creates a CDP
+    The manager starts the browser in serve mode, which creates a CDP
     endpoint that Playwright connects to for browser automation.
 
     Attributes:
-        _binary: Path to the Obscura binary.
-        _port: CDP port for Obscura serve.
-        _process: Subprocess running Obscura serve.
+        _binary: Path to the browser binary.
+        _port: CDP port for browser serve.
+        _process: Subprocess running browser serve.
         _playwright: Playwright instance.
         _browser: Connected Browser instance.
         _page: Current Page instance.
@@ -94,13 +94,13 @@ class BrowserManager:
         port: int = BROWSER_DEFAULT_PORT,
         *,
         stealth: bool = True,
-    ):
-        """Initialize the Obscura manager.
+    ) -> None:
+        """Initialize the browser manager.
 
         Args:
-            binary_path: Path to the Obscura binary.
-            port: CDP port for Obscura serve (default: 9222).
-            stealth: Enable Obscura's stealth mode.
+            binary_path: Path to the browser binary.
+            port: CDP port for browser serve (default: 9222).
+            stealth: Enable the browser's stealth mode.
         """
         self._binary = binary_path
         self._port = port
@@ -109,7 +109,7 @@ class BrowserManager:
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self._page: Page | None = None
-        # Serialise all page operations — Obscura serves a single page
+        # Serialise all page operations — the browser serves a single page
         # and concurrent navigations destroy each other's execution context.
         self._page_lock = asyncio.Lock()
 
@@ -118,9 +118,9 @@ class BrowserManager:
     # ------------------------------------------------------------------
 
     async def start(self) -> bool:
-        """Start Obscura serve and connect Playwright via CDP.
+        """Start browser serve and connect Playwright via CDP.
 
-        This starts the Obscura process in serve mode, waits for
+        This starts the browser process in serve mode, waits for
         the CDP endpoint to be ready, then connects Playwright.
 
         Returns:
@@ -137,7 +137,7 @@ class BrowserManager:
             ]
             if self._stealth:
                 cmd.append("--stealth")
-            logger.debug(f"Starting Obscura: {' '.join(cmd)}")
+            logger.debug(f"Starting browser: {' '.join(cmd)}")
 
             self._process = subprocess.Popen(
                 cmd,
@@ -147,7 +147,7 @@ class BrowserManager:
             )
 
             if not await self._wait_for_cdp():
-                logger.error("Obscura CDP endpoint did not become ready")
+                logger.error("Browser CDP endpoint did not become ready")
                 self._cleanup_process()
                 return False
 
@@ -155,20 +155,20 @@ class BrowserManager:
             cdp_url = f"http://127.0.0.1:{self._port}"
             self._browser = await self._playwright.chromium.connect_over_cdp(cdp_url)
 
-            # Obscura workaround: ignore SSL errors
+            # Browser workaround: ignore SSL errors
             context = await self._browser.new_context(ignore_https_errors=True)
             self._page = await context.new_page()
 
-            logger.info(f"Obscura browser started on port {self._port}")
+            logger.info(f"Browser started on port {self._port}")
             return True
 
         except Exception as e:
-            logger.error(f"Failed to start Obscura: {e}")
+            logger.error(f"Failed to start browser: {e}")
             await self.stop()
             return False
 
     async def stop(self) -> None:
-        """Close Playwright, terminate Obscura process.
+        """Close Playwright, terminate the browser process.
 
         Called from on_app_shutdown().
         """
@@ -190,10 +190,10 @@ class BrowserManager:
 
         self._cleanup_process()
         self._page = None
-        logger.info("Obscura browser stopped")
+        logger.info("Browser stopped")
 
     def _cleanup_process(self) -> None:
-        """Terminate the Obscura subprocess."""
+        """Terminate the browser subprocess."""
         if self._process:
             try:
                 self._process.terminate()
@@ -202,7 +202,7 @@ class BrowserManager:
                 self._process.kill()
                 self._process.wait()
             except Exception as e:
-                logger.warning(f"Error terminating Obscura: {e}")
+                logger.warning(f"Error terminating browser: {e}")
             finally:
                 self._process = None
 
@@ -380,7 +380,7 @@ class BrowserManager:
         """Run *fn* with page validation, serialisation, and crash recovery.
 
         All page operations are serialised through ``_page_lock`` because
-        Obscura serves a single page — concurrent navigations destroy
+        The browser serves a single page — concurrent navigations destroy
         each other's execution context.
 
         Ensures a valid page before calling *fn(page)*. If *fn* raises
@@ -404,7 +404,7 @@ class BrowserManager:
                     tool=tool,
                     reason=reason,
                     how_to_fix=(
-                        "Install Obscura with 'aria obscura download' "
+                        "Install the browser with 'aria browser download' "
                         "and restart the app."
                     ),
                 )
@@ -588,7 +588,7 @@ class BrowserManager:
     ) -> str:
         """Close the current page by navigating to about:blank.
 
-        Obscura is a single-page browser, so "closing" means
+        The browser serves a single page, so "closing" means
         navigating to a blank page. The browser stays running.
 
         Args:
@@ -618,7 +618,3 @@ class BrowserManager:
         return await self._with_recovery(
             "close_page", _do_close, tool=tool, reason=reason
         )
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------

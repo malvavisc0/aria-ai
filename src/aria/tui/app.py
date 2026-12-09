@@ -32,7 +32,7 @@ from textual.widgets import (
 )
 
 from aria import __version__
-from aria.config.services import Vllm
+from aria.config.api import Vllm
 from aria.core.attachments import process_attachments
 from aria.core.capabilities import Capability, snapshot_capabilities
 from aria.core.engine import ConversationEngine

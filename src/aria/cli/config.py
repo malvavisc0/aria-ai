@@ -206,8 +206,6 @@ def _env_file_path() -> Path:
     only as a fallback — writing anywhere else would silently configure
     nothing (or clobber an unrelated project's file).
     """
-    from aria.config.folders import Data
-
     aria_env = Data.path / ".env"
     return aria_env if aria_env.exists() else Path(".env")
 

@@ -30,7 +30,7 @@ class ToolsDatabase:
             cls._instance._initialized = False
         return cls._instance
 
-    def __init__(self, db_path: str = _DEFAULT_DB_PATH):
+    def __init__(self, db_path: str = _DEFAULT_DB_PATH) -> None:
         if getattr(self, "_initialized", False):
             return
 

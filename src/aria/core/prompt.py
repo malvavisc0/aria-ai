@@ -101,7 +101,7 @@ def _clean_memory_text(text: object, limit: int = 500) -> str:
 
 def append_memory_block(prompt: str, user_id: str, query: str) -> str:
     """Append relevant durable memories, if any match the user's message."""
-    from aria.config.services import Memory as MemoryConfig
+    from aria.config.api import Memory as MemoryConfig
 
     if not MemoryConfig.auto_inject:
         return prompt

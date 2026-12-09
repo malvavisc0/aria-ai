@@ -25,8 +25,8 @@ _SESSION_ARIA_HOME.mkdir(parents=True, exist_ok=True)
 _SESSION_WORKSPACE.mkdir(parents=True, exist_ok=True)
 
 os.environ["ARIA_HOME"] = str(_SESSION_ARIA_HOME)
-os.environ["TOOLS_DATA_FOLDER"] = str(_SESSION_WORKSPACE)
-os.environ.setdefault("SERVER_PORT", "9876")
+os.environ["ARIA_TOOLS_DATA_FOLDER"] = str(_SESSION_WORKSPACE)
+os.environ.setdefault("ARIA_SERVER_PORT", "9876")
 os.environ.setdefault("ARIA_DB_FILENAME", "aria.db")
 os.environ.setdefault("CHROMADB_PERSISTENT_PATH", "chromadb")
 os.environ.setdefault("CHAT_OPENAI_API", "http://localhost:9090/v1")
@@ -106,7 +106,7 @@ def _isolate_data_dirs(tmp_path, monkeypatch):
     aria_home = tmp_path / "aria_home"
     aria_home.mkdir()
     monkeypatch.setenv("ARIA_HOME", str(aria_home))
-    monkeypatch.setenv("TOOLS_DATA_FOLDER", str(aria_home / "workspace"))
+    monkeypatch.setenv("ARIA_TOOLS_DATA_FOLDER", str(aria_home / "workspace"))
 
     _folders = _get_cached_module("aria.config.folders")
 
@@ -126,13 +126,6 @@ def _isolate_data_dirs(tmp_path, monkeypatch):
     _tools_const = _get_cached_module("aria.tools.constants")
 
     monkeypatch.setattr(_tools_const, "BASE_DIR", workspace_dir)
-
-    # Derived directories that tools.constants creates at import time
-    for attr in ("CODE_DIR", "DOWNLOADS_DIR", "REPORTS_DIR"):
-        if hasattr(_tools_const, attr):
-            d = workspace_dir / attr.replace("_DIR", "").lower()
-            d.mkdir(exist_ok=True)
-            monkeypatch.setattr(_tools_const, attr, d)
 
     _shell_const = _get_cached_module("aria.tools.shell.constants")
 

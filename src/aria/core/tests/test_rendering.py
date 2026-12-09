@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -176,23 +175,37 @@ class TestCreateArtifacts:
         assert artifacts[0].name == "report.md"
         assert names == []
 
-    async def test_citation_ref_uses_link_text_as_name(self) -> None:
-        builder = AsyncMock(return_value=[])
-        import aria.core.render as render
+    async def test_citation_ref_uses_link_text_as_name(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from aria.core.citations import CitationContent
 
-        orig = render.fetch_citations
-        # Test-time monkeypatch: the AsyncMock's loose signature is the point.
-        render.fetch_citations = builder  # type: ignore[assignment]
-        try:
-            await create_artifacts(
-                [], [CitationRef("the guide", "https://example.com/guide")]
-            )
-            builder.assert_awaited_once_with(
-                [("the guide", "https://example.com/guide")]
-            )
-        finally:
-            # Test-time monkeypatch restore (see assignment above).
-            render.fetch_citations = orig  # type: ignore[assignment]
+        fetched: list[list[tuple[str, str]]] = []
+
+        async def fake_fetch(refs: list[tuple[str, str]]) -> list[CitationContent]:
+            fetched.append(list(refs))
+            return [
+                CitationContent(
+                    name=name,
+                    url=url,
+                    content_type="text/markdown",
+                    text="body",
+                )
+                for name, url in refs
+            ]
+
+        monkeypatch.setattr("aria.core.render.fetch_citations", fake_fetch)
+        monkeypatch.setattr("aria.core.render.Workspace.path", tmp_path)
+        artifacts, names = await create_artifacts(
+            [], [CitationRef("the guide", "https://example.com/guide")]
+        )
+
+        assert fetched == [[("the guide", "https://example.com/guide")]]
+        assert names == ["the guide"]
+        assert artifacts[0].kind == "citation"
+        assert artifacts[0].name == "the guide"
+        assert artifacts[0].path is not None
+        assert Path(artifacts[0].path).read_text(encoding="utf-8") == "body"
 
     async def test_citation_keeps_inline_url_after_redirect(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

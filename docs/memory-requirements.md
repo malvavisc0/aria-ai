@@ -169,7 +169,7 @@ Use preflight to check whether the configured models fit, or preview the
 hardware-derived settings without writing them:
 
 ```bash
-ax check preflight
+ax doctor preflight
 aria config optimize --dry-run
 ```
 

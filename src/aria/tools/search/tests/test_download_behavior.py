@@ -112,28 +112,40 @@ class TestGetFileFromURL:
 
 
 class TestIntegration:
-    """Integration tests with real HTTP requests."""
+    """Integration-style tests with a mocked HTTP transport."""
 
-    def test_real_download_example_com(self):
-        """Test real download from example.com."""
+    @patch("aria.tools.search._download_internals.httpx.Client")
+    def test_download_example_com(self, mock_client):
+        """Test download of an example.com page."""
+        _streaming_client(
+            mock_client,
+            b"<html><body>Example Domain</body></html>",
+            "text/html",
+        )
+
         result_json = download("Testing file download", "https://www.example.com")
         data = _response_data(result_json)
 
         assert data["file_path"] is not None
         assert os.path.exists(data["file_path"])
 
-        # Verify file has content
         file_size = data["metadata"]["file_size"]
         assert file_size > 0
 
-        # Verify we can read the file
         with open(data["file_path"]) as f:
             content = f.read()
             assert len(content) > 0
             assert "Example Domain" in content
 
-    def test_real_download_with_auto_format(self):
-        """Test real download with auto format detection."""
+    @patch("aria.tools.search._download_internals.httpx.Client")
+    def test_download_with_auto_format(self, mock_client):
+        """Test download with auto format detection."""
+        _streaming_client(
+            mock_client,
+            b"<html><body>Example Domain</body></html>",
+            "text/html",
+        )
+
         result_json = download(
             "Testing file download", "https://www.example.com", output="auto"
         )
@@ -193,23 +205,30 @@ class TestEdgeCases:
 
     @patch("aria.tools.search._download_internals.httpx.Client")
     def test_get_file_with_http_error(self, mock_client_class):
-        """Test handling of HTTP errors."""
+        """Test that a non-retryable HTTP status surfaces its code."""
         mock_response = Mock()
         mock_response.status_code = 404
+        mock_response.headers = {}
         error = httpx.HTTPStatusError(
             "Not found", request=Mock(), response=mock_response
         )
         mock_response.raise_for_status.side_effect = error
 
-        mock_client = Mock()
-        mock_client.get.return_value = mock_response
-        mock_client.__enter__ = Mock(return_value=mock_client)
-        mock_client.__exit__ = Mock(return_value=False)
+        stream_cm = MagicMock()
+        stream_cm.__enter__.return_value = mock_response
+        stream_cm.__exit__.return_value = False
+
+        mock_client = MagicMock()
+        mock_client.stream.return_value = stream_cm
+        mock_client.__enter__.return_value = mock_client
+        mock_client.__exit__.return_value = False
         mock_client_class.return_value = mock_client
 
         result = download("Testing file download", "https://example.com/notfound")
         payload = json.loads(result)
         assert payload["status"] == "error"
+        assert payload["data"]["error"]["code"] == "url_download_failed"
+        assert "HTTP error 404" in payload["data"]["error"]["message"]
 
     def test_get_file_with_invalid_format(self):
         """Test download with invalid output format."""
@@ -224,10 +243,10 @@ class TestEdgeCases:
     @patch("aria.tools.search._download_internals.httpx.Client")
     def test_get_file_generic_exception(self, mock_client_class):
         """Test handling of generic exceptions."""
-        mock_client = Mock()
-        mock_client.get.side_effect = Exception("Unexpected error")
-        mock_client.__enter__ = Mock(return_value=mock_client)
-        mock_client.__exit__ = Mock(return_value=False)
+        mock_client = MagicMock()
+        mock_client.stream.side_effect = Exception("Unexpected error")
+        mock_client.__enter__.return_value = mock_client
+        mock_client.__exit__.return_value = False
         mock_client_class.return_value = mock_client
 
         result = download("Testing file download", "https://example.com")

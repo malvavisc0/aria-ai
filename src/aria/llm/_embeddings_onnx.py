@@ -137,13 +137,6 @@ class FastEmbedEmbedding(BaseEmbedding):
     async def _aget_query_embedding(self, query: str) -> list[float]:
         return await asyncio.to_thread(self._get_query_embedding, query)
 
-    def warmup(self) -> None:
-        """Initialize tokenizer/ONNX kernels before the first turn."""
-        try:
-            next(self._model.embed(["Aria warmup"], batch_size=1))
-        except Exception as exc:
-            logger.warning(f"ONNX embedding warmup failed: {exc}")
-
 
 def prefetch_fastembed_model(
     model_name: str,

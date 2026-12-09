@@ -10,7 +10,6 @@ import os
 import tempfile
 import threading
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -22,15 +21,11 @@ from aria.tools.development._internals import (
     _error_response,
     _read_file_safely,
     _time_limit,
-    _validate_inputs,
     _validate_timeout,
 )
 from aria.tools.development.exceptions import (
-    PythonExecutionError,
-    PythonExecutionTimeoutError,
     PythonRunnerError,
     PythonSecurityError,
-    PythonSyntaxValidationError,
 )
 
 
@@ -67,37 +62,6 @@ class TestErrorResponse:
         assert "Security violation" in parsed["data"]["error"]["message"]
         assert parsed["data"]["error"]["recoverable"] is False
         assert "how_to_fix" in parsed["data"]["error"]
-
-    def test_error_response_syntax_error(self):
-        """Test error response for PythonSyntaxValidationError"""
-        exc = PythonSyntaxValidationError("Invalid syntax")
-        result = _error_response("test_op", "test_code", exc, "testing reason")
-        parsed = json.loads(result)
-        assert parsed["status"] == "error"
-        error_type = parsed["data"]["error"]["type"]
-        assert error_type == "PythonSyntaxValidationError"
-        # The message now contains the original exception message
-        assert "Invalid syntax" in parsed["data"]["error"]["message"]
-        assert parsed["data"]["error"]["recoverable"] is True
-
-    def test_error_response_timeout_error(self):
-        """Test error response for PythonExecutionTimeoutError"""
-        exc = PythonExecutionTimeoutError("Execution timed out")
-        result = _error_response("test_op", "test_code", exc)
-        parsed = json.loads(result)
-        assert parsed["status"] == "error"
-        assert parsed["data"]["error"]["type"] == "PythonExecutionTimeoutError"
-        # The message now contains the original exception message
-        assert "Execution timed out" in parsed["data"]["error"]["message"]
-
-    def test_error_response_execution_error(self):
-        """Test error response for PythonExecutionError"""
-        exc = PythonExecutionError("Execution failed")
-        result = _error_response("test_op", "test_code", exc)
-        parsed = json.loads(result)
-        assert parsed["status"] == "error"
-        assert parsed["data"]["error"]["type"] == "PythonExecutionError"
-        assert "Execution failed" in parsed["data"]["error"]["message"]
 
     def test_error_response_runner_error(self):
         """Test error response for PythonRunnerError"""
@@ -156,77 +120,6 @@ class TestErrorResponse:
         assert "Unexpected error" in parsed["data"]["error"]["message"]
 
 
-class TestValidateInputs:
-    """Test input validation"""
-
-    def test_validate_inputs_valid_code(self):
-        """Test validation with valid code"""
-        _validate_inputs(code="print('hello')")
-        # Should not raise
-
-    def test_validate_inputs_non_string_code(self):
-        """Test validation with non-string code"""
-        with pytest.raises(PythonSecurityError, match="Code must be a string"):
-            _validate_inputs(code=cast(str, 123))
-
-    def test_validate_inputs_large_code(self):
-        """Test validation with extremely large code"""
-        large_code = "x = 1\n" * 10_000_001  # Exceeds 10MB limit
-        with pytest.raises(
-            PythonSecurityError, match="Code size exceeds maximum limit"
-        ):
-            _validate_inputs(code=large_code)
-
-    def test_validate_inputs_non_integer_timeout(self):
-        """Test validation with non-integer timeout"""
-        with pytest.raises(ValueError, match="Timeout must be an integer"):
-            _validate_inputs(timeout=cast(int, "10"))
-
-    def test_validate_inputs_negative_timeout(self):
-        """Test validation with negative timeout"""
-        with pytest.raises(ValueError, match="Timeout must be positive"):
-            _validate_inputs(timeout=-1)
-
-    def test_validate_inputs_zero_timeout(self):
-        """Test validation with zero timeout"""
-        with pytest.raises(ValueError, match="Timeout must be positive"):
-            _validate_inputs(timeout=0)
-
-    def test_validate_inputs_timeout_exceeds_max(self):
-        """Test validation with timeout exceeding maximum"""
-        with pytest.raises(ValueError, match="exceeds maximum limit"):
-            _validate_inputs(timeout=MAX_TIMEOUT + 1)
-
-    def test_validate_inputs_non_string_filename(self):
-        """Test validation with non-string filename"""
-        with pytest.raises(PythonSecurityError, match="Filename must be a string"):
-            _validate_inputs(filename=cast(str, 123))
-
-    def test_validate_inputs_path_traversal_filename(self):
-        """Test validation with path traversal in filename"""
-        with pytest.raises(
-            PythonSecurityError, match="Path traversal attempt detected"
-        ):
-            _validate_inputs(filename="../etc/passwd")
-
-    def test_validate_inputs_non_string_file_path(self):
-        """Test validation with non-string file_path"""
-        with pytest.raises(PythonSecurityError, match="File path must be a string"):
-            _validate_inputs(file_path=cast(str, 123))
-
-    def test_validate_inputs_empty_file_path(self):
-        """Test validation with empty file_path"""
-        with pytest.raises(PythonSecurityError, match="File path cannot be empty"):
-            _validate_inputs(file_path="")
-
-    def test_validate_inputs_path_traversal_file_path(self):
-        """Test validation with path traversal in file_path"""
-        with pytest.raises(
-            PythonSecurityError, match="Path traversal attempt detected"
-        ):
-            _validate_inputs(file_path="../etc/passwd")
-
-
 class TestCreateSafeGlobals:
     """Test safe globals creation"""
 
@@ -280,8 +173,8 @@ class TestTimeLimit:
         import time
 
         with pytest.raises(TimeoutError, match="exceeded"):
-            with _time_limit(1):
-                time.sleep(2)
+            with _time_limit(0.05):
+                time.sleep(0.2)
 
     def test_time_limit_in_worker_thread(self):
         """Test timeout in worker thread"""
@@ -289,8 +182,8 @@ class TestTimeLimit:
 
         def worker():
             with pytest.raises(TimeoutError):
-                with _time_limit(1):
-                    time.sleep(2)
+                with _time_limit(0.05):
+                    time.sleep(0.2)
 
         thread = threading.Thread(target=worker)
         thread.start()
@@ -447,8 +340,3 @@ class TestEdgeCases:
         stdout_file, stderr_file = _capture_execution_output(code, safe_globals, 10)
         content = Path(stdout_file).read_text() if stdout_file else ""
         assert "3.14" in content
-
-    def test_validate_inputs_with_none_values(self):
-        """Test validation with None values (should be allowed)"""
-        _validate_inputs(code=None, timeout=None, filename=None, file_path=None)
-        # Should not raise

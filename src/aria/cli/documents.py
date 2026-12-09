@@ -1,4 +1,6 @@
-"""Docling worker management commands.
+"""Document-conversion worker management commands.
+
+Commands manage the Granite-Docling worker behind the documents tool.
 
 Commands:
     install: Build the isolated docling venv + shim.
@@ -8,9 +10,9 @@ Commands:
 
 Example:
     ```bash
-    aria docling install
-    aria docling download
-    aria docling status
+    aria documents install
+    aria documents download
+    aria documents status
     ```
 """
 
@@ -24,7 +26,10 @@ from rich.table import Table
 from aria.config.huggingface import HuggingFace
 from aria.config.pdf import Pdf
 
-app = typer.Typer(name="docling", help="Granite-Docling worker management.")
+app = typer.Typer(
+    name="documents",
+    help="Document-conversion worker management commands.",
+)
 console = Console()
 error_console = Console(stderr=True, style="bold red")
 
@@ -65,12 +70,12 @@ def download_command(
     Downloads ``ARIA_DOCLING_MODEL`` (default
     ``ibm-granite/granite-docling-258M``) to ``~/.aria/models/<name>/``
     so the first PDF conversion doesn't block on a multi-hundred-MB
-    download. Run after ``aria docling install``.
+    download. Run after ``aria documents install``.
 
     Example:
         ```bash
-        aria docling download
-        aria docling download --force
+        aria documents download
+        aria documents download --force
         ```
     """
     repo_id = Pdf.vlm_model_id
@@ -109,7 +114,7 @@ def status_command() -> None:
 
     Example:
         ```bash
-        aria docling status
+        aria documents status
         ```
     """
     from aria.config.folders import Bin
@@ -133,13 +138,13 @@ def status_command() -> None:
             "Model cached",
             "[green]✓ Yes[/green]"
             if model_cached
-            else "[dim]No (run: aria docling download)[/dim]",
+            else "[dim]No (run: aria documents download)[/dim]",
         )
         table.add_row("Venv", str(DoclingVenv.get_venv_path()))
         table.add_row("Shim", str(Bin.path / "docling"))
     else:
         table.add_row("Worker", "[red]✗ Not installed[/red]")
-        table.add_row("Install", "Run: aria docling install")
+        table.add_row("Install", "Run: aria documents install")
 
     console.print(table)
 

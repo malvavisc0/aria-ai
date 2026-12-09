@@ -3,18 +3,18 @@
 This module defines the root CLI application and registers sub-commands
 for human-facing system management of the Aria AI assistant.
 
-Agent-facing commands (web, memory, knowledge, dev, processes, check)
-are available through the ``ax`` CLI instead.
+Agent-facing commands (browser, doctor, knowledge, memory, processes,
+python, web) are available through the ``ax`` CLI instead.
 
 Sub-commands:
-    config: Configuration display (show, paths, database, api, optimize)
-    users: User management (list, add, reset, edit, delete)
-    models: Model management (download, list)
-    vllm: vLLM inference engine management (install, status, info)
-    obscura: Obscura browser binary management (download, status)
-    server: Webserver management (run, start, stop, status)
-    system: Hardware inspection and process management
-    knowledge: Knowledge hub status/reindex
+    Chat:
+        ask, chat
+    Setup & diagnostics:
+        config, init, storage, system
+    Models & services:
+        browser, documents, llm, models, server
+    Workspace & data:
+        knowledge, mcp, threads, users
 
 Example:
     ```bash
@@ -30,17 +30,17 @@ Example:
 """
 
 import typer
-from loguru import logger
 from rich.console import Console
 from rich.panel import Panel
 
 from aria.cli import (
+    browser,
     config,
+    configure_cli_logging,
     init,
     knowledge,
     mcp,
     models,
-    obscura,
     server,
     storage,
     system,
@@ -48,9 +48,11 @@ from aria.cli import (
     users,
 )
 from aria.cli import (
-    docling as docling_cli,
+    documents as documents_cli,
 )
-from aria.cli import vllm as vllm_cli
+from aria.cli import (
+    llm as llm_cli,
+)
 from aria.cli.chat import ask, chat
 
 app = typer.Typer(
@@ -58,59 +60,29 @@ app = typer.Typer(
     help=(
         "Aria — local AI assistant management CLI\n\n"
         "Human-facing commands for server, user, model, and system management.\n"
-        "Agent-facing commands (web, memory, knowledge, dev, processes, check) "
-        "are available via the ``ax`` CLI."
+        "Agent-facing commands (browser, doctor, knowledge, memory, processes, "
+        "python, web) are available via the ``ax`` CLI."
     ),
     rich_markup_mode="rich",
     add_completion=False,
 )
-app.add_typer(users.app, name="users")
-app.add_typer(vllm_cli.app, name="vllm")
-app.add_typer(docling_cli.app, name="docling")
-app.add_typer(obscura.app, name="obscura")
-app.add_typer(models.app, name="models")
-app.add_typer(config.app, name="config")
-app.add_typer(server.app, name="server")
-app.add_typer(system.app, name="system")
-app.add_typer(knowledge.app, name="knowledge")
-app.add_typer(storage.app, name="storage")
-app.add_typer(mcp.app, name="mcp")
-app.add_typer(init.app, name="init")
-app.add_typer(threads.app, name="threads")
-app.command(name="ask")(ask)
-app.command(name="chat")(chat)
+app.command(name="ask", rich_help_panel="Chat")(ask)
+app.command(name="chat", rich_help_panel="Chat")(chat)
+app.add_typer(config.app, name="config", rich_help_panel="Setup & diagnostics")
+app.add_typer(init.app, name="init", rich_help_panel="Setup & diagnostics")
+app.add_typer(storage.app, name="storage", rich_help_panel="Setup & diagnostics")
+app.add_typer(system.app, name="system", rich_help_panel="Setup & diagnostics")
+app.add_typer(browser.app, name="browser", rich_help_panel="Models & services")
+app.add_typer(documents_cli.app, name="documents", rich_help_panel="Models & services")
+app.add_typer(llm_cli.app, name="llm", rich_help_panel="Models & services")
+app.add_typer(models.app, name="models", rich_help_panel="Models & services")
+app.add_typer(server.app, name="server", rich_help_panel="Models & services")
+app.add_typer(knowledge.app, name="knowledge", rich_help_panel="Workspace & data")
+app.add_typer(mcp.app, name="mcp", rich_help_panel="Workspace & data")
+app.add_typer(threads.app, name="threads", rich_help_panel="Workspace & data")
+app.add_typer(users.app, name="users", rich_help_panel="Workspace & data")
 
 console = Console()
-
-
-def _configure_logging():
-    # Rich handles CLI output formatting; root stays WARNING so third-party
-    # libraries never pollute stdout/stderr. DEBUG=true only widens Aria's
-    # own loguru file logs, not the console.
-    import logging
-
-    logging.basicConfig(level=logging.WARNING)
-    # basicConfig is a no-op if anything added a root handler first — force it.
-    logging.getLogger().setLevel(logging.WARNING)
-
-    # Keep CLI entry points clean: Loguru logs go to files, not stdout/stderr.
-    logger.remove()
-
-    # Always silence noisy low-level loggers — never useful in CLI output.
-    for _name in (
-        "aiosqlite",
-        "asyncio",
-        "chromadb",
-        "filelock",
-        "huggingface_hub",
-        "httpcore",
-        "httpx",
-        "markdown_it",
-        "sentence_transformers",
-        "transformers",
-        "urllib3",
-    ):
-        logging.getLogger(_name).setLevel(logging.WARNING)
 
 
 def _print_banner():
@@ -131,64 +103,13 @@ def _print_banner():
     console.print()
 
 
-# Command groups for display
-COMMAND_GROUPS = [
-    {
-        "title": "Assistant",
-        "commands": [
-            ("chat", "Interactive terminal assistant"),
-            ("ask", "One-shot question or task"),
-            ("threads", "List, inspect, export, or delete threads"),
-        ],
-    },
-    {
-        "title": "Setup",
-        "commands": [
-            ("init", "Bootstrap, detect hardware, install and download"),
-            ("config", "Show settings, paths, and keys"),
-            ("users", "Manage user accounts"),
-            ("mcp", "Manage MCP servers"),
-        ],
-    },
-    {
-        "title": "Infrastructure",
-        "commands": [
-            ("models", "Download and manage models"),
-            ("vllm", "Install and manage vLLM"),
-            ("docling", "Install and manage Granite-Docling worker"),
-            ("obscura", "Download and manage Obscura browser"),
-            ("knowledge", "Index and inspect local documents"),
-            ("server", "Start or stop the API service"),
-            ("system", "Inspect hardware and GPU"),
-        ],
-    },
-]
-
-
-def _get_prog_name() -> str:
-    """Return the CLI program name based on how it was invoked."""
-    import sys
-    from pathlib import Path
-
-    return Path(sys.argv[0]).stem if sys.argv else "aria"
-
-
 @app.callback(invoke_without_command=True)
-def main(ctx: typer.Context):
+def main(ctx: typer.Context) -> None:
     """Aria - AI Assistant Management CLI.
 
     Display banner and help when called without a command.
     """
-    _configure_logging()
+    configure_cli_logging()
     if ctx.invoked_subcommand is None:
         _print_banner()
-        prog = _get_prog_name()
-
-        for group in COMMAND_GROUPS:
-            console.print(f"[bold]{group['title']}[/bold]")
-            for cmd, desc in group["commands"]:
-                padded = f"{prog} {cmd}".ljust(18)
-                console.print(f"   [cyan]{padded}[/cyan]{desc}")
-            console.print()
-
-        console.print(f"[dim]Run '{prog} <command> --help' for details.[/dim]")
+        console.print(ctx.get_help())

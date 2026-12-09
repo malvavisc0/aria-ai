@@ -37,7 +37,7 @@ class TestPathContractConsistency:
         params = sig.parameters
 
         enforce_param = params.get("enforce_base_dir")
-        if enforce_param:
-            default = enforce_param.default
-            msg = "enforce_base_dir default should be False (opt-in confinement)"
-            assert default is False, msg
+        assert enforce_param is not None, "enforce_base_dir parameter must exist"
+        default = enforce_param.default
+        msg = "enforce_base_dir default should be False (opt-in confinement)"
+        assert default is False, msg

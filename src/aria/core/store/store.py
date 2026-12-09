@@ -278,10 +278,6 @@ class ConversationStore:
             logger.warning(f"Cannot inspect '{self.db_path}' for legacy tables: {exc}")
             raise
 
-    # ------------------------------------------------------------------
-    # Users
-    # ------------------------------------------------------------------
-
     def create_user(
         self,
         identifier: str,
@@ -405,10 +401,6 @@ class ConversationStore:
             session.commit()
             return True
 
-    # ------------------------------------------------------------------
-    # Conversations
-    # ------------------------------------------------------------------
-
     def create_conversation(
         self,
         user_id: str | None,
@@ -480,14 +472,6 @@ class ConversationStore:
             session.commit()
             return True
 
-    def touch_conversation(self, conversation_id: str) -> None:
-        """Bump a conversation's ``updated_at`` to now; no-op when absent."""
-        with Session(self.engine) as session:
-            conv = session.get(Conversation, conversation_id)
-            if conv is not None:
-                conv.updated_at = _utcnow()
-                session.commit()
-
     def delete_conversation(self, conversation_id: str) -> bool:
         """Delete a conversation; its messages cascade with it.
 
@@ -501,10 +485,6 @@ class ConversationStore:
             session.delete(conv)
             session.commit()
             return True
-
-    # ------------------------------------------------------------------
-    # Messages
-    # ------------------------------------------------------------------
 
     def append_message(
         self,
@@ -576,12 +556,6 @@ class ConversationStore:
             session.commit()
             return True
 
-    def get_message(self, message_id: str) -> MessageRecord | None:
-        """Return the message with *message_id*, or ``None``."""
-        with Session(self.engine) as session:
-            msg = session.get(Message, message_id)
-            return _message_record(msg) if msg else None
-
     def get_messages(self, conversation_id: str) -> list[MessageRecord]:
         """Return a conversation's messages, oldest first."""
         with Session(self.engine) as session:
@@ -627,10 +601,6 @@ class ConversationStore:
                     conversation.updated_at = _utcnow()
             session.commit()
             return len(messages)
-
-    # ------------------------------------------------------------------
-    # Tool runs and artifacts
-    # ------------------------------------------------------------------
 
     def add_tool_run(
         self,
@@ -745,18 +715,6 @@ class ConversationStore:
                 select(Artifact.path).where(Artifact.path.is_not(None))
             ).all()
             return {path for path in paths if path}
-
-    # ------------------------------------------------------------------
-    # Maintenance
-    # ------------------------------------------------------------------
-
-    def delete_conversation_data(self, conversation_id: str) -> None:
-        """Delete a conversation and its messages/tool runs/artifacts."""
-        with Session(self.engine) as session:
-            conv = session.get(Conversation, conversation_id)
-            if conv is not None:
-                session.delete(conv)
-                session.commit()
 
     def dispose(self) -> None:
         """Dispose the SQLAlchemy engine and release its connections.

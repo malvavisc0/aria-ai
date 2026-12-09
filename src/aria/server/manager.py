@@ -125,7 +125,7 @@ class ServerManager:
             return f"{phase} startup failed: {error}"
         return content
 
-    def __init__(self, host: str | None = None, port: int | None = None):
+    def __init__(self, host: str | None = None, port: int | None = None) -> None:
         """Initialize the ServerManager.
 
         Args:

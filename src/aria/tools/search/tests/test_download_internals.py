@@ -135,7 +135,7 @@ class TestUtilityFunctions:
     def test_get_file_extension_from_content_type(self):
         """Test file extension extraction from content type."""
         ext = _get_file_extension("https://example.com/file", "application/pdf")
-        assert ext in [".pdf", ".bin"]
+        assert ext == ".pdf"
 
     def test_clean_text(self):
         """Test text cleaning."""

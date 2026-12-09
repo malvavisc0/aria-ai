@@ -394,13 +394,15 @@ class TestBackgroundFlushMemory:
         wrapper = BackgroundFlushMemory(inner)
 
         await wrapper.aput(_msg(MessageRole.USER, "a"))
+        first_task = wrapper._current
+        assert first_task is not None
         await wrapper.aput(_msg(MessageRole.USER, "b"))
         await wrapper.aput(_msg(MessageRole.USER, "c"))
 
-        assert wrapper._current is not None
-        wrapper._current.cancel()
+        assert wrapper._current is first_task
+        first_task.cancel()
         try:
-            await wrapper._current
+            await first_task
         except BaseException:
             pass
 

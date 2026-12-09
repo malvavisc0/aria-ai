@@ -115,7 +115,7 @@ def test_relevant_memories_tokenizes_prompt(monkeypatch):
 
 
 def test_append_memory_block_injects_relevant_facts(monkeypatch):
-    from aria.config.services import Memory as MemoryConfig
+    from aria.config.api import Memory as MemoryConfig
     from aria.core import prompt as prompt_mod
 
     monkeypatch.setattr(MemoryConfig, "auto_inject", True)

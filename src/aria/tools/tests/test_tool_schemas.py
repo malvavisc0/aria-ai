@@ -15,25 +15,25 @@ import pytest
 
 from aria.tools.registry import ALL_CATEGORIES, get_tools
 
-# Categories that require an LLM API key or external services and
-# may fail to load in CI.  We still want to test the tools that DO
-# load, so we skip categories that fail and test everything else.
-_SKIP_LOAD: set[str] = set()
 
-
-def _load_tools_safely() -> list:
-    """Load tools from all categories, skipping ones that fail to import."""
+def _load_tools() -> list:
+    """Load tools from every category; import errors fail collection."""
     tools = []
     for cat in ALL_CATEGORIES:
-        try:
-            tools.extend(get_tools([cat]))
-        except Exception:
-            _SKIP_LOAD.add(cat)
+        tools.extend(get_tools([cat]))
     return tools
 
 
-TOOLS = _load_tools_safely()
+TOOLS = _load_tools()
 TOOL_MAP = {t.metadata.name: t for t in TOOLS}
+
+
+class TestAllCategoriesLoad:
+    """Every registry category must produce at least one tool."""
+
+    @pytest.mark.parametrize("category", ALL_CATEGORIES)
+    def test_category_loads_tools(self, category: str):
+        assert get_tools([category]), f"{category} loaded no tools"
 
 
 class TestAllToolSchemasHaveDescriptions:
@@ -94,12 +94,13 @@ class TestAriaAgentToolSchemas:
         assert "enum" in props["family"], props["family"]
         assert set(props["family"]["enum"]) >= {
             "web",
+            "browser",
             "documents",
             "memory",
             "processes",
             "research",
             "http",
-            "dev",
+            "python",
             "help",
         }
 

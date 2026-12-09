@@ -116,12 +116,6 @@ _EXCLUDED_PATTERNS: set[str] = {
     "*.ps1",
 }
 
-# Binaries that require external dependencies to be useful.
-# If the dependency is not found on PATH, the binary is excluded.
-_DEPENDENCY_CHECKS: dict[str, list[str]] = {
-    "tiny-agents": ["npx"],
-}
-
 # Category groupings for display.
 _CATEGORIES: dict[str, list[str]] = {
     "AI": [
@@ -237,9 +231,7 @@ def _scan_venv_binaries(
             continue
         if not entry.is_file() or not os.access(entry, os.X_OK):
             continue
-        if name in _DEPENDENCY_CHECKS and not all(
-            shutil.which(d) for d in _DEPENDENCY_CHECKS[name]
-        ):
+        if name == "tiny-agents" and not shutil.which("npx"):
             continue
         if filter_term and filter_term.lower() not in name.lower():
             continue
@@ -342,7 +334,6 @@ def get_venv_extras(
 
 
 def get_venv_extras_json(
-    reason: str = "",
     excluded: set[str] | None = None,
     filter_term: str | None = None,
 ) -> dict:

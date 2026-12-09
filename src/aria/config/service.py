@@ -20,11 +20,16 @@ class _ServerMeta(type):
 
     @property
     def host(cls) -> str:
-        return get_optional_env("SERVER_HOST", "localhost")
+        return get_optional_env(
+            "ARIA_SERVER_HOST", get_optional_env("SERVER_HOST", "localhost")
+        )
 
     @property
     def port(cls) -> int:
-        return int(get_required_env("SERVER_PORT"))
+        value = get_optional_env("ARIA_SERVER_PORT", "")
+        if not value:
+            value = get_required_env("SERVER_PORT")
+        return int(value)
 
 
 class Server(metaclass=_ServerMeta):

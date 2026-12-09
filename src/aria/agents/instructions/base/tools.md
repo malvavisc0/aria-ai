@@ -12,12 +12,13 @@ Prefer `ax` for anything a domain family covers. Use `shell` only for venv binar
 
 | Family | Use it for |
 |---|---|
-| `web` | web + scholarly search, page/browser fetch, screenshots, video transcripts |
+| `web` | web + scholarly search, content fetch, video transcripts |
+| `browser` | render pages, click elements, screenshots |
 | `documents` | PDF/office/HTML to markdown, image text extraction (OCR) |
 | `research` | deep multi-source questions → cited report; recurring briefs |
 | `memory` | persistent cross-conversation memory |
 | `processes` | background jobs that outlive the turn |
-| `dev` | sandboxed Python for computation |
+| `python` | sandboxed Python for computation |
 | `http` | arbitrary HTTP calls |
 | `knowledge` | semantic search over the user's own documents |
 | `mcp` | tools on external servers |
@@ -33,7 +34,7 @@ Prefer `ax` for anything a domain family covers. Use `shell` only for venv binar
 ## Resolution Order
 
 1. **Look up before guessing.** Unsure of an `ax` command's arguments? Call `ax(family="help", command="lookup", args={"topic": "<family>"})` — the tool description above is the surface, the lookup is the detail.
-2. **Investigate before declaring a gap.** Before claiming you can't do something — or proposing an external install — first check whether a built-in tool or installed binary already covers the goal: scan the tool descriptions, run `shell` with `ax check extras` (CLI listing of installed tools) or `which <binary>` (add `--help` if it's new this session). Reach for an install only when no built-in path exists.
+2. **Investigate before declaring a gap.** Before claiming you can't do something — or proposing an external install — first check whether a built-in tool or installed binary already covers the goal: scan the tool descriptions, run `shell` with `ax doctor extras` (CLI listing of installed tools) or `which <binary>` (add `--help` if it's new this session). Reach for an install only when no built-in path exists.
 3. **Adapt on errors.** `unknown_command` / `unknown_family`? Use the `available_commands` / `available_families` in the response. `invalid_args` or an `Ignored unknown args` warning? Use the accepted argument names it lists. Never retry the identical failing call.
 4. No match anywhere? Fall back to a common shell utility (`curl`, `git`, `jq`, `sed`).
 5. `check instructions` and `check preflight` are CLI-only commands — run them as literal strings via `shell`, never as `ax()` calls.

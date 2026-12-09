@@ -7,14 +7,11 @@ including blocked command detection and working directory validation.
 import re
 from pathlib import Path
 
-from aria.tools.shell.constants import BASE_DIR, BLOCKED_COMMANDS
+from aria.tools.shell.constants import BASE_DIR, BLOCKED_COMMANDS, MAX_LINE_LENGTH
 from aria.tools.shell.exceptions import (
     CommandBlockedError,
     WorkingDirectoryError,
 )
-
-# Shell operators that separate pipeline/command segments
-_SHELL_OPERATORS = re.compile(r"\s*(?:\|{1,2}|&&|;)\s*")
 
 # Everything a token can be wrapped in when it names a command inside a
 # larger shell string: newlines, backgrounding, substitution, quoting.
@@ -39,29 +36,6 @@ def _extract_command_name(command: str) -> str:
         if "=" not in part:
             return part
     return ""
-
-
-def _extract_all_command_names(command: str) -> list[str]:
-    """Extract command names from all segments of a shell pipeline.
-
-    Splits on shell operators (|, ||, &&, ;) and extracts the first
-    token of each segment, skipping env var assignments.
-
-    Args:
-        command: The full command string (may contain pipes/chains).
-
-    Returns:
-        List of command names found in each segment.
-    """
-    segments = _SHELL_OPERATORS.split(command)
-    names = []
-    for segment in segments:
-        parts = segment.strip().split()
-        for part in parts:
-            if "=" not in part:
-                names.append(part)
-                break
-    return names
 
 
 def _candidate_command_names(command: str) -> set[str]:
@@ -114,7 +88,7 @@ def _validate_command(command: str) -> None:
     if not command or not command.strip():
         raise ValueError("Command cannot be empty")
 
-    if len(command) > 10000:
+    if len(command) > MAX_LINE_LENGTH:
         raise ValueError("Command too long")
 
     if _is_blocked_command(command):

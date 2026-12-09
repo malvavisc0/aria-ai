@@ -1,9 +1,26 @@
 """Tests for VllmServerManager in server/vllm.py."""
 
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import pytest
 
 from aria.server.vllm import VllmServerManager
+
+
+class TestFindOrphanPids:
+    """Tests for VllmServerManager._find_orphan_pids()."""
+
+    def test_keeps_group_of_dead_leader(self):
+        """A surviving child of a dead leader must still yield its PGID."""
+        with (
+            patch(
+                "aria.server.vllm.subprocess.run",
+                return_value=Mock(returncode=0, stdout="4242\n"),
+            ),
+            patch("aria.server.vllm.os.getpgid", return_value=4000),
+        ):
+            assert VllmServerManager._find_orphan_pids() == [4000]
 
 
 class TestBuildVllmCmd:
@@ -38,18 +55,6 @@ class TestBuildVllmCmd:
         assert "9090" in cmd
         assert "--api-key" in cmd
         assert "sk-aria" in cmd
-
-    def test_embed_task_flag(self):
-        """Embeddings server should use --runner pooling --convert embed."""
-        cmd = self.manager._build_vllm_cmd(
-            model_path="BAAI/bge-m3",
-            port=9092,
-            task="embed",
-        )
-        assert "--runner" in cmd
-        assert "pooling" in cmd
-        assert "--convert" in cmd
-        assert "embed" in cmd
 
     def test_quantization_flag(self):
         """GPTQ quantization should auto-upgrade to gptq_marlin."""
@@ -110,16 +115,6 @@ class TestBuildVllmCmd:
             tensor_parallel_size=1,
         )
         assert "--tensor-parallel-size" not in cmd
-
-    def test_chat_template_not_added_for_embed(self):
-        """Chat template should NOT be added for embedding task."""
-        cmd = self.manager._build_vllm_cmd(
-            model_path="BAAI/bge-m3",
-            port=9092,
-            task="embed",
-            chat_template_file="/path/to/template.jinja",
-        )
-        assert "--chat-template" not in cmd
 
 
 class TestKvCacheOffload:
@@ -317,16 +312,15 @@ class TestStopAll:
         """start_all(force_restart=True) should stop existing first."""
         self.manager._pids = {"chat": 1234}
 
-        with patch.object(self.manager, "stop_all") as mock_stop:
-            # start_all will call stop_all (force_restart), then try to
-            # actually start vLLM which fails, triggering another stop_all.
-            # We just verify stop_all was called (at least once).
-            try:
+        with (
+            patch.object(self.manager, "stop_all") as mock_stop,
+            patch("aria.config.api.Vllm.remote", False),
+            patch("aria.scripts.vllm.is_vllm_installed", return_value=False),
+        ):
+            with pytest.raises(RuntimeError, match="vLLM is not installed"):
                 self.manager.start_all(force_restart=True)
-            except Exception:
-                pass
 
-        assert mock_stop.call_count >= 1
+        mock_stop.assert_called_once_with()
 
 
 class TestPreflightPortCheck:

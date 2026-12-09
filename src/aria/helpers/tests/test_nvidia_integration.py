@@ -3,7 +3,7 @@
 These tests are designed to run on systems with NVIDIA GPUs and nvidia-smi installed.
 They will be skipped if nvidia-smi is not available.
 
-Run with: uv run pytest src/aria/tests/test_nvidia_integration.py -v
+Run with: uv run pytest src/aria/helpers/tests/test_nvidia_integration.py -v
 """
 
 import pytest

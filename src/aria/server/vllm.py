@@ -67,7 +67,7 @@ class VllmServerManager(_VllmCommandMixin):
     def __init__(
         self,
         host: str = "0.0.0.0",
-    ):
+    ) -> None:
         self._host = host
         self._pids: dict[str, int] = self._load_valid_pids()
 
@@ -94,36 +94,35 @@ class VllmServerManager(_VllmCommandMixin):
         """Scan for running vLLM processes not tracked by the PID file.
 
         Uses ``pgrep`` to find processes matching the vLLM entrypoint
-        command pattern. Returns only the group-leader PIDs (lowest PID
-        per process group) so that ``stop_process_group`` can kill the
-        entire tree.
+        command pattern. Returns the distinct process-group IDs owning
+        those processes so that ``stop_process_group`` can kill the entire
+        tree, including groups whose leader already exited.
 
         Returns:
-            Sorted list of vLLM group-leader PIDs found on the system.
+            Sorted list of vLLM process-group IDs found on the system.
         """
         try:
             result = subprocess.run(
                 ["pgrep", "-f", "vllm.entrypoints.openai.api_server"],
                 capture_output=True,
                 text=True,
+                timeout=5,
             )
             if result.returncode != 0 or not result.stdout.strip():
                 return []
-        except (FileNotFoundError, OSError):
+        except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
             return []
 
         pids = [int(p) for p in result.stdout.strip().split("\n") if p.strip()]
         if not pids:
             return []
 
-        # Determine group leaders: for each PID get its PGID, keep only
-        # those where PID == PGID (i.e. group leaders started with
-        # start_new_session=True).
+        # Keep the PGID even when its leader is gone: surviving children
+        # still belong to that group and killpg reaches them.
         leaders: set[int] = set()
         for pid in pids:
             try:
-                pgid = os.getpgid(pid)
-                leaders.add(pgid)
+                leaders.add(os.getpgid(pid))
             except (OSError, ProcessLookupError):
                 # Process vanished between pgrep and getpgid
                 continue
@@ -269,7 +268,7 @@ class VllmServerManager(_VllmCommandMixin):
         from aria.scripts.vllm import is_vllm_installed
 
         if not VllmConfig.remote and not is_vllm_installed():
-            raise RuntimeError("vLLM is not installed. Run: aria vllm install")
+            raise RuntimeError("vLLM is not installed. Run: aria llm install")
 
         # Preflight runs before any GPU-memory/context-size computation so a
         # surviving orphan (holding VRAM + the port) doesn't silently produce

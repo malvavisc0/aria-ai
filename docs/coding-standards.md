@@ -212,6 +212,7 @@ removed. The remaining deliberate exceptions are small:
 | `aria/config/folders.py::Storage` | Tool file storage | Keep while tools write there |
 | Untyped helpers in older CLI/config modules | Baseline debt | Do not add new ones; new packages are fully typed |
 | Existing `# noqa` / `# type: ignore` | Each has a reason | Keep the reason when touching |
+| `src/aria/tools/process/tests` spawns real subprocesses with short sleeps | Integration-style tests of the process manager | Keep sleeps short; do not copy the pattern elsewhere |
 
 The `aria/db/` package is gone: password hashing moved to
 `aria/core/store/auth.py` next to the store models, per the retirement plan.

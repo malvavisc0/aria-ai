@@ -293,6 +293,18 @@ class TestSecureResolveDir:
             with pytest.raises(FileSecurityError, match="Path traversal"):
                 _secure_resolve_dir(str(outside_dir), enforce_base_dir=True)
 
+    def test_rejects_sibling_with_shared_prefix(self):
+        """A sibling dir whose name extends BASE_DIR must not pass confinement."""
+        from aria.tools.constants import BASE_DIR
+
+        sibling = BASE_DIR.parent / f"{BASE_DIR.name}-sibling"
+        sibling.mkdir(exist_ok=True)
+        try:
+            with pytest.raises(FileSecurityError, match="Path traversal"):
+                _secure_resolve_dir(str(sibling), enforce_base_dir=True)
+        finally:
+            sibling.rmdir()
+
     def test_resolve_dir_symlink(self):
         """Test that symlinked directories are blocked."""
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -10,7 +10,7 @@ import asyncio
 import json
 import sys
 from collections.abc import Coroutine
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict
 from typing import Any
 
 import typer
@@ -55,19 +55,10 @@ def _startup_progress(message: str) -> None:
         status_console.print(f"  {message}", style="dim", highlight=False, markup=False)
 
 
-def _event_dict(event: TurnEvent) -> dict[str, Any]:
-    data: dict[str, Any]
-    if is_dataclass(event):
-        data = asdict(event)
-    else:
-        data = {}
-    data["event"] = type(event).__name__
-    return data
-
-
 def _emit_json(event: TurnEvent) -> None:
     """Write one NDJSON line to stdout — machine output, so plain print."""
-    print(json.dumps(_event_dict(event), default=str), flush=True)
+    data = {**asdict(event), "event": type(event).__name__}
+    print(json.dumps(data, default=str), flush=True)
 
 
 class _Renderer:
@@ -177,10 +168,6 @@ class _Renderer:
                 )
 
 
-def _resolve_user(store: ConversationStore, user_id: str) -> UserRecord:
-    return store.get_or_create_user(user_id)
-
-
 def _resolve_conversation(
     store: ConversationStore,
     user: UserRecord,
@@ -256,7 +243,7 @@ def ask(
         store = get_state().store
         assert store is not None
         engine = ConversationEngine(store)
-        user_record = await asyncio.to_thread(_resolve_user, store, user)
+        user_record = await asyncio.to_thread(store.get_or_create_user, user)
         conversation = await asyncio.to_thread(
             _resolve_conversation,
             store,
@@ -350,7 +337,7 @@ async def _chat_loop(
     store = get_state().store
     assert store is not None
     engine = ConversationEngine(store)
-    user = await asyncio.to_thread(_resolve_user, store, user_id)
+    user = await asyncio.to_thread(store.get_or_create_user, user_id)
     conversation = await asyncio.to_thread(
         _resolve_conversation,
         store,
@@ -527,7 +514,7 @@ async def _tui_loop(
     store = get_state().store
     assert store is not None
     engine = ConversationEngine(store)
-    user = await asyncio.to_thread(_resolve_user, store, user_id)
+    user = await asyncio.to_thread(store.get_or_create_user, user_id)
     conversation = await asyncio.to_thread(
         _resolve_conversation,
         store,

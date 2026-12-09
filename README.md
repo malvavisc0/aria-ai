@@ -21,7 +21,7 @@
 
 | | Feature | Description |
 |:--|:--------|:------------|
-| 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 9 domain families (37 commands) |
+| 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 10 domain families (37 commands) |
 | 🖥️ | **Terminal-first** | Textual TUI, plain REPL, one-shot CLI, and headless API |
 | 🤖 | **Local LLM Support** | Run models locally with vLLM (GPU-accelerated inference with GPTQ/AWQ quantization) |
 | 🌐 | **Browser Automation** | Obscura self-contained headless browser with CDP/Playwright, rendering, and screenshots |
@@ -121,21 +121,22 @@ Aria registers a small set of named tools and route everything else through a si
 | 📁 Files | `read_file`, `write_file`, `edit_file`, `search_files` |
 | 🔀 `ax` | The dispatcher above — routes to the domain families below |
 
-**`ax` domain families** — 9 families, 37 commands (call `ax help` in-app to list them live):
+**`ax` domain families** — 10 families, 37 commands (call `ax help` in-app to list them live):
 
 | Family | Commands |
 |:-------|:---------|
-| `web` | search, academic, fetch, visit, click, screenshot, close, youtube |
+| `web` | search, academic, fetch, youtube |
+| `browser` | visit, click, screenshot, close |
 | `memory` | store, recall, search, list, update, delete |
 | `knowledge` | status, search, reindex |
 | `research` | run, schedule_add, schedule_list, schedule_remove, schedule_pause, schedule_resume |
 | `http` | request |
-| `dev` | run |
+| `python` | run |
 | `processes` | start, stop, status, logs, list, restart, signal |
 | `documents` | convert, extract, status |
 | `mcp` | list, call |
 
-Domain tools are also available as CLI commands via `ax` (e.g., `ax web search`, `ax memory store`, `ax dev run`).
+Domain tools are also available as CLI commands via `ax` (e.g., `ax web search`, `ax browser visit`, `ax memory store`, `ax python run`).
 
 For the full inventory with parameter reference, see [`docs/tools-inventory.md`](docs/tools-inventory.md).
 
@@ -181,7 +182,7 @@ Then start chatting:
 ```bash
 aria chat            # Textual TUI
 aria ask "..."       # One-shot
-ax check preflight   # Verify installation
+ax doctor preflight   # Verify installation
 ```
 
 ---
@@ -192,8 +193,8 @@ Aria ships with two CLI entry points:
 
 | CLI | Purpose | Commands |
 |:----|:--------|:---------|
-| `aria` | Assistant + management | Chat, ask, threads, server, users, models, vLLM, config, system, Obscura |
-| `ax` | Agent Experience CLI | Web, memory, knowledge, dev, processes, check |
+| `aria` | Assistant + management | Ask, browser, chat, config, documents, init, knowledge, llm, mcp, models, server, storage, system, threads, users |
+| `ax` | Agent Experience CLI | Browser, check, knowledge, memory, processes, python, web |
 
 ### `aria` — Management CLI
 
@@ -218,20 +219,20 @@ aria server stop      # Stop the service
 aria server status    # Check status
 
 # Inference engine
-aria vllm install         # Build isolated vLLM venv + install pinned wheel
-aria vllm install --version 0.34.0  # Install a specific pinned release
-aria vllm update          # Recreate the isolated venv at the latest PyPI release
-aria vllm status          # Check installation status, version, and venv path
-aria vllm info            # Show vLLM configuration details
-aria vllm start           # Start the vLLM server
-aria vllm stop            # Stop the vLLM server
-aria vllm restart         # Restart only the vLLM server (no API side effects)
-aria vllm uninstall       # Remove the isolated vLLM venv
-aria vllm uninstall --legacy  # Remove a pre-detach vLLM from Aria's own .venv
+aria llm install         # Build isolated vLLM venv + install pinned wheel
+aria llm install --version 0.34.0  # Install a specific pinned release
+aria llm update          # Recreate the isolated venv at the latest PyPI release
+aria llm status          # Check installation status, version, and venv path
+aria llm info            # Show vLLM configuration details
+aria llm start           # Start the vLLM server
+aria llm stop            # Stop the vLLM server
+aria llm restart         # Restart only the vLLM server (no API side effects)
+aria llm uninstall       # Remove the isolated vLLM venv
+aria llm uninstall --legacy  # Remove a pre-detach vLLM from Aria's own .venv
 
 # Browser
-aria obscura download     # Download the Obscura headless browser
-aria obscura status       # Check Obscura installation
+aria browser download     # Download the Obscura headless browser
+aria browser status       # Check Obscura installation
 
 # Model management
 aria models download      # Download a model from Hugging Face
@@ -273,6 +274,12 @@ ax web search "query"         # Web search
 ax web academic "query"       # arXiv / PubMed / Semantic Scholar
 ax web fetch "url"            # Fetch URL content
 
+# Browser
+ax browser visit "url"        # Open a page (stays open for click)
+ax browser click "selector"   # Click an element
+ax browser screenshot         # Capture the page as PNG
+ax browser close              # Close the page
+
 # Deep research
 ax research run "question"    # Plan, search, verify quotes, write a cited report
 ax research schedule_add "Daily AI" "What changed in AI?" 1440
@@ -290,12 +297,12 @@ aria knowledge reindex        # Index new/changed documents
 aria knowledge reindex --force
 # Reranking is enabled by default and runs in-process (ARIA_KNOWLEDGE_RERANK_ENABLED)
 
-# Development
-ax dev run "code"             # Execute Python code
+# Python
+ax python run "code"          # Execute Python code
 
 # Processes & checks
 ax processes list             # List background processes
-ax check preflight            # Verify installation
+ax doctor preflight            # Verify installation
 ```
 
 ---
@@ -434,10 +441,10 @@ ARIA_VLLM_GPU_MEMORY_UTILIZATION =
 > vLLM is now an **external tool** installed into an isolated venv at
 > `~/.aria/venvs/vllm` (Aria's own dependency tree no longer imports it).
 > A vLLM copy left in Aria's `.venv` from before the detach is ignored at
-> runtime. `aria vllm status` prints a one-line notice when it detects
+> runtime. `aria llm status` prints a one-line notice when it detects
 > this; reclaim the multi-GB CUDA/torch stack with
-> `aria vllm uninstall --legacy`, then install the isolated copy with
-> `aria vllm install`.
+> `aria llm uninstall --legacy`, then install the isolated copy with
+> `aria llm install`.
 
 > **Reclaiming unused CUDA wheels from Aria's `.venv` (CPU-torch pin)**
 > Aria's venv now installs CPU-only torch — embeddings run on CPU by default

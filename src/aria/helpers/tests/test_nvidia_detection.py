@@ -274,13 +274,12 @@ class TestIntegration:
                 Mock(returncode=0, stdout=MOCK_VRAM_TOTAL_DUAL),  # total vram
             ]
 
-            # Check if nvidia-smi is available first
-            if check_nvidia_smi_available():
-                gpu_count = detect_gpu_count()
-                total_vram = get_total_vram_mb()
+            assert check_nvidia_smi_available() is True
+            gpu_count = detect_gpu_count()
+            total_vram = get_total_vram_mb()
 
-                assert gpu_count == 2
-                assert total_vram == 49152
+            assert gpu_count == 2
+            assert total_vram == 49152
 
     def test_graceful_degradation_when_unavailable(self):
         """Test that all functions degrade gracefully when nvidia-smi is unavailable."""

@@ -34,39 +34,29 @@ def _check_models(checks: list[CheckResult]) -> None:
 
     if VllmConfig.remote:
         model_checks = [
-            ("embeddings", Embeddings.model_path, True),
+            ("embeddings", Embeddings.model_path),
         ]
     else:
         model_checks = [
-            ("chat", Chat.model_path, True),  # required
-            ("embeddings", Embeddings.model_path, True),  # required
+            ("chat", Chat.model_path),
+            ("embeddings", Embeddings.model_path),
         ]
 
-    for alias, model_path, required in model_checks:
+    for alias, model_path in model_checks:
         display_name = f"{alias} model"
         if not model_path:
-            if required:
-                checks.append(
-                    CheckResult(
-                        name=display_name,
-                        passed=False,
-                        category="models",
-                        error="not configured (env var not set)",
-                        hint=(
-                            "Set the corresponding env var in your .env file "
-                            f"(e.g. {alias.upper()}_MODEL_PATH)"
-                        ),
-                    )
+            checks.append(
+                CheckResult(
+                    name=display_name,
+                    passed=False,
+                    category="models",
+                    error="not configured (env var not set)",
+                    hint=(
+                        "Set the corresponding env var in your .env file "
+                        f"(e.g. {alias.upper()}_MODEL_PATH)"
+                    ),
                 )
-            else:
-                checks.append(
-                    CheckResult(
-                        name=display_name,
-                        passed=True,
-                        category="models",
-                        details="not configured (optional)",
-                    )
-                )
+            )
             continue
 
         if _check_model_exists(model_path):

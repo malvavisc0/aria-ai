@@ -119,34 +119,45 @@ def _check_binaries(checks: list[CheckResult]) -> None:
                 passed=False,
                 category="binaries",
                 error="vLLM is not installed",
-                hint="Run: aria init  (or aria vllm install)",
+                hint="Run: aria init  (or aria llm install)",
             )
         )
 
 
-def _legacy_lightpanda_note() -> str:
-    """Return a migration note when Lightpanda-era artifacts are present."""
+def _legacy_env_note() -> str:
+    """Return a migration note when legacy artifacts or env names are present."""
     from aria.config.folders import Bin
 
     actions = []
     if (Bin.path / "lightpanda").exists():
         actions.append(f"remove {Bin.path / 'lightpanda'}")
     if os.getenv("LIGHTPANDA_VERSION") or os.getenv("LIGHTPANDA_PORT"):
-        actions.append("rename LIGHTPANDA_* env vars to OBSCURA_*")
+        actions.append("rename LIGHTPANDA_* env vars to ARIA_BROWSER_*")
+    if any(
+        os.getenv(name)
+        for name in ("OBSCURA_VERSION", "OBSCURA_PORT", "OBSCURA_STEALTH")
+    ):
+        actions.append("rename OBSCURA_* env vars to ARIA_BROWSER_*")
+    if os.getenv("SERVER_HOST") or os.getenv("SERVER_PORT"):
+        actions.append(
+            "rename SERVER_HOST/SERVER_PORT to ARIA_SERVER_HOST/ARIA_SERVER_PORT"
+        )
+    if os.getenv("TOOLS_DATA_FOLDER"):
+        actions.append("rename TOOLS_DATA_FOLDER to ARIA_TOOLS_DATA_FOLDER")
     if not actions:
         return ""
-    return " Legacy Lightpanda install detected — " + " and ".join(actions) + "."
+    return " Legacy install detected — " + " and ".join(actions) + "."
 
 
-def _check_obscura(checks: list[CheckResult]) -> None:
-    """Check that Obscura is installed."""
-    from aria.config.api import Obscura
+def _check_browser(checks: list[CheckResult]) -> None:
+    """Check that the browser binary is installed."""
+    from aria.config.api import Browser
 
-    if Obscura.is_available():
-        binary = Obscura.get_binary_path()
+    if Browser.is_available():
+        binary = Browser.get_binary_path()
         checks.append(
             CheckResult(
-                name="obscura",
+                name="browser",
                 passed=True,
                 category="binaries",
                 details=f"Found at {binary}",
@@ -155,12 +166,11 @@ def _check_obscura(checks: list[CheckResult]) -> None:
     else:
         checks.append(
             CheckResult(
-                name="obscura",
+                name="browser",
                 passed=False,
                 category="binaries",
-                error="Obscura is not installed",
-                hint="Run: aria init  (or aria obscura download)"
-                + _legacy_lightpanda_note(),
+                error="Browser is not installed",
+                hint="Run: aria init  (or aria browser download)" + _legacy_env_note(),
             )
         )
 
@@ -168,11 +178,12 @@ def _check_obscura(checks: list[CheckResult]) -> None:
 def _check_docling(checks: list[CheckResult]) -> None:
     """Report the docling worker state.
 
-    The Granite-Docling worker is required: the documents tool and the
-    knowledge hub both need it for PDF conversion. The hub's
-    ``_pdf_chunks`` raises a skip with reason ``docling_not_installed``
-    when PDFs are present and the worker is missing, so silent fallback
-    cannot happen.
+    The Granite-Docling worker is recommended: the documents tool and the
+    knowledge hub use it for PDF conversion. When it is missing, the PDF
+    backend degrades (``ARIA_PDF_BACKEND=auto`` produces no PDF
+    conversion) and the hub skips PDFs with reason
+    ``docling_not_installed``, so this check warns and continues instead
+    of failing startup.
     """
 
     from aria.config.pdf import Pdf
@@ -186,7 +197,7 @@ def _check_docling(checks: list[CheckResult]) -> None:
                 name="docling worker",
                 passed=True,
                 category="binaries",
-                details="not installed; run 'aria init' (or 'aria docling install') for PDF conversion",
+                details="not installed; run 'aria init' (or 'aria documents install') for PDF conversion",
                 warning=True,
             )
         )
@@ -217,7 +228,7 @@ def _check_vision(checks: list[CheckResult]) -> None:
     ``image/*`` attachments in the CLI, TUI, and API. It has no installable
     artifact — it depends on the chat model supporting vision — so the
     row is purely informational and never blocks or offers a download.
-    ``aria check preflight`` renders it.
+    ``ax doctor preflight`` renders it.
     """
     from aria.config.api import Vllm as VllmConfig
 

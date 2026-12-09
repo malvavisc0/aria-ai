@@ -18,20 +18,14 @@ def _detect_compute_platform() -> str:
 
         if get_total_vram_mb() > 0:
             return "nvidia"
-    except Exception:
+    except (OSError, ImportError):
         pass
 
-    if platform.system() == "Darwin":
-        import subprocess
-
-        try:
-            arch = subprocess.check_output(
-                ["uname", "-m"], stderr=subprocess.DEVNULL
-            ).decode()
-            if arch.strip() == "arm64":
-                return "metal"
-        except Exception:
-            pass
+    if platform.system() == "Darwin" and platform.machine().lower() in {
+        "arm64",
+        "aarch64",
+    }:
+        return "metal"
 
     return "cpu"
 
@@ -367,7 +361,7 @@ def _kv_backend_missing_result(backend: str) -> CheckResult:
     )
 
 
-def _kv_offload_pass(b: _KVBudget, clamped_detail: str) -> CheckResult:
+def _kv_offload_pass(clamped_detail: str) -> CheckResult:
     return CheckResult(
         name="KV cache memory",
         passed=True,
@@ -379,23 +373,17 @@ def _kv_offload_pass(b: _KVBudget, clamped_detail: str) -> CheckResult:
 def _kv_offload_result(b: _KVBudget) -> CheckResult:
     if b.ram_sufficient and not b.will_be_clamped:
         return _kv_offload_pass(
-            b,
-            (
-                f"KV cache offloaded to RAM ({b.kv_cache_gb:.1f} GiB). "
-                f"Available RAM: {b.avail_ram_mb // 1024} GB. "
-                f"Latency may increase vs GPU-only."
-            ),
+            f"KV cache offloaded to RAM ({b.kv_cache_gb:.1f} GiB). "
+            f"Available RAM: {b.avail_ram_mb // 1024} GB. "
+            f"Latency may increase vs GPU-only."
         )
     if b.ram_sufficient and b.will_be_clamped:
         req_k = _format_context_size(b.effective_context_size)
         clamped_k = _format_context_size(b.clamped_context)
         return _kv_offload_pass(
-            b,
-            (
-                f"Context {req_k} → ~{clamped_k} "
-                f"(GPU KV cache limit). "
-                f"RAM offload active for concurrency."
-            ),
+            f"Context {req_k} → ~{clamped_k} "
+            f"(GPU KV cache limit). "
+            f"RAM offload active for concurrency."
         )
     return CheckResult(
         name="KV cache memory",

@@ -82,7 +82,6 @@ def _run_shell_command(
         proc_env.update(env)
 
     return _execute_command_internal(
-        "shell",
         command,
         command,
         resolved_working_dir,
@@ -291,7 +290,8 @@ def shell(
             working_dir, env, continue_on_error). A single command returns
             a flat response; a batch returns a ``results`` array.
         stop_on_error: Stop the batch after the first failing command.
-        timeout: Per-command timeout in seconds (default 30, max 300).
+        timeout: Per-command timeout in seconds (default 30, capped at
+            MAX_TIMEOUT (default 600)).
         working_dir: Working directory for the commands.
         env: Extra environment variables for the commands.
 

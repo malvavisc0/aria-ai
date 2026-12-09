@@ -17,7 +17,7 @@ from loguru import logger
 from sqlalchemy import Boolean, DateTime, Integer, String, Text, func, select, update
 from sqlalchemy.orm import Mapped, mapped_column
 
-from aria.config.services import Research
+from aria.config.api import Research
 from aria.tools.database import get_tools_database
 from aria.tools.models import Base
 
@@ -213,7 +213,7 @@ def mark_run(
     report_path: str | None,
     error: str | None = None,
 ) -> None:
-    """Record a completed attempt and schedule the next run."""
+    """Record a completed attempt (last run time, report, and error)."""
     now = _utcnow()
     with _session() as session:
         row = session.get(ResearchScheduleModel, schedule_id)

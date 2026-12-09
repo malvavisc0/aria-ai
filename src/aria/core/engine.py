@@ -217,7 +217,7 @@ class ConversationEngine:
             logger.bind(thread_id=request.thread_id).exception(
                 "Prompt construction failed"
             )
-            await self._fail(request, assistant_message.id, "", str(exc))
+            await self._fail(assistant_message.id, "", str(exc))
             yield TurnFailed(
                 thread_id=request.thread_id,
                 user_message=request.text,
@@ -246,7 +246,7 @@ class ConversationEngine:
             logger.bind(thread_id=request.thread_id).exception(
                 "Memory preparation failed"
             )
-            await self._fail(request, assistant_message.id, "", str(exc))
+            await self._fail(assistant_message.id, "", str(exc))
             yield TurnFailed(
                 thread_id=request.thread_id,
                 user_message=request.text,
@@ -301,7 +301,6 @@ class ConversationEngine:
             with contextlib.suppress(Exception):
                 await asyncio.shield(
                     self._fail(
-                        request,
                         assistant_message.id,
                         accumulator.answer_text,
                         "abandoned",
@@ -316,7 +315,6 @@ class ConversationEngine:
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.shield(
                     self._fail(
-                        request,
                         assistant_message.id,
                         accumulator.answer_text,
                         "cancelled",
@@ -334,9 +332,7 @@ class ConversationEngine:
             logger.bind(thread_id=request.thread_id).warning(
                 f"Turn timed out after {ChatConfig.turn_timeout}s"
             )
-            await self._fail(
-                request, assistant_message.id, accumulator.answer_text, "timeout"
-            )
+            await self._fail(assistant_message.id, accumulator.answer_text, "timeout")
             yield TurnFailed(
                 thread_id=request.thread_id,
                 user_message=request.text,
@@ -345,9 +341,7 @@ class ConversationEngine:
             return
         except Exception as exc:
             logger.bind(thread_id=request.thread_id).exception("Turn failed")
-            await self._fail(
-                request, assistant_message.id, accumulator.answer_text, str(exc)
-            )
+            await self._fail(assistant_message.id, accumulator.answer_text, str(exc))
             yield TurnFailed(
                 thread_id=request.thread_id,
                 user_message=request.text,
@@ -413,7 +407,7 @@ class ConversationEngine:
         try:
             # Lazy: keeps the memory/config imports out of the engine's
             # module-load path and avoids a config <-> tools cycle.
-            from aria.config.services import Memory as MemoryConfig
+            from aria.config.api import Memory as MemoryConfig
 
             if MemoryConfig.auto_extract and final_text.strip():
                 from aria.tools.identity import effective_agent_id
@@ -439,7 +433,6 @@ class ConversationEngine:
             title = await maybe_title_thread(
                 request.thread_id,
                 request.text,
-                accumulator.answer_text,
                 store,
             )
             if title:
@@ -447,7 +440,6 @@ class ConversationEngine:
 
     async def _fail(
         self,
-        request: TurnRequest,
         assistant_message_id: str,
         partial: str,
         error: str,
@@ -487,6 +479,11 @@ class ConversationEngine:
         process-wide store (or relies on the runtime state fallback), and a
         borrowed store must outlive the engine that used it.
         """
+        memory_task = self._memory_task
+        self._memory_task = None
+        if memory_task is not None and not memory_task.done():
+            memory_task.cancel()
+            await asyncio.wait([memory_task])
         for memory in list(self._memories.values()):
             await drain_memory(memory)
         self._memories.clear()

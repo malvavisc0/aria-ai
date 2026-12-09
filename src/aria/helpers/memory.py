@@ -1,7 +1,7 @@
-"""Memory estimation utilities for model requirements.
+"""Model file size and system RAM estimation helpers.
 
-Provides functions to estimate GPU VRAM and system RAM requirements
-for running models with vLLM.
+Provides functions to measure model directory sizes and detect total and
+available system RAM.
 """
 
 import platform

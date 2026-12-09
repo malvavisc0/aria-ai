@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 import pytest
@@ -12,7 +11,6 @@ from aria.core.memory import (
     create_memory,
     drain_memory,
     restore_chat_history,
-    wait_for_initialization,
 )
 from aria.core.state import _state
 
@@ -84,29 +82,6 @@ class TestDrainMemory:
         await drain_memory(memory)
 
         assert memory.drained
-
-
-class TestWaitForInitialization:
-    """``wait_for_initialization`` — bounded startup wait."""
-
-    async def test_returns_true_when_event_set(self) -> None:
-        event = asyncio.Event()
-        event.set()
-        monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(_state, "startup_event", event)
-        try:
-            assert await wait_for_initialization(timeout=0.1) is True
-        finally:
-            monkeypatch.undo()
-
-    async def test_returns_false_on_timeout(self) -> None:
-        event = asyncio.Event()
-        monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(_state, "startup_event", event)
-        try:
-            assert await wait_for_initialization(timeout=0.01) is False
-        finally:
-            monkeypatch.undo()
 
 
 class TestEffectiveTokenLimit:

@@ -1,4 +1,4 @@
-"""Browser automation tools using Obscura with Playwright CDP.
+"""Browser automation tools using a self-contained headless browser with Playwright CDP.
 
 Tools for:
 1. Visiting URLs and getting page content
@@ -6,8 +6,8 @@ Tools for:
 3. Capturing page screenshots
 
 The browser is started automatically when the Aria server starts.
-Obscura must be installed first:
-    aria obscura download
+The browser binary must be installed first:
+    aria browser download
 
 Example:
     ```python
@@ -24,11 +24,11 @@ Example:
 from urllib.parse import urlparse
 
 from aria.tools import Reason, err, get_function_name
-from aria.tools.browser.manager import get_browser_manager
+from aria.tools.browser.manager import BrowserManager, get_browser_manager
 from aria.tools.decorators import log_tool_call
 
 
-def _get_manager(tool: str, reason: str):
+def _get_manager(tool: str, reason: str) -> BrowserManager | str:
     """Return the running browser manager, or a structured error response."""
     manager = get_browser_manager()
     if manager is None:
@@ -38,7 +38,7 @@ def _get_manager(tool: str, reason: str):
             code="browser_unavailable",
             message="Browser is not available.",
             how_to_fix=(
-                "Install Obscura with 'aria obscura download' and "
+                "Install the browser with 'aria browser download' and "
                 "restart the app, or fall back to `ax web fetch`."
             ),
         )

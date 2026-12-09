@@ -62,15 +62,14 @@ def load_agent_instructions(
             parts.append(file.read())
 
         # Then shared operational rules
-        if agent_name != "base":
-            sections_to_load = (
-                base_sections if base_sections is not None else ALL_BASE_SECTIONS
-            )
-            for section in sections_to_load:
-                section_path = BASE_SECTIONS_DIR / f"{section}.md"
-                if section_path.exists():
-                    with open(section_path, encoding="utf-8") as file:
-                        parts.append(file.read())
+        sections_to_load = (
+            base_sections if base_sections is not None else ALL_BASE_SECTIONS
+        )
+        for section in sections_to_load:
+            section_path = BASE_SECTIONS_DIR / f"{section}.md"
+            if section_path.exists():
+                with open(section_path, encoding="utf-8") as file:
+                    parts.append(file.read())
 
     # Substitute {{KEY}} on identity + base sections only (before extras are
     # appended) so runtime-context text is never subject to variable

@@ -37,10 +37,11 @@ SCRATCHPAD_PRESSURE_THRESHOLD = _env_float("ARIA_SCRATCHPAD_PRESSURE_THRESHOLD",
 class WorkflowState(TypedDict):
     """Shared state threaded through the agent workflow.
 
-    Seeded into ``ctx.store`` by :func:`get_agent_workflow` via
-    ``AgentWorkflow(initial_state=...)``. Live updates are performed by
-    :class:`StatefulAgentWorkflow`, which applies :func:`state_reducer`
-    after every :class:`ToolCallResult` event.
+    Lazily seeded into ``ctx.store`` by
+    :meth:`StatefulAgentWorkflow.reduce_state` on the first event
+    (``AgentWorkflow`` is built with ``initial_state=None``). Live updates
+    are performed by :class:`StatefulAgentWorkflow`, which applies
+    :func:`state_reducer` after every workflow event.
 
     Attributes:
         last_error: Most recent tool error message, or ``None`` if the last
@@ -152,6 +153,10 @@ class StatefulAgentWorkflow(AgentWorkflow):
 
             context_size = get_state().served_context_window()
         except Exception:
+            logger.opt(exception=True).warning(
+                "Could not resolve the served context window; "
+                "skipping the scratchpad pressure warning"
+            )
             return messages
 
         approx_tokens = self._approx_tokens(messages)
@@ -190,6 +195,9 @@ class StatefulAgentWorkflow(AgentWorkflow):
         try:
             output = await super().run_agent_step(ctx, ev)
         except Exception:
+            logger.opt(exception=True).warning(
+                "Agent step failed during tool-failure retry"
+            )
             return None
         await self.reduce_state(ctx, output)
         return output

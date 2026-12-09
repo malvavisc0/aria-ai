@@ -87,7 +87,8 @@ def http_request(
         url: The URL to request.
         headers: Optional request headers (dict).
         body: Optional request body string (for POST/PUT/PATCH).
-        timeout: Timeout in seconds (default: 30, max: 300).
+        timeout: Timeout in seconds (default: 30, capped at MAX_TIMEOUT
+            (default 600)).
 
     Returns:
         JSON with status_code, headers, final url, saved body file path.

@@ -72,7 +72,6 @@ def show_gpu_info():
         console.print("[yellow]No NVIDIA GPUs detected.[/yellow]")
         return
 
-    # Summary table
     console.print("[bold]GPU Summary[/bold]\n")
 
     summary_table = Table(show_header=True, header_style="bold cyan")
@@ -80,7 +79,7 @@ def show_gpu_info():
     summary_table.add_column("Value", style="green")
 
     summary_table.add_row("GPU Count", str(len(gpus)))
-    summary_table.add_row("Driver Version", gpus[0].driver_version if gpus else "N/A")
+    summary_table.add_row("Driver Version", gpus[0].driver_version)
     summary_table.add_row("nvidia-smi Version", get_nvidia_smi_version())
     cuda_ver = get_cuda_version()
     summary_table.add_row("CUDA Version", cuda_ver if cuda_ver else "N/A")
@@ -88,7 +87,6 @@ def show_gpu_info():
     console.print(summary_table)
     console.print()
 
-    # Detailed GPU table
     console.print("[bold]GPU Details[/bold]\n")
 
     detail_table = Table(show_header=True, header_style="bold cyan")
@@ -300,8 +298,6 @@ def hardware_cmd():
             "logical_cores": os.cpu_count(),
         },
     }
-
-    # Memory info (cross-platform)
     try:
         if platform.system() == "Darwin":
             result = subprocess.run(
@@ -331,7 +327,6 @@ def hardware_cmd():
         # platform does not expose it.
         pass
 
-    # GPU info (NVIDIA)
     try:
         if check_nvidia_smi_available():
             gpus = detect_gpus_with_details()

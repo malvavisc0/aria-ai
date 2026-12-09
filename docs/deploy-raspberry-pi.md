@@ -178,8 +178,8 @@ ARIA_HOME = /app
 
 # ── Server ──────────────────────────────────────────────────────────────────
 # Must bind to 0.0.0.0 inside the container (not a specific host IP)
-SERVER_HOST = 0.0.0.0
-SERVER_PORT = 9876
+ARIA_SERVER_HOST = 0.0.0.0
+ARIA_SERVER_PORT = 9876
 
 # ── Aria auth secret ────────────────────────────────────────────────────────
 # Generate with: python3 -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -250,7 +250,7 @@ ARIA_VLLM_REMOTE = true
 | Variable | Description |
 |----------|-------------|
 | `ARIA_HOME = /app` | Must match the container volume mount path |
-| `SERVER_HOST = 0.0.0.0` | Must bind to all interfaces inside Docker |
+| `ARIA_SERVER_HOST = 0.0.0.0` | Must bind to all interfaces inside Docker |
 | `BYPARR_API_URL = http://byparr:8191` | Uses Docker hostname `byparr` |
 | `ARIA_VLLM_REMOTE = true` | Required for remote LLM endpoints (no local GPU) |
 | `TOKEN_LIMIT_RATIO = 0.90` | Fraction of context window reserved for memory (0.90 = 90%) |
@@ -328,7 +328,7 @@ A `200 OK` response means the server is ready.
 ### 2. Run preflight checks (inside the container)
 
 ```bash
-docker exec aria ax check preflight
+docker exec aria ax doctor preflight
 ```
 
 ---
@@ -475,10 +475,10 @@ uv tool upgrade aria-ai
 
 ### Aria fails to bind on an address
 
-If you see `could not bind on any address`, `SERVER_HOST` is set to a specific IP. Change it to:
+If you see `could not bind on any address`, `ARIA_SERVER_HOST` is set to a specific IP. Change it to:
 
 ```bash
-SERVER_HOST = 0.0.0.0
+ARIA_SERVER_HOST = 0.0.0.0
 ```
 
 Aria must bind to all interfaces inside the Docker container.

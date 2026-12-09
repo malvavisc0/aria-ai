@@ -61,8 +61,8 @@ def get_agent(
     """Factory function to create and return a ChatterAgent instance.
 
     Loads core + file tools + the unified ``ax`` dispatcher from the
-    registry. Domain tools (web, documents, research, memory, processes,
-    http, dev, mcp) are accessed through the ``ax`` tool directly.
+    registry. Domain tools (web, browser, documents, research, memory,
+    processes, http, python, mcp) are accessed through the ``ax`` tool directly.
 
     Args:
         llm: The language model to use for generating responses.

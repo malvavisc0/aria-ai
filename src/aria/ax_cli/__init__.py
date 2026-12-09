@@ -1,14 +1,14 @@
 """AX CLI — Agent Experience command-line interface.
 
 A stripped-down CLI exposing only agent-facing commands:
-web, memory, knowledge, dev, processes, and check.
+browser, check, knowledge, memory, processes, python, and web.
 
-Human management commands (users, server, config, system, models, vllm,
-obscura) are only available through the full ``aria`` CLI.
+Human management commands (users, server, config, system, models, llm,
+documents) are only available through the full ``aria`` CLI.
 """
 
 
-def main():
+def main() -> None:
     import sys
 
     from aria.initializer import (

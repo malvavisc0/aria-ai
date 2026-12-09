@@ -72,7 +72,7 @@ def _resolve_vision_value(current: str, choices: FeatureChoices) -> str | None:
     return "true" if choices.vision else "false"
 
 
-def _apply_remote_env(values: dict[str, str], choices: FeatureChoices, set_fn) -> None:
+def _apply_remote_env(choices: FeatureChoices, set_fn) -> None:
     """Write the remote-mode endpoint fields."""
     if choices.remote_url:
         set_fn("CHAT_OPENAI_API", choices.remote_url)
@@ -118,9 +118,8 @@ def apply_mode_to_env(
     (``CHAT_MODEL_PATH`` / ``CHAT_MODEL`` / ``CHAT_CONTEXT_SIZE`` /
     ``ARIA_VLLM_QUANT``) are written only when the current value is the
     stock template default or unset. Docling device is mode-independent
-    (``auto`` → cuda when a GPU is present, else ``cpu``).
-    ``false`` without a GPU. Returns the list of changed keys for the
-    summary report.
+    (``auto`` → cuda when a GPU is present, else ``cpu``). Returns the
+    list of changed keys for the summary report.
 
     Args:
         env_path: Path to the ``.env`` file (must exist).
@@ -150,7 +149,7 @@ def apply_mode_to_env(
     _set("ARIA_VLLM_REMOTE", "true" if chat_mode == CHAT_MODE_REMOTE else "false")
 
     if chat_mode == CHAT_MODE_REMOTE:
-        _apply_remote_env(values, choices, _set)
+        _apply_remote_env(choices, _set)
     else:
         _apply_local_tier_env(values, hardware, tier, _set)
 

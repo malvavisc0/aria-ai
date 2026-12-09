@@ -24,10 +24,10 @@ class TestAriaCliRegistration:
             "server",
             "users",
             "models",
-            "vllm",
+            "llm",
             "config",
             "system",
-            "obscura",
+            "browser",
             "knowledge",
         ):
             assert cmd in result.output
@@ -39,9 +39,9 @@ class TestAriaCliRegistration:
         for cmd in (
             "web",
             "memory",
-            "dev",
+            "python",
             "processes",
-            "check",
+            "doctor",
         ):
             # These commands should not appear as registered subcommands
             assert f"  {cmd} " not in result.output

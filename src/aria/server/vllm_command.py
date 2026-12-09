@@ -40,7 +40,6 @@ class _VllmCommandMixin(_VllmContextMixin):
         self,
         model_path: str,
         port: int,
-        task: str = "auto",
         max_model_len: int | None = None,
         max_num_seqs: int | None = None,
         gpu_memory_utilization: float | None = None,
@@ -73,7 +72,6 @@ class _VllmCommandMixin(_VllmContextMixin):
         Args:
             model_path: HuggingFace model ID or local path.
             port: Port to run the server on.
-            task: vLLM task type (``auto``, ``embed``, ``generate``).
             max_model_len: Maximum sequence length.
             gpu_memory_utilization: Fraction of GPU memory to use (0.0–1.0).
             quantization: Quantization method (e.g. ``gptq``, ``awq``).
@@ -122,16 +120,7 @@ class _VllmCommandMixin(_VllmContextMixin):
             kv_offload_mode, kv_offloading_size_gb
         )
 
-        # ``--runner`` (embed task) and ``--convert`` (non-auto, non-embed
-        # task) are mutually exclusive — keep the conditions as written so
-        # at most one fires.
         flags: list[tuple[str, object, bool]] = [
-            ("--runner", ["pooling", "--convert", "embed"], task == "embed"),
-            (
-                "--convert",
-                task,
-                bool(task) and task != "auto" and task != "embed",
-            ),
             ("--max-model-len", max_model_len, bool(max_model_len)),
             ("--max-num-seqs", max_num_seqs, bool(max_num_seqs)),
             (
@@ -154,7 +143,7 @@ class _VllmCommandMixin(_VllmContextMixin):
             (
                 "--chat-template",
                 chat_template_file,
-                bool(chat_template_file) and task != "embed",
+                bool(chat_template_file),
             ),
             ("--served-model-name", served_model_name, bool(served_model_name)),
             ("--enable-auto-tool-choice", None, bool(tool_call_parser)),

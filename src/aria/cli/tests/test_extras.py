@@ -51,7 +51,11 @@ class TestGetVenvExtrasJson:
             assert item not in _EXCLUDED_BINARIES
 
     def test_filter(self):
-        """Should filter by term."""
+        """Should keep only matching entries and actually drop the total."""
         full = get_venv_extras_json()
         filtered = get_venv_extras_json(filter_term="black")
-        assert filtered["total"] <= full["total"]
+        items = list(filtered["uncategorized"])
+        for members in filtered["categories"].values():
+            items.extend(members)
+        assert all("black" in item.lower() for item in items)
+        assert filtered["total"] < full["total"]

@@ -29,23 +29,6 @@ def file_success_response(reason: str, data: dict[str, Any], tool: str = "") -> 
     )
 
 
-def file_error_response(reason: str, exc: Exception) -> str:
-    """Build standardized error response for file operations.
-
-    Args:
-        reason: The agent's stated reason for calling this tool.
-        exc: The exception that occurred.
-
-    Returns:
-        JSON string with standardized error format.
-    """
-    return tool_error_response(
-        tool=get_function_name(),
-        reason=reason,
-        exc=exc,
-    )
-
-
 def _ok(tool: str, reason: str, result: dict[str, Any], **metadata) -> str:
     """Build a standard success response."""
     return tool_response(tool=tool, reason=reason, data=result, **metadata)

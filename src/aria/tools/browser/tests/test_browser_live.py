@@ -1,6 +1,6 @@
-"""Live integration test for the Obscura browser manager.
+"""Live integration test for the browser manager.
 
-Starts the real Obscura binary, connects via CDP + Playwright,
+Starts the real browser binary, connects via CDP + Playwright,
 navigates to a real URL, clicks an element, and exercises concurrent
 access to verify the asyncio.Lock serialisation.
 """
@@ -12,31 +12,31 @@ from pathlib import Path
 
 import pytest
 
-from aria.config.api import Obscura
+from aria.config.api import Browser
 from aria.tools.browser.manager import BrowserManager
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
-BINARY = Obscura.get_binary_path()
+BINARY = Browser.get_binary_path()
 PORT = 9334  # Avoid clashing with a running instance on 9222
 
-# Skip the entire module when the Obscura binary is not installed
+# Skip the entire module when the browser binary is not installed
 # (e.g. in CI / GitHub Actions).
 pytestmark = pytest.mark.skipif(
     BINARY is None,
-    reason="Obscura binary not installed — skipping live browser tests",
+    reason="Browser binary not installed — skipping live browser tests",
 )
 
 
 @pytest.fixture()
 async def manager() -> AsyncIterator[BrowserManager]:
-    """Start a fresh Obscura instance, yield, then tear down."""
+    """Start a fresh browser instance, yield, then tear down."""
     assert BINARY is not None
     mgr = BrowserManager(BINARY, port=PORT)
     started = await mgr.start()
-    assert started, "Obscura failed to start — is the binary installed?"
+    assert started, "Browser failed to start — is the binary installed?"
     yield mgr
     await mgr.stop()
 

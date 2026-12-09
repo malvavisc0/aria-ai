@@ -1,7 +1,7 @@
 """Cross-process lease for knowledge-hub digestion.
 
 The indexer runs in the web process for minutes at a time. Nothing else
-tracks it, so ``aria server stop`` / ``aria vllm stop`` / the GUI stop
+tracks it, so ``aria server stop`` / ``aria llm stop`` / the GUI stop
 button can kill the web process mid-digest — orphaning the in-flight
 docling subprocess and losing the end-of-run state flush.
 

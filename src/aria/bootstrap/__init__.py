@@ -158,14 +158,12 @@ def run_init(
 ) -> InitReport:
     """Apply the feature matrix to ``.env`` and return a report.
 
-    This is the orchestrator used by ``aria init``.
-    save step. It **only** handles feature application (plan step 4) +
-    the small-GPU advisory (step 7); binary installs, model downloads,
-    and preflight (steps 5/6/8) stay in the CLI flow because they need
-    progress UI and are not idempotent no-ops the way env/config writes
-    are. The completion marker is written by the caller on success — the
-    CLI writes it after preflight passes.
-    finalize step.
+    This is the orchestrator used by ``aria init``. It **only** handles
+    feature application (plan step 4) and the small-GPU advisory (step 7);
+    binary installs, model downloads, and preflight (steps 5/6/8) stay in
+    the CLI flow because they need progress UI and are not idempotent
+    no-ops the way env/config writes are. The completion marker is written
+    by the caller on success — the CLI writes it after preflight passes.
 
     A read-only ``.env`` (Docker ``:ro`` mount) is tolerated: the env
     write is skipped with a notice and process env vars are adopted as-is.

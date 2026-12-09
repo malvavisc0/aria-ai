@@ -6,7 +6,7 @@ import asyncio
 import re
 import time
 
-from aria.config.services import Research
+from aria.config.api import Research
 from aria.tools import Reason, err, ok
 from aria.tools.decorators import log_tool_call
 
@@ -99,7 +99,7 @@ def research_schedule_add(
     interval_minutes: int | None = None,
 ) -> str:
     """Create a recurring research brief (minimum interval 15 minutes)."""
-    from aria.config.services import Research
+    from aria.config.api import Research
     from aria.tools.research.scheduler import add_schedule
 
     if not question or not question.strip():

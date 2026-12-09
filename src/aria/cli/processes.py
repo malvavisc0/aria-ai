@@ -5,13 +5,13 @@ logs, list, restart, signal) via the process manager tool.
 
 Example:
     ```bash
-    aria processes start --name myproc --command "python server.py"
-    aria processes list
-    aria processes stop --name myproc
-    aria processes logs --name myproc
-    aria processes status --name myproc
-    aria processes restart --name myproc
-    aria processes signal --name myproc --signal SIGTERM
+    ax processes start --name myproc --command "python server.py"
+    ax processes list
+    ax processes stop --name myproc
+    ax processes logs --name myproc
+    ax processes status --name myproc
+    ax processes restart --name myproc
+    ax processes signal --name myproc --signal SIGTERM
     ```
 """
 

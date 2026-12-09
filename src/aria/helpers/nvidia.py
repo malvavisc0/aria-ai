@@ -1,3 +1,5 @@
+"""NVIDIA GPU detection and nvidia-smi parsing helpers."""
+
 import re
 import subprocess
 
@@ -109,9 +111,6 @@ def detect_gpus_with_details(log_errors: bool = False) -> list[GPUMetadata]:
     Returns:
         List[GPUMetadata]: A list of GPUMetadata objects, one for each detected GPU.
                           Returns empty list if nvidia-smi is unavailable or fails.
-
-    Raises:
-        None: All exceptions are caught and handled internally
     """
     try:
         stdout = _query_nvidia_smi()
@@ -140,15 +139,11 @@ def detect_gpu_count() -> int:
 
     Returns:
         int: Number of GPUs detected (0 if nvidia-smi fails or is unavailable)
-
-    Raises:
-        None: All exceptions are caught and handled internally
     """
     try:
         result = subprocess.run(
             ["nvidia-smi", "-L"], capture_output=True, text=True, check=True
         )
-        # Filter empty lines to get accurate count
         lines = [
             line.strip() for line in result.stdout.strip().split("\n") if line.strip()
         ]
@@ -167,9 +162,6 @@ def get_total_vram_mb() -> int:
 
     Returns:
         int: Total VRAM across all GPUs in MiB (0 on failure)
-
-    Raises:
-        None: All exceptions are caught and handled internally
     """
     try:
         result = subprocess.run(
@@ -182,7 +174,6 @@ def get_total_vram_mb() -> int:
             text=True,
             check=True,
         )
-        # Filter empty lines before processing
         vram_values = [
             vram.strip() for vram in result.stdout.strip().split("\n") if vram.strip()
         ]
@@ -237,9 +228,6 @@ def get_free_vram_per_gpu() -> list[int]:
 
     Returns:
         List[int]: List of free VRAM values per GPU in MiB (empty list on failure)
-
-    Raises:
-        None: All exceptions are caught and handled internally
     """
     try:
         result = subprocess.run(
@@ -273,9 +261,6 @@ def detect_nvlink() -> tuple[bool, str | None]:
         Tuple[bool, Optional[str]]: A tuple containing:
             - bool: True if NVLink is detected, False otherwise
             - Optional[str]: "Bonded" if bonded connection found, None otherwise
-
-    Raises:
-        None: All exceptions are caught and handled internally
     """
     try:
         result = subprocess.run(
@@ -285,7 +270,6 @@ def detect_nvlink() -> tuple[bool, str | None]:
             check=True,
         )
 
-        # Search for NVLink patterns in the output
         nvlink_pattern = re.compile(r"NV\d")
         bond_pattern = re.compile(r"Bonded")
 
@@ -307,9 +291,6 @@ def check_nvidia_smi_available() -> bool:
 
     Returns:
         bool: True if nvidia-smi is available, False otherwise
-
-    Raises:
-        None: All exceptions are caught and handled internally
     """
     try:
         subprocess.run(
@@ -388,9 +369,6 @@ def get_nvidia_smi_version() -> str:
     Returns:
         str: The nvidia-smi version string (e.g., "535.104.05")
              Returns empty string if version cannot be retrieved
-
-    Raises:
-        None: All exceptions are caught and handled internally
     """
     try:
         result = subprocess.run(
@@ -399,7 +377,6 @@ def get_nvidia_smi_version() -> str:
             text=True,
             check=True,
         )
-        # Use regex for more robust version parsing
         # Handles both "NVIDIA-SMI 535.104.05" and "NVIDIA-SMI version  : 590.48.01"
         match = re.search(
             r"NVIDIA-SMI\s+(?:version\s*:\s*)?(\d+\.\d+(?:\.\d+)?)",

@@ -24,7 +24,7 @@ from urllib.parse import (
 import httpx
 from loguru import logger
 
-from aria.config.services import Research
+from aria.config.api import Research
 from aria.core.citations import _decode, _ip_is_global, _parse_html
 from aria.tools.search.academic import academic_results
 from aria.tools.search.webserp import web_search

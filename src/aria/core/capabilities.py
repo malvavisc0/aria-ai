@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING
 
 from llama_index.core.tools import BaseTool
 
+from aria.config.api import Browser, KnowledgeHub, Vllm
 from aria.config.folders import Bin
 from aria.config.pdf import Pdf
-from aria.config.services import KnowledgeHub, Obscura, Vllm
 from aria.core.jobs import list_jobs
 from aria.core.mcp import McpStatus
 from aria.core.state import _state
@@ -92,14 +92,14 @@ def _research_tools(has_dispatcher: bool) -> list[Capability]:
         else Capability(
             "Web search", Status.UNAVAILABLE, "webserp wasn't found on PATH."
         ),
-        Capability("Browser", Status.LOADED, "Obscura is loaded for rendered pages.")
+        Capability("Browser", Status.LOADED, "Browser is loaded for rendered pages.")
         if browser is not None and browser.is_running
         else Capability(
             "Browser",
             Status.UNAVAILABLE,
-            "Obscura isn't running in this session."
-            if Obscura.is_available()
-            else "Obscura isn't installed. Run aria obscura download.",
+            "Browser isn't running in this session."
+            if Browser.is_available()
+            else "Browser isn't installed. Run aria browser download.",
         ),
         Capability(
             "Office and HTML",
@@ -116,7 +116,7 @@ def _research_tools(has_dispatcher: bool) -> list[Capability]:
         )
         if docling
         else Capability(
-            "Image OCR", Status.UNAVAILABLE, "Run aria docling install for image OCR."
+            "Image OCR", Status.UNAVAILABLE, "Run aria documents install for image OCR."
         ),
     ]
 
