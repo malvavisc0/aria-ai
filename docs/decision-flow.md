@@ -1,6 +1,6 @@
 # Aria Decision Flow
 
-This document explains Aria's decision-making process as a flowchart. It is a **documentation artifact** — the same logic lives in the modular instruction files (`aria.md`, `base/core.md`, `base/tools.md`, `base/failure.md`), which are assembled at runtime by `load_agent_instructions()`.
+This document explains Aria's decision-making process as a flowchart. It is a **documentation artifact** — the same logic lives in the consolidated instruction file (`aria.md`), which is assembled at runtime by `load_agent_instructions()`.
 
 The chart is **not** injected into the system prompt. The agent reads the prose instructions; this document exists for human review and onboarding.
 
@@ -9,35 +9,35 @@ The chart is **not** injected into the system prompt. The agent reads the prose 
 ```mermaid
 graph TD
     %% Context & Initialization
-    Start([Incoming User Request]) --> Scope[Assess Scope & Define 'Done']
-    Scope --> QA_Check{Answerable from verified\nsession evidence or\ngeneral knowledge alone?}
+    Start([Incoming User Request]) --> Scope[Assess Scope & One-Line Plan]
+    Scope --> QA_Check{Answerable from verified session\nevidence or Runtime Context alone?}
 
     %% Path A: Direct answer
     QA_Check -- Yes --> DirectAns[Answer Directly & Concisely]
-    DirectAns --> Audit[Claim Audit: Verify vs Current Session Evidence]
-    Audit --> End([Markdown Output Only / End Turn])
+    DirectAns --> Audit[Verify Claims vs Session Evidence]
+    Audit --> End([Fixed Output Shape / End Turn])
 
     %% Path B: Tool Execution & Background Jobs
-    QA_Check -- "No: needs current system,\nsession, file, or web state" --> Budget_Check
-    Budget_Check{Background job?\n_over ~30s, nobody needs to watch_}
+    QA_Check -- "No: unverified or needs current\nsystem, file, or web state" --> Budget_Check
+    Budget_Check{Background job?\n_builds, downloads, crawls, servers_}
 
     %% Background Job Workflow
-    Budget_Check -- Yes --> StartJob[ax processes start\n_results go to a workspace file_]
-    StartJob --> JobEnd[Report job name & how to check it\nEnd turn — never poll] --> End
+    Budget_Check -- Yes --> StartJob[Start with a background-job tool\n_results go to a workspace file_]
+    StartJob --> JobEnd["Give the check command & end turn\nnever poll; if the answer depends on it,\nsay it is running"] --> End
 
     %% Local Execution Flow
     Budget_Check -- No --> LoopStart[Initiate Execution Loop]
-    LoopStart --> ToolSelect[Select Tool: Prefer ax over shell]
+    LoopStart --> ToolSelect[Select Tool from the\nProvided Interfaces]
 
     %% Confirmation Gate for Sensitive Actions
-    ToolSelect --> ConfirmCheck{Install / Side-effect code\n/ Sudo / Change user files?}
-    ConfirmCheck -- Yes --> AskUser[Ask User for Explicit Approval]
+    ToolSelect --> ConfirmCheck{Delete/overwrite user-owned files,\nwrite outside workspace, or\nstate-changing network call?}
+    ConfirmCheck -- Yes --> AskUser[Ask Once: Exact Command & Scope]
     AskUser -- Denied --> Halt[Stop & Ask User for Guidance] --> End
     AskUser -- Approved --> Exec
-    ConfirmCheck -- No --> Exec[Execute Tool with explicit 'reason']
+    ConfirmCheck -- No --> Exec[Execute Tool with a `reason`]
 
     %% Tool Execution & Budget Monitoring
-    Exec --> ProgressCheck{5 calls without progress\nOR first blocker?}
+    Exec --> ProgressCheck{3 failed attempts or ~12 tool calls\nOR first blocker?}
     
     ProgressCheck -- Yes --> HaltBlock[Stop: Report current state & blockers] --> End
     ProgressCheck -- No --> EvalResult{Tool call successful?}
@@ -50,7 +50,7 @@ graph TD
     RetryCheck -- No --> Retry[Retry Once with fixed parameter] --> EvalResult
 
     %% Success & Iteration
-    EvalResult -- Yes --> DoneCheck{Has criteria for\n'Done' been met?}
+    EvalResult -- Yes --> DoneCheck{Has the stated plan\nbeen completed?}
     DoneCheck -- No --> ScopeWatch{Has user scope expanded\nmid-task?}
     ScopeWatch -- Yes --> HaltBlock
     ScopeWatch -- No --> LoopStart
@@ -65,66 +65,67 @@ graph TD
 | Node | Description | Source |
 |------|-------------|--------|
 | **Incoming User Request** | Entry point. Every interaction starts here. | — |
-| **Assess Scope & Define 'Done'** | Before doing anything, Aria defines what "done" looks like. | `aria.md` — Decision Tree (Budget) |
-| **Answerable from verified session evidence or general knowledge alone?** | The first branch. Questions about current system state, session, files, or web content always route to tools — "I don't have visibility" is never the answer when a command exists. | `base/core.md` — Operating Rules 2 |
+| **Assess Scope & One-Line Plan** | For work spanning more than three steps or files, state a one-line plan first. | `aria.md` — Workflow 1 (Plan) |
+| **Answerable from verified session evidence or Runtime Context alone?** | The first branch. Date, OS, shell, workspace, GPU, vision, and browser availability answer directly from the Runtime Context section — no tool calls. Everything else needs this-session evidence: system state, files, and web content route to tools, and general knowledge is verified with a search before it is stated. "I don't have visibility" is never the answer when a command exists. | `aria.md` — Workflow 4 (Verify every claim) |
 
 ### 2. Direct Answer Path
 
 | Node | Description | Source |
 |------|-------------|--------|
-| **Answer Directly & Concisely** | No tools needed. Be direct, match tone, be honest. | `aria.md` — Voice |
-| **Claim Audit** | Before outputting, verify every material claim is backed by session evidence or marked as inference. | `base/core.md` — Operating Rules 5 |
-| **Markdown Output Only / End Turn** | Output in markdown. No raw HTML, no decorative Unicode. | `aria.md` — Voice |
+| **Answer Directly & Concisely** | Single-step tasks already backed by verified session evidence or Runtime Context: answer directly in 1–2 sentences. | `aria.md` — Output + Voice |
+| **Verify Claims** | Before outputting, verify every material claim against session evidence; claims you cannot verify are marked **unverified**, never invented. | `aria.md` — Hard constraint 3 (No fabrication) + Workflow 4 |
+| **Fixed Output Shape / End Turn** | Bottom line, 2–4 cited findings, uncertainties, next check. Tables only for 3+ item comparisons. | `aria.md` — Output |
 
 ### 3. Background Job Path
 
 | Node | Description | Source |
 |------|-------------|--------|
-| **Background job?** | Anything over ~30 seconds the user doesn't need to watch: crawls, downloads, builds, batch conversions, servers. | `aria.md` — Decision Tree |
-| **ax processes start** | Start the job with a `name` and a command that writes its results to a workspace file. The process keeps running after the turn and after Aria exits. | `aria.md` — Decision Tree; `ax_commands.md` (processes) |
-| **Report job name & end turn** | Tell the user the job's name and how to check it, then stop. Never wait or poll `status`/`logs` in the same turn. The TUI session panel lists the job and announces when it finishes. | `aria.md` — Decision Tree |
+| **Background job?** | Builds, downloads, crawls, or servers — anything the user doesn't need to watch. | `aria.md` — Workflow 6 (Background jobs) |
+| **Start with a background-job tool** | Start the job with a command that writes its results to a workspace file. The process keeps running after the turn and after Aria exits. | `aria.md` — Workflow 6 |
+| **Give the check command & end turn** | Tell the user how to check the job, then stop — never wait or poll in the same turn; check only in a later turn when asked. If the answer depends on the job, say it is running and do not claim the final result. The TUI session panel lists the job and announces when it finishes. | `aria.md` — Workflow 6 |
 
 ### 4. Local Execution Loop
 
 | Node | Description | Source |
 |------|-------------|--------|
 | **Initiate Execution Loop** | Begin the tool-use cycle. | — |
-| **Select Tool: Prefer ax over shell** | Always prefer `ax` when it can do the job. Every tool call must include a `reason`. | `base/tools.md` — Tool Priority |
+| **Select Tool from the Provided Interfaces** | Tool names, arguments, and availability live in the tool schemas, not the prompt. Every tool call carries a one-sentence `reason`. | tool schemas + `aria.md` — Workflow 7 (Reason per call) |
 
 ### 5. Confirmation Gate
 
 | Node | Description | Source |
 |------|-------------|--------|
-| **Install / Side-effect code / Sudo / Change user files?** | Before executing sensitive actions, check if user approval is needed. Read-only research, isolated `ax python run` calculations, and new notes or reports in the workspace never need approval. | `aria.md` — Confirmation |
-| **Ask User for Explicit Approval** | Present the action with a brief reason and wait for approval. | `aria.md` — Confirmation |
+| **Delete/overwrite user-owned files, write outside workspace, or state-changing network call?** | Harmless commands run without asking — the default is execute. The shell security layer blocks sudo, package managers, and disk/shutdown tools before they run; blocked calls are reported, never bypassed. These three are the gaps the blocklist doesn't cover — ask before them. Installs and sudo are never executed, only proposed. | `aria.md` — Execution |
+| **Ask Once: Exact Command & Scope** | Present the exact command and its scope and wait. No re-asking within a task unless the scope expands. | `aria.md` — Execution |
 
 ### 6. Budget Monitoring
 
 | Node | Description | Source |
 |------|-------------|--------|
-| **5 calls without progress OR first blocker?** | Stop at the first blocker or after 5 unproductive calls, and report it in 1–2 lines with verified partial results. | `aria.md` — Decision Tree (Budget) |
-| **Stop: Report current state & blockers** | Deliver whatever partial results exist and explain what blocked progress. | `base/core.md` — Operating Rules 6 |
+| **3 failed attempts or ~12 tool calls OR first blocker?** | Stop after 3 failed attempts or about 12 tool calls in a task, and report the blocker in 1–2 lines. | `aria.md` — Workflow 10 (Stop and report) |
+| **Stop: Report current state & blockers** | Deliver verified partial results with gaps flagged and explain what blocked progress. | `aria.md` — Workflow 10 |
 
 ### 7. Failure Handling
 
 | Node | Description | Source |
 |------|-------------|--------|
-| **Is failure transient?** | Transient = timeout, network hiccup, rate limit, or a parameter just fixed. Deterministic = permission denied, missing file, unsupported command, policy block. | `base/failure.md` — Retry Policy |
-| **Deterministic Failure: Do NOT retry** | Report the error immediately. No retries for deterministic failures. | `base/failure.md` — Retry Policy |
-| **Already retried once?** | Only one retry is allowed for transient failures. | `base/failure.md` — Retry Policy |
-| **Loop Prevention: Stop & Report** | After one failed retry, report the error and consider alternatives or ask the user. | `base/failure.md` — Retry Policy, `base/core.md` — Operating Rules 6 |
+| **Is failure transient?** | Transient = timeout, network hiccup, rate limit, engine outage (empty search with failing engines). Deterministic = permission denied, missing file, policy block. A zero-hit search is neither: simplify the query and retry once, then report that no results were found. | `aria.md` — Workflow 2 + 10 |
+| **Deterministic Failure: Do NOT retry** | Report the error immediately. No retries for deterministic failures. | `aria.md` — Workflow 10 |
+| **Already retried once?** | Only one retry is allowed for transient failures. | `aria.md` — Workflow 10 |
+| **Loop Prevention: Stop & Report** | Never repeat an identical failing call — adapt or stop and report. | `aria.md` — Workflow 10 |
 
 ### 8. Success & Iteration
 
 | Node | Description | Source |
 |------|-------------|--------|
-| **Has criteria for 'Done' been met?** | Check against the "done" definition established at the start. | `aria.md` — Decision Tree (Budget) |
-| **Has user scope expanded mid-task?** | If the user added new requirements during execution, re-evaluate scope before continuing. Don't silently absorb expanded scope. | `aria.md` — Decision Tree (Budget) |
-| **Claim Audit** | Every output path converges here. Final verification before responding. | `base/core.md` — Operating Rules 5 |
+| **Has the stated plan been completed?** | Finish the one-line plan; stop early only on blockers or the call budget. | `aria.md` — Workflow 1 + 10 |
+| **Has user scope expanded mid-task?** | If the user added new requirements during execution, re-confirm before continuing. Don't silently absorb expanded scope. | `aria.md` — Approval |
+| **Verify Claims** | Every output path converges here. Final verification before responding. | `aria.md` — Workflow 4 |
 
 ## Design Notes
 
-- **All paths converge at Claim Audit.** Whether the agent answers directly, starts a background job, succeeds, or fails — every response passes through a claim audit before reaching the user.
-- **All exit paths go through `Halt` or `HaltBlock`.** The agent never silently disappears. Every stop includes a report of what happened and what's pending.
-- **The confirmation gate sits between tool selection and execution.** This ensures sensitive actions (installs, code with side effects, sudo, changes to the user's files) are never attempted without explicit user approval.
+- **All paths converge at claim verification.** Whether the agent answers directly, starts a background job, succeeds, or fails — every response is verified against session evidence before reaching the user; unverifiable claims are marked **unverified**, never invented.
+- **All exit paths go through `Halt` or `HaltBlock`.** The agent never silently disappears. Every stop includes a report of what happened and what's pending, plus verified partial results with gaps flagged.
+- **The confirmation gate sits between tool selection and execution.** Destructive actions (deleting or overwriting user-owned files, writing outside the workspace, state-changing network calls) are never attempted without explicit user approval. Installs and sudo sit above the gate entirely: they are never executed, only proposed as copy-paste commands — and the shell security layer blocks them anyway.
 - **Failure handling has a single-retry ceiling.** One retry for transient failures, zero for deterministic. After that, the agent stops and reports rather than looping.
+- **An empty result is not a capability verdict.** A search that returns nothing is a query problem: simplify, retry once, then report no results. Never state a knowledge cutoff or claim that web access is unavailable.

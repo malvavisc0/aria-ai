@@ -1,7 +1,5 @@
 """Tests for load_agent_instructions utility."""
 
-from pathlib import Path
-
 import pytest
 
 from aria.agents.instructions import (
@@ -18,19 +16,27 @@ class TestLoadAgentInstructions:
         result = load_agent_instructions("aria")
         assert "Aria" in result
 
-    def test_loads_core_sections_within_aria(self):
-        """Shared and role-specific sections should load for Aria."""
+    def test_loads_consolidated_sections_within_aria(self):
+        """Aria's consolidated prompt should load its own sections."""
         result = load_agent_instructions("aria")
-        assert "Operating Rules" in result
-        assert "## Voice" in result  # Aria-specific section
-        assert "## Research" in result  # Aria-specific section
+        assert "## Hard constraints" in result
+        assert "## Workflow" in result
+        assert "## Output" in result
+        assert "## Voice" in result
 
-    def test_agent_identity_before_base(self):
-        """Agent identity should appear before base sections."""
+    def test_retired_base_content_not_loaded(self):
+        """Retired base-section content must not resurface by default."""
+        result = load_agent_instructions("aria")
+        assert "## Operating Rules" not in result
+        assert "## Tool Priority" not in result
+        assert "## Failure Handling" not in result
+
+    def test_agent_identity_before_operational_rules(self):
+        """Agent identity should appear before operational sections."""
         result = load_agent_instructions("aria")
         aria_pos = result.index("# Aria")
-        core_pos = result.index("## Operating Rules")
-        assert aria_pos < core_pos
+        workflow_pos = result.index("## Workflow")
+        assert aria_pos < workflow_pos
 
     def test_extras_appended(self):
         """Extras should appear in the output."""
@@ -61,7 +67,7 @@ class TestLoadAgentInstructions:
         result = load_agent_instructions("prompt_enhancer")
         assert "Response Style" not in result
         assert "Prompt Enhancer" in result
-        assert "AI Agent Capabilities" in result
+        assert "research assistant" in result  # target-agent capabilities in role line
 
     def test_variables_substituted_in_resident_only(self):
         """Placeholders in resident content are replaced; extras are not templated.
@@ -119,32 +125,18 @@ class TestLoadAgentInstructions:
         )
         assert "No placeholders here" in result
 
-    def test_base_sections_selective_loading(self):
-        """Only requested base sections should be included."""
+    def test_requesting_retired_section_is_skipped(self):
+        """Requesting a removed section name is skipped, not an error."""
         result = load_agent_instructions("prompt_enhancer", base_sections=["core"])
-        assert "Operating Rules" in result
-        assert "## Tools" not in result
-        assert "Failure Handling" not in result
+        assert "Operating Rules" not in result
+        assert "Prompt Enhancer" in result  # identity still loads
 
-    def test_base_sections_default_loads_all(self):
-        """Default (None) should load all base sections."""
-        result = load_agent_instructions("aria")
-        base_dir = Path(__file__).parent.parent / "base"
-        for section in ALL_BASE_SECTIONS:
-            section_path = base_dir / f"{section}.md"
-            if section_path.exists():
-                content = section_path.read_text()
-                first_heading = next(
-                    (line for line in content.splitlines() if line.startswith("## ")),
-                    None,
-                )
-                if first_heading:
-                    assert first_heading.lstrip("# ") in result
+    def test_base_sections_registry_empty(self):
+        """Base sections were consolidated into aria.md; registry stays empty."""
+        assert ALL_BASE_SECTIONS == []
 
     def test_base_sections_empty_list(self):
         """Empty list should load no base sections."""
         result = load_agent_instructions("aria", base_sections=[])
-        # The base ``## Core Rules`` heading must be absent. (Aria's own
-        # prose mentions "Core Rules", so assert the heading, not the substring.)
-        assert "## Core Rules" not in result
-        assert "## Research" in result  # agent-specific still loads
+        assert "## Operating Rules" not in result
+        assert "## Workflow" in result  # agent-specific still loads

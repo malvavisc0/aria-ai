@@ -10,12 +10,13 @@ from pathlib import Path
 INSTRUCTIONS_DIR = Path(__file__).parent
 BASE_SECTIONS_DIR = INSTRUCTIONS_DIR / "base"
 
-# All available base section names, in load order.
-ALL_BASE_SECTIONS: list[str] = [
-    "core",
-    "tools",
-    "failure",
-]
+# All available base section names, in load order. The former core/tools/
+# failure sections were consolidated into aria.md (4B prompt rewrite:
+# one short ordered prompt; tool commands and capabilities live in the
+# tool schemas). The mechanism stays available: to share rules across
+# agents again, add a section name here and drop a ``<name>.md`` file
+# into ``base/``.
+ALL_BASE_SECTIONS: list[str] = []
 
 # Matches any remaining ``{{KEY}}`` placeholder after substitution.
 _PLACEHOLDER_RE = re.compile(r"\{\{[^}]+\}\}")
@@ -41,10 +42,11 @@ def load_agent_instructions(
         variables: Optional mapping used for ``{{KEY}}`` template
             substitution in loaded instruction content.
             Defaults to None.
-        base_sections: Which modular base sections to include.
-            Each entry must be a name from ``ALL_BASE_SECTIONS``
-            (e.g. ``["core", "tools"]``).
-            ``None`` loads every section (backward-compatible default).
+        base_sections: Which modular base sections to include. Each entry
+            must name a ``<section>.md`` file in ``base/``; unknown names
+            are skipped. ``None`` loads every section listed in
+            ``ALL_BASE_SECTIONS``, which is empty since the base sections
+            were consolidated into ``aria.md``.
 
     Returns:
         The system prompt as a string.

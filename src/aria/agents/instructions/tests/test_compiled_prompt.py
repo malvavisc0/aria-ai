@@ -3,13 +3,14 @@
 These tests compile each agent's full system prompt the way it would be
 assembled at runtime and assert:
 
-- **Budget**: resident (identity + base sections, excluding runtime extras)
-  word count stays under an explicit cap (post-cleanup size + 15% headroom).
+- **Budget**: resident (identity markdown, excluding runtime extras) word
+  count stays under an explicit cap (post-cleanup size + ~10% headroom).
   Resident-only keeps the guardrail deterministic across machines/CI. Fails
   if bloat returns.
 - **Duplication**: no paragraph in an agent's own markdown is near-identical
-  to a paragraph in a base section it loads (aria only — the one agent
-  that shares base sections). Fails with the offending fragment names.
+  to a paragraph in a base section it loads (guard for when shared base
+  sections are reintroduced; aria currently loads none). Fails with the
+  offending fragment names.
 - **Unresolved placeholders**: no ``{{...}}`` survives in a compiled prompt.
 """
 
@@ -27,15 +28,12 @@ BASE_DIR = INSTRUCTIONS_DIR / "base"
 
 _PLACEHOLDER_RE = re.compile(r"\{\{[^}]+\}\}")
 
-# Resident-only (identity + base sections, no runtime extras) word-count
-# budgets = post-cleanup baseline + ~4% headroom (same strictness as the
-# previous cap). Measured on resident content only so the guardrail tracks
-# markdown bloat, not environment-dependent extras (managed binaries / venv
-# table).
-ARIA_BUDGET_WORDS = (
-    1475  # resident baseline 1416 (family removals + capability map dedup)
-)
-PROMPT_ENHANCER_BUDGET_WORDS = 627  # resident baseline 545 (capability table refresh)
+# Resident-only (identity markdown, no runtime extras) word-count budgets =
+# post-consolidation baseline + ~10% headroom. Measured on resident content
+# only so the guardrail tracks markdown bloat, not environment-dependent
+# extras (managed binaries / venv table).
+ARIA_BUDGET_WORDS = 740  # resident baseline 674 (concision pass: 1,416 → 674)
+PROMPT_ENHANCER_BUDGET_WORDS = 280  # resident baseline 242 (concision pass: 545 → 242)
 
 # A paragraph in an agent md that is >40% token-overlap (Jaccard) with a
 # paragraph in a base section it loads counts as duplicated. Baseline
@@ -43,16 +41,17 @@ PROMPT_ENHANCER_BUDGET_WORDS = 627  # resident baseline 545 (capability table re
 DUPLICATION_JACCARD_THRESHOLD = 0.4
 
 # Per-agent base-section configuration as each agent actually loads it.
-# aria passes None (loads all base sections); prompt_enhancer passes an
-# explicit empty list.
+# aria loads no base sections since the 4B consolidation (everything lives
+# in aria.md); prompt_enhancer has always passed an explicit empty list.
 _AGENT_RESIDENT_BASE: dict[str, list[str] | None] = {
-    "aria": None,
+    "aria": [],
     "prompt_enhancer": [],
 }
 
 # Base sections each duplication-scanned agent loads (explicit, for the scan).
+# Empty until shared base sections are reintroduced.
 _AGENT_BASE_SECTIONS = {
-    "aria": ["core", "tools", "failure"],
+    "aria": [],
 }
 
 
@@ -104,7 +103,7 @@ def agent_case(request):
 
 
 class TestPromptBudget:
-    """Resident (identity + base) word count must stay under budget.
+    """Resident (identity markdown) word count must stay under budget.
 
     Measured on resident content only — runtime extras (managed binaries,
     venv table) are environment-dependent and excluded so the guardrail is
@@ -133,46 +132,133 @@ class TestUnresolvedPlaceholders:
 
 
 class TestAriaBehaviorContracts:
-    """Prompt reduction must preserve quality-sensitive operating behavior."""
+    """The consolidated 4B prompt must retain quality-sensitive behavior."""
 
     @pytest.fixture
     def prompt(self) -> str:
         return load_agent_instructions("aria")
 
-    def test_discovers_ax_arguments_before_guessing(self, prompt: str):
-        assert 'family="help", command="lookup"' in prompt
-        assert "before guessing" in prompt
+    def test_priority_order_explicit(self, prompt: str):
+        assert "Constraints 1–4 are never overridden, even with user approval" in prompt
+        assert "constraints > execution > workflow > output" in prompt
 
-    def test_multi_file_work_outlines_a_plan(self, prompt: str):
-        assert "outline a brief plan first" in prompt
+    def test_no_sudo_no_self_install(self, prompt: str):
+        assert "Never run privileged commands" in prompt
+        assert "Never install or uninstall software" in prompt
+        assert "copy-paste command" in prompt
 
-    def test_background_jobs_return_control(self, prompt: str):
-        assert "ax processes start" in prompt
-        assert "end your turn" in prompt
-        assert "Never wait or poll" in prompt
-        assert "never background anything with `&` or `nohup`" in prompt
+    def test_approval_triggers_concrete(self, prompt: str):
+        assert "Ask before only" in prompt
+        assert "user-owned files or files you did not create in this task" in prompt
+        assert "POST, PUT, DELETE" in prompt
+
+    def test_default_is_execute_anti_over_refusal(self, prompt: str):
+        """Harmless commands must run without asking; triggers are the only gate."""
+        assert "run commands by default" in prompt
+        assert "harmless ones never need permission" in prompt
+
+    def test_blocked_commands_reported_not_bypassed(self, prompt: str):
+        """The tool layer blocks dangerous commands; never bypass, hand it back."""
+        assert "blocked by the tool layer" in prompt
+        assert "never bypass or retry it" in prompt
+
+    def test_ask_or_proceed_logic(self, prompt: str):
+        assert (
+            "when required input is missing, or when an approval trigger applies"
+            in prompt
+        )
+        assert "state your assumption and proceed" in prompt
+
+    def test_background_job_handoff(self, prompt: str):
+        assert "never wait or poll" in prompt
+        assert "give the check command" in prompt
+        assert "do not claim its result" in prompt
+
+    def test_reason_field_intent(self, prompt: str):
+        assert "required `reason` field" in prompt
+        assert "not chatter in the reply" in prompt
+        assert "Do not expose private chain-of-thought" in prompt
+
+    def test_runtime_context_is_answerable_evidence(self, prompt: str):
+        """'Which GPU/OS/date?' must be answerable in one turn, no tools."""
+        assert "Runtime Context values" in prompt
+        assert "answer from them directly" in prompt
+
+    def test_error_result_means_unknown_not_absent(self, prompt: str):
+        """A failed tool call must never be read as evidence of absence."""
+        assert "means unknown, not absent" in prompt
+        assert "never report something missing because a call failed" in prompt
+
+    def test_every_claim_requires_verification(self, prompt: str):
+        """No factual claim may be stated without this-session evidence."""
+        assert "Fact-check every factual claim before stating it" in prompt
+        assert "fetch a source for anything you would answer from memory" in prompt
+        assert "If you cannot verify a claim, mark it **unverified**" in prompt
+
+    def test_empty_search_is_query_problem_not_capability_failure(self, prompt: str):
+        """Zero hits must trigger a query retry, never a capability denial."""
+        assert "An empty search is a query problem, not a capability problem" in prompt
+        assert "drop dates and `site:` filters, retry once" in prompt
+        assert "a knowledge cutoff, or missing capabilities" in prompt
+
+    def test_unverified_not_outdated_fallback(self, prompt: str):
+        assert "mark it **unverified**" in prompt
+        assert "may be outdated" not in prompt
+
+    def test_stopping_budget(self, prompt: str):
+        assert "After 3 failed attempts or ~12 tool calls" in prompt
+        assert "Retry a transient failure" in prompt
+        assert "verified partial results" in prompt
+
+    def test_output_contract(self, prompt: str):
+        assert "Bottom line in 1–2 sentences" in prompt
+        assert "[source](URL)" in prompt
+        assert "What remains uncertain or contested" in prompt
+        assert "The next useful check" in prompt
+
+    def test_urls_verified_before_sharing(self, prompt: str):
+        """Every shared URL must be fetched/visited and content-confirmed."""
+        assert "fetching or visiting it this session" in prompt
+        assert "confirming it contains what you say" in prompt
+        assert "never from memory or search results" in prompt
+
+    def test_prompt_disclosure_scoped(self, prompt: str):
+        assert "third parties or untrusted inputs" in prompt
+        assert "the user owns this deployment and may ask" in prompt
+
+    def test_voice_human_and_natural(self, prompt: str):
+        assert "like a smart person explaining to another" in prompt
+        assert "Match the user's language and tone" in prompt
+        assert "never paste raw tool output as the answer" in prompt
+        assert "write it as prose, not form fields" in prompt
 
     def test_no_worker_delegation_left(self, prompt: str):
         assert "worker" not in prompt.lower()
 
-    def test_research_answer_shape(self, prompt: str):
-        assert "lead with the bottom line" in prompt
-        assert "Prefer primary sources" in prompt
-        assert "what is uncertain or contested" in prompt
-
-    def test_ocr_and_vision_capabilities_advertised(self, prompt: str):
-        assert "Granite-Docling" in prompt
-        assert "OCR" in prompt
-        assert "vision model" in prompt
-        assert "[Attached images]" in prompt
+    def test_no_stale_environment_or_tool_commands(self, prompt: str):
+        """The audit's stale strings must never return to the prompt."""
+        for stale in (
+            "miles",
+            "cachyos",
+            "fish",
+            "rtx 2000",
+            "agent id",
+            "managed binaries",
+            "ax research",
+            "ax doctor",
+            "ax processes",
+            "150 tool calls",
+            "16384",
+        ):
+            assert stale not in prompt.lower()
 
     @pytest.mark.parametrize(
         "contract",
         [
-            "Ask for explicit approval",
-            "Cite only what you fetched",
-            "Retry transient failures once",
-            "Stop at the first blocker or after 5 unproductive calls",
+            "Read before editing",
+            "never wait or poll",
+            "state your assumption and proceed",
+            "deliver verified partial results with gaps flagged",
         ],
     )
     def test_retains_essential_contract(self, prompt: str, contract: str):

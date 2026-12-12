@@ -8,7 +8,7 @@ class TestStripIrrelevantExtras:
 
     def test_strips_binaries_bullets_only(self):
         extras = (
-            "Runtime context (internal reference — do not reproduce it in replies):\n"
+            "Runtime context (current session values):\n"
             "\n"
             "- **Date**: August 16th 2026 17:00 (CEST)\n"
             "- **Managed binaries**: `/home/d/.aria/bin` (on $PATH) — docling, vllm\n"

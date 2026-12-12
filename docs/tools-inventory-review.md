@@ -5,6 +5,11 @@
 **Scope:** `src/aria/tools`, the eight model-facing tools, and the `ax` dispatcher
 **Evidence:** runtime logs and SQLite state from 2–9 December 2026, plus static analysis of the codebase (all payload figures recomputed from the registry on 9 December 2026)
 
+> **Update (12 December 2026):** the modular `base/*.md` prompt sections were
+> consolidated into `aria.md`. References to `base/tools.md` and
+> `base/core.md` below are historical; the live prompt is `aria.md` and the
+> live API-level inventory is `docs/tools-inventory.md`.
+
 ## 0. Implementation record (9 December 2026)
 
 All recommendations below were implemented on 9 December 2026. Final measured state:

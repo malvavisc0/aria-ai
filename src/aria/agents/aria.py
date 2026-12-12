@@ -25,25 +25,27 @@ class ChatterAgent(FunctionAgent):
     @staticmethod
     def get_system_prompt(extras: str | None = None) -> str:
         """
-        Constructs the system prompt for the agent by combining the base
-        instructions from a Markdown file with optional extra context.
+        Constructs the system prompt for the agent from the consolidated
+        instruction file plus optional extra context.
 
         Args:
             extras: Additional context or instructions to append to the base
-                   instructions. Defaults to an empty string.
+                instructions. Defaults to None (no extra context).
 
         Returns:
             The combined system prompt as a string.
         """
-        return load_agent_instructions(agent_name="aria", extras=extras)
+        return load_agent_instructions(
+            agent_name="aria", extras=extras, base_sections=[]
+        )
 
     @classmethod
     def get_instructions(cls) -> str:
         """Return the full system prompt as the agent would see it at runtime.
 
-        Composes all base sections + agent-specific markdown with the
-        runtime extras (date, OS, restricted builtins, agent ID) that
-        ``get_agent_workflow`` generates via ``get_instructions_extras``.
+        Loads the consolidated ``aria.md`` instructions with the runtime
+        extras (date, OS, workspace, agent ID) that ``get_agent_workflow``
+        generates via ``get_instructions_extras``.
 
         Returns:
             The complete system prompt string.

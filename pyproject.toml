@@ -70,7 +70,6 @@ aria = [
 worker = ["pyproject.toml"]
 "aria.agents.instructions" = [
     "*.md",
-    "base/*.md",
     "reference/*.md",
 ]
 
