@@ -266,6 +266,12 @@ def _action_logs(reason: str, name: str | None) -> str:
             "name": name,
             "stdout": stdout,
             "stderr": stderr,
+            "stdout_file": entry.get("stdout_log", ""),
+            "stderr_file": entry.get("stderr_log", ""),
+            "hint": (
+                "stdout/stderr are tails; read the full logs from "
+                "stdout_file/stderr_file with read_file (offset/length)."
+            ),
         },
     )
 

@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -71,6 +72,22 @@ class TestReadFile:
         assert data["data"]["lines_returned"] == 2
         assert data["data"]["has_more"] is True
         assert data["data"]["lines"] == ["Line 2", "Line 3"]
+
+    def test_read_file_caps_total_characters(self, temp_dir):
+        """Wide files must not return hundreds of KB in one call."""
+        wide = temp_dir / "wide.txt"
+        wide.write_text("\n".join("x" * 1500 for _ in range(40)))
+
+        result = read_file(
+            reason="Testing character cap",
+            file_name=str(wide),
+            max_lines=40,
+        )
+        data = json.loads(result)
+
+        content_chars = sum(len(line) for line in data["data"]["lines"])
+        assert content_chars <= 25_000
+        assert data["data"]["has_more"] is True
 
     def test_read_file_caps_at_max_lines(self, sample_files):
         """Test that read_file caps lines instead of erroring."""
@@ -193,9 +210,31 @@ class TestSearchFiles:
         assert data["data"]["total_matches"] >= 1
         assert len(data["data"]["matches"]) >= 1
 
+    def test_search_results_are_persisted_when_large(self, sample_files, monkeypatch):
+        """Large result sets must expose the full output file, not truncate."""
+
+        def fake_persist(
+            tool: str, suffix: str, items: list[Any]
+        ) -> tuple[list[Any], str, bool]:
+            return items[:1], "/tmp/search_results.jsonl", True
+
+        monkeypatch.setattr("aria.tools.files.search_ops.persist_items", fake_persist)
+
+        result = search_files(
+            reason="Testing persistence",
+            pattern="",
+            mode="name",
+            path=str(sample_files),
+        )
+        data = json.loads(result)["data"]
+
+        assert data["results_file"] == "/tmp/search_results.jsonl"
+        assert data["preview_truncated"] is True
+        assert data["count"] >= 1
+
     def test_search_invalid_mode(self, sample_files):
         """Test error for invalid mode."""
-        result = search_files(
+        result = cast(Any, search_files)(
             reason="Testing invalid mode",
             pattern="test",
             mode="invalid",

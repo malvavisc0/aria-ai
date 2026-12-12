@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import httpx
 
+from aria.tools._network_guard import URLNotPublicError
 from aria.tools.search import download, get_youtube_video_transcription
 from aria.tools.search.tests._download_helpers import (
     _needs_markitdown,
@@ -14,12 +15,17 @@ from aria.tools.search.tests._download_helpers import (
 )
 
 
+def _reject_url(url: str) -> str:
+    raise URLNotPublicError("not public")
+
+
 def _streaming_client(mock_client_class, body: bytes, content_type: str) -> MagicMock:
     """Build an ``httpx.Client`` mock speaking the streaming API."""
     mock_response = MagicMock()
     mock_response.headers = {"content-type": content_type}
     mock_response.encoding = None
     mock_response.raise_for_status = Mock()
+    mock_response.is_redirect = False
     mock_response.iter_bytes.return_value = [body]
 
     stream_cm = MagicMock()
@@ -203,6 +209,16 @@ class TestYouTubeTranscription:
 class TestEdgeCases:
     """Test edge cases and error conditions."""
 
+    def test_private_url_is_rejected_before_fetch(self, monkeypatch):
+        """Downloads must not reach loopback/private addresses."""
+        monkeypatch.setattr(
+            "aria.tools.search._download_internals.validate_public_url",
+            _reject_url,
+        )
+        result_json = download("Test", "http://127.0.0.1/file")
+        payload = json.loads(result_json)
+        assert payload["data"]["error"]["code"] == "url_not_public"
+
     @patch("aria.tools.search._download_internals.httpx.Client")
     def test_get_file_with_http_error(self, mock_client_class):
         """Test that a non-retryable HTTP status surfaces its code."""
@@ -229,6 +245,46 @@ class TestEdgeCases:
         assert payload["status"] == "error"
         assert payload["data"]["error"]["code"] == "url_download_failed"
         assert "HTTP error 404" in payload["data"]["error"]["message"]
+
+    @patch("aria.tools.search._download_internals.httpx.Client")
+    def test_redirect_does_not_replay_authorization_header(self, mock_client_class):
+        """A redirect hop must not carry caller credentials to another host."""
+        redirect_response = MagicMock()
+        redirect_response.status_code = 302
+        redirect_response.headers = {"location": "http://other.example/data.txt"}
+
+        final_response = MagicMock()
+        final_response.headers = {"content-type": "text/plain"}
+        final_response.encoding = None
+        final_response.raise_for_status = Mock()
+        final_response.iter_bytes.return_value = [b"body"]
+
+        redirect_cm = MagicMock()
+        redirect_cm.__enter__.return_value = redirect_response
+        redirect_cm.__exit__.return_value = False
+        final_cm = MagicMock()
+        final_cm.__enter__.return_value = final_response
+        final_cm.__exit__.return_value = False
+
+        mock_client = MagicMock()
+        mock_client.stream.side_effect = [redirect_cm, final_cm]
+        mock_client.__enter__.return_value = mock_client
+        mock_client.__exit__.return_value = False
+        mock_client_class.return_value = mock_client
+
+        result_json = download(
+            "Testing auth redirect",
+            "http://api.example/data.txt",
+            custom_headers={"Authorization": "Bearer secret"},
+        )
+        payload = json.loads(result_json)
+        assert payload["status"] == "success"
+
+        first_call = mock_client.stream.call_args_list[0]
+        assert first_call.kwargs["headers"]["Authorization"] == "Bearer secret"
+        second_call = mock_client.stream.call_args_list[1]
+        assert "Authorization" not in second_call.kwargs["headers"]
+        assert second_call.args[1] == "http://other.example/data.txt"
 
     def test_get_file_with_invalid_format(self):
         """Test download with invalid output format."""

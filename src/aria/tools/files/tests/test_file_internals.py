@@ -24,9 +24,15 @@ from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 from aria.tools.files.listing import (
     _build_directory_tree,
     _count_tree_items,
+    _preview_tree,
 )
 from aria.tools.files.read_ops import _count_lines_efficiently, _read_lines_streaming
-from aria.tools.files.search_ops import _search_names
+from aria.tools.files.search_ops import (
+    DEFAULT_MAX_RESULTS,
+    _match_line,
+    _search_names,
+    _search_params,
+)
 from aria.tools.files.write_operations import (
     _atomic_write,
     _modify_lines_streaming,
@@ -43,7 +49,7 @@ class TestErrorResponse:
         data = json.loads(result)
         assert data["status"] == "error"
         assert data["tool"] == "read"
-        assert "security" in data["error"]["message"].lower()
+        assert "security" in data["data"]["error"]["message"].lower()
 
     def test_file_operation_error_response(self):
         """Test error response for FileOperationError."""
@@ -51,7 +57,7 @@ class TestErrorResponse:
         result = _error_response("write", "test.txt", exc)
         data = json.loads(result)
         assert data["status"] == "error"
-        assert "operation failed" in data["error"]["message"].lower()
+        assert "operation failed" in data["data"]["error"]["message"].lower()
 
     def test_os_error_response(self):
         """Test error response for OSError."""
@@ -59,7 +65,7 @@ class TestErrorResponse:
         result = _error_response("write", "test.txt", exc)
         data = json.loads(result)
         assert data["status"] == "error"
-        assert "access denied" in data["error"]["message"].lower()
+        assert "access denied" in data["data"]["error"]["message"].lower()
 
     def test_permission_error_response(self):
         """Test error response for PermissionError."""
@@ -67,7 +73,7 @@ class TestErrorResponse:
         result = _error_response("read", "test.txt", exc)
         data = json.loads(result)
         assert data["status"] == "error"
-        assert "access denied" in data["error"]["message"].lower()
+        assert "access denied" in data["data"]["error"]["message"].lower()
 
     def test_unexpected_error_response(self):
         """Test error response for unexpected exceptions."""
@@ -75,7 +81,26 @@ class TestErrorResponse:
         result = _error_response("read", "test.txt", exc)
         data = json.loads(result)
         assert data["status"] == "error"
-        assert "unexpected" in data["error"]["message"].lower()
+        assert "unexpected" in data["data"]["error"]["message"].lower()
+
+    def test_type_error_is_actionable_invalid_args(self):
+        """Malformed tool-call kwargs must tell the model what to pass."""
+        exc = TypeError(
+            "write_file() missing 2 required positional arguments: "
+            "'file_name' and 'contents'"
+        )
+        result = _error_response(
+            "write_file",
+            "test.txt",
+            exc,
+            "Testing",
+            accepted_args=["reason", "file_name", "contents", "mode"],
+        )
+        data = json.loads(result)
+        error = data["data"]["error"]
+        assert error["code"] == "INVALID_ARGS"
+        assert error["recoverable"] is True
+        assert "contents" in error["how_to_fix"]
 
 
 class TestValidateInputs:
@@ -532,6 +557,21 @@ class TestBuildDirectoryTree:
             assert tree["type"] == "directory"
             assert tree["truncated"] is True
 
+    def test_build_tree_keeps_all_children(self):
+        """The full tree is built; previews are bounded separately."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir_path = Path(tmpdir)
+            for i in range(105):
+                (tmpdir_path / f"f{i}.txt").write_text("x")
+
+            tree = _build_directory_tree(tmpdir_path, 0, 2)
+            assert len(tree["children"]) == 105
+            assert "truncated" not in tree
+
+            preview = _preview_tree(tree)
+            assert len(preview["children"]) == 20
+            assert preview["children_omitted"] == 85
+
     def test_build_tree_permission_error(self):
         """Test handling of permission errors."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -604,3 +644,25 @@ class TestSearchNameTruncation:
             matches, truncated = _search_names(root, regex, False, 1)
             assert matches == ["f0.txt"]
             assert truncated is False
+
+
+class TestSearchParameters:
+    """search_files parameters are honored; large output is persisted."""
+
+    def test_defaults(self):
+        params = _search_params(None, None, None, None, None, None, ".")
+        assert params[3] == DEFAULT_MAX_RESULTS
+        assert params[4] == 3
+        assert params[5] == 2
+
+    def test_negative_values_are_clamped(self):
+        params = _search_params(None, None, None, -5, -1, -1, ".")
+        max_results, max_depth, context_lines = params[3:6]
+        assert max_results == 1
+        assert max_depth == 0
+        assert context_lines == 0
+
+    def test_match_line_preserves_long_lines(self):
+        hit = _match_line(["a" * 5000], re.compile("a"), 0, 0)
+        assert hit is not None
+        assert len(hit["line_content"]) == 5000

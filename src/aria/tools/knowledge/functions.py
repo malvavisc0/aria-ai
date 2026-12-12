@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from aria.config.api import KnowledgeHub
 from aria.tools import Reason, err, ok
+from aria.tools._output import persist_items
 from aria.tools.decorators import log_tool_call
 from aria.tools.knowledge.models import KnowledgeIndexStateModel
 
@@ -128,21 +129,27 @@ async def knowledge_search(
             message="Knowledge retrieval timed out after 30s",
             how_to_fix="Retry, or run knowledge status to check the indexer.",
         )
-    return ok(
-        tool=_TOOL,
-        reason=reason,
-        data={
-            "query": query,
-            "count": len(hits),
-            "top_k": limit,
-            "results": hits,
-            "hint": (
-                "Cite the source field when using these excerpts."
-                if hits
-                else "No matching chunks. The hub may be empty or still indexing."
-            ),
-        },
-    )
+    preview, results_file, shortened = persist_items(_TOOL, "search", hits)
+    data: dict[str, object] = {
+        "query": query,
+        "count": len(hits),
+        "top_k": limit,
+        "results": preview,
+        "preview_count": len(preview),
+        "preview_truncated": shortened,
+        "hint": (
+            "Cite the source field when using these excerpts."
+            if hits
+            else "No matching chunks. The hub may be empty or still indexing."
+        ),
+    }
+    if results_file:
+        data["results_file"] = results_file
+        data["hint"] = (
+            "The full chunks are in results_file (JSONL); read them with "
+            "read_file (offset/length)."
+        )
+    return ok(tool=_TOOL, reason=reason, data=data)
 
 
 @log_tool_call

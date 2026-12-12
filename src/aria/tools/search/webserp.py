@@ -18,10 +18,11 @@ from aria.tools import (
     get_function_name,
     tool_success_response,
 )
+from aria.tools._output import persist_items
 from aria.tools.decorators import log_tool_call
 
 _DEFAULT_TIMEOUT_SECONDS = 30.0
-_MAX_RESULTS_DEFAULT = 5
+_MAX_RESULTS_DEFAULT = 20
 
 
 @log_tool_call
@@ -35,10 +36,12 @@ def web_search(
     Args:
         reason: Required. Brief explanation of why you are searching.
         query: Search query text.
-        max_results: Maximum results to return (default: 5).
+        max_results: Maximum results to return (default: 20, max 20).
 
     Returns:
         JSON with `count` and `findings` (url, title, content, engine).
+        Zero-hit searches succeed with `count: 0` and a `hint` telling the
+        agent to simplify and retry; engine failures return an error.
     """
     if not query:
         return err(
@@ -56,10 +59,11 @@ def web_search(
             message="max_results must be positive",
             how_to_fix="Pass max_results >= 1.",
         )
+    max_results = min(max_results, 20)
 
     try:
         output = _run_webserp(query=query, max_results=max_results)
-        findings = _parse_output(output)
+        findings, failed_engines = _parse_output(output)
     except Exception as exc:
         logger.exception("webserp search failed")
         return err(
@@ -70,16 +74,47 @@ def web_search(
             how_to_fix="Retry, or try a simpler query.",
         )
 
-    return tool_success_response(
-        get_function_name(),
-        reason,
-        {
-            "count": len(findings),
-            "findings": findings,
-            "params": {"query": query, "max_results": max_results},
-            "success": len(findings) > 0,
-        },
+    if not findings and failed_engines:
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="search_engines_failed",
+            message=(
+                "Search returned no results; failing engines: "
+                + "; ".join(failed_engines)
+            ),
+            how_to_fix=(
+                "Retry once; if it persists, open a known site with browser "
+                "visit or ask the user for a URL."
+            ),
+        )
+
+    data: dict[str, Any] = {
+        "count": len(findings),
+        "findings": findings,
+        "params": {"query": query, "max_results": max_results},
+    }
+    if not findings:
+        data["hint"] = (
+            "Search ran but returned no matches. Simplify the query (drop "
+            "dates and site: filters) and retry once; an empty search does "
+            "not mean web access is unavailable."
+        )
+        return tool_success_response(get_function_name(), reason, data)
+
+    preview, results_file, shortened = persist_items(
+        get_function_name(), "results", findings
     )
+    data["findings"] = preview
+    data["preview_count"] = len(preview)
+    data["preview_truncated"] = shortened
+    if results_file:
+        data["results_file"] = results_file
+        data["hint"] = (
+            "The full result set is in results_file (JSONL); read it with "
+            "read_file (offset/length)."
+        )
+    return tool_success_response(get_function_name(), reason, data)
 
 
 def _run_webserp(*, query: str, max_results: int) -> str:
@@ -100,8 +135,8 @@ def _run_webserp(*, query: str, max_results: int) -> str:
     return result.stdout
 
 
-def _parse_output(output: str) -> list[dict[str, Any]]:
-    """Parse webserp's stdout JSON into a list of normalised findings."""
+def _parse_output(output: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Parse webserp's stdout JSON into findings and failed engines."""
     try:
         data = json.loads(output)
     except json.JSONDecodeError as exc:
@@ -118,7 +153,16 @@ def _parse_output(output: str) -> list[dict[str, Any]]:
         finding = _build_finding(raw)
         if finding is not None:
             findings.append(finding)
-    return findings
+
+    failed: list[str] = []
+    raw_failed = data.get("unresponsive_engines")
+    if isinstance(raw_failed, list):
+        for entry in raw_failed:
+            if isinstance(entry, list) and len(entry) >= 2:
+                failed.append(f"{entry[0]}: {entry[1]}")
+            elif entry:
+                failed.append(str(entry))
+    return findings, failed
 
 
 def _build_finding(raw: dict[str, Any]) -> dict[str, Any] | None:

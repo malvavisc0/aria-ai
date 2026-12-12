@@ -48,6 +48,11 @@ class TestSanitizeToolCallArgs:
     def test_valid_string_is_parsed(self) -> None:
         assert _sanitize_tool_call_args('{"reason": "ok"}') == {"reason": "ok"}
 
+    def test_partial_key_value_fragments_are_dropped(self) -> None:
+        """A truncated argument set must not be executed with guessed fields."""
+        raw = '{"file_name": "/tmp/x", "contents": "abc'
+        assert _sanitize_tool_call_args(raw) == {}
+
 
 class TestSanitizeMessagesReplaySafety:
     """A stored message with malformed tool kwargs must be sanitised on replay."""

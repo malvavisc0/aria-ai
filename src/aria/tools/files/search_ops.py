@@ -3,11 +3,12 @@
 import re
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from loguru import logger
 
 from aria.tools import Reason
+from aria.tools._output import persist_items, persist_payload
 from aria.tools.decorators import tool_function
 from aria.tools.files._internals import (
     _default_dir,
@@ -19,11 +20,11 @@ from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 from aria.tools.files.listing import (
     _build_directory_tree,
     _count_tree_items,
+    _preview_tree,
 )
 
-MAX_CONTENT_FILE_SIZE = 1024 * 1024  # 1MB
-MAX_FILES_SEARCH = 100
-MAX_LINES_PER_FILE = 10000
+MAX_CONTENT_FILE_SIZE = 1024 * 1024  # 1MB per content-search candidate
+DEFAULT_MAX_RESULTS = 500
 
 
 def _iter_paths(
@@ -90,9 +91,16 @@ def _match_line(
 
 
 def _iter_candidate_files(
-    resolved_path: Path, file_pattern: str, recursive: bool
+    resolved_path: Path,
+    file_pattern: str,
+    recursive: bool,
+    skipped: list[int] | None = None,
 ) -> "Iterator[Path]":
-    """Yield candidate files under size limit matching ``file_pattern``."""
+    """Yield files under size limit matching ``file_pattern``.
+
+    ``skipped`` (optional) receives the count of files too large to scan so
+    the caller can report the omission instead of silently hiding it.
+    """
     for file_path in _iter_paths(resolved_path, file_pattern, recursive):
         if not file_path.is_file():
             continue
@@ -105,20 +113,20 @@ def _iter_candidate_files(
                 f"Skipping {file_path}: size {size} exceeds "
                 f"limit {MAX_CONTENT_FILE_SIZE}"
             )
+            if skipped is not None:
+                skipped[0] += 1
             continue
         yield file_path
 
 
 def _read_lines(file_path: Path) -> list[str] | None:
-    """Read up to ``MAX_LINES_PER_FILE`` lines; None on read error."""
+    """Read every line; None on read error.
+
+    Candidate files are capped at 1 MB, so buffering all lines is bounded.
+    """
     try:
-        lines: list[str] = []
         with open(file_path, encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                lines.append(line)
-                if len(lines) > MAX_LINES_PER_FILE:
-                    break
-        return lines
+            return f.readlines()
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -130,21 +138,22 @@ def _search_content(
     recursive: bool,
     max_results: int,
     context_lines: int,
-) -> tuple[list[dict[str, Any]], int, bool]:
+) -> tuple[list[dict[str, Any]], int, int, bool]:
     """Search file contents matching ``regex`` under ``resolved_path``."""
     matches: list[dict[str, Any]] = []
     files_searched = 0
-    files_capped = False
-    for file_path in _iter_candidate_files(resolved_path, file_pattern, recursive):
-        if files_searched >= MAX_FILES_SEARCH:
-            files_capped = True
-            break
+    skipped_large = [0]
+    for file_path in _iter_candidate_files(
+        resolved_path, file_pattern, recursive, skipped_large
+    ):
         files_searched += 1
         lines = _read_lines(file_path)
         if lines is None:
             continue
         rel_path = str(file_path.relative_to(resolved_path))
         for line_num in range(len(lines)):
+            # Read one past the requested limit so we can report that more
+            # exist; the extra match is dropped from the returned list.
             if len(matches) > max_results:
                 break
             hit = _match_line(lines, regex, line_num, context_lines)
@@ -153,8 +162,8 @@ def _search_content(
         if len(matches) > max_results:
             break
 
-    truncated = len(matches) > max_results or files_capped
-    return matches[:max_results], files_searched, truncated
+    truncated = len(matches) > max_results
+    return matches[:max_results], files_searched, skipped_large[0], truncated
 
 
 def _search_params(
@@ -171,9 +180,9 @@ def _search_params(
         mode or "name",
         file_pattern or "**/*",
         True if recursive is None else recursive,
-        500 if max_results is None else max_results,
-        3 if max_depth is None else max_depth,
-        2 if context_lines is None else context_lines,
+        max(1, DEFAULT_MAX_RESULTS if max_results is None else max_results),
+        max(0, 3 if max_depth is None else max_depth),
+        max(0, 2 if context_lines is None else context_lines),
         _default_dir(path),
     )
 
@@ -185,7 +194,7 @@ def _search_params(
 def search_files(
     reason: Reason,
     pattern: str = "",
-    mode: str | None = "name",
+    mode: Literal["name", "content", "tree"] | None = "name",
     file_pattern: str | None = "**/*",
     recursive: bool | None = True,
     max_results: int | None = 500,
@@ -194,6 +203,10 @@ def search_files(
     path: str | None = ".",
 ) -> str:
     """Find files by name, search contents, or show a folder tree.
+
+    Large result sets are persisted as JSON Lines and returned as a
+    bounded preview plus a ``results_file`` path the agent can navigate
+    with ``read_file``.
 
     Args:
         reason: Required. Brief explanation of why you are searching.
@@ -210,7 +223,9 @@ def search_files(
         path: Absolute directory to search; ``"."`` means the workspace root.
 
     Returns:
-        JSON with matches[] (name/content) or tree (tree mode), plus count.
+        JSON with matches[] (name/content) or tree (tree mode), plus
+        counts. When the full result set is large, ``*_file`` points to a
+        JSONL/JSON artifact holding all of it.
     """
     (
         mode_value,
@@ -242,17 +257,26 @@ def search_files(
         if mode_value == "tree":
             tree = _build_directory_tree(resolved_path, 0, max_depth_value)
             total_files, total_directories = _count_tree_items(tree)
+            tree_file, persisted = persist_payload("search_files", "tree", tree)
+            result: dict[str, Any] = {
+                "path": path_value,
+                "tree": _preview_tree(tree) if persisted else tree,
+                "total_files": total_files,
+                "total_directories": total_directories,
+                "mode": "tree",
+                "max_depth": max_depth_value,
+            }
+            if tree_file:
+                result["tree_file"] = tree_file
+                result["preview_truncated"] = True
+                result["hint"] = (
+                    "The full tree is in tree_file; read it with read_file "
+                    "(offset/length)."
+                )
             return _ok(
                 tool="search_files",
                 reason=reason,
-                result={
-                    "path": path_value,
-                    "tree": tree,
-                    "total_files": total_files,
-                    "total_directories": total_directories,
-                    "mode": "tree",
-                    "max_depth": max_depth_value,
-                },
+                result=result,
                 path=path_value,
             )
 
@@ -267,23 +291,41 @@ def search_files(
             )
 
         if mode_value == "name":
-            matches, truncated = _search_names(
+            matches, more = _search_names(
                 resolved_path,
                 regex,
                 recursive_value,
                 max_results_value,
                 file_pattern_value,
             )
+            preview, results_file, preview_shortened = persist_items(
+                "search_files", "name_matches", matches
+            )
+            result = {
+                "pattern": pattern,
+                "mode": "name",
+                "matches": preview,
+                "count": len(matches),
+                "preview_count": len(preview),
+                "truncated": more,
+                "preview_truncated": preview_shortened,
+            }
+            if results_file:
+                result["results_file"] = results_file
+            if more:
+                result["hint"] = (
+                    "More matches exist than max_results. Raise max_results "
+                    "or narrow the path/pattern."
+                )
+            elif results_file:
+                result["hint"] = (
+                    "Full results are in results_file (JSONL); read them "
+                    "with read_file (offset/length)."
+                )
             return _ok(
                 tool="search_files",
                 reason=reason,
-                result={
-                    "pattern": pattern,
-                    "mode": "name",
-                    "matches": matches,
-                    "count": len(matches),
-                    "truncated": truncated,
-                },
+                result=result,
                 path=path_value,
                 pattern=pattern,
             )
@@ -296,7 +338,7 @@ def search_files(
                     message="Content search needs a non-empty pattern.",
                     pattern=pattern,
                 )
-            matches, files_searched, truncated = _search_content(
+            matches, files_searched, skipped_large, more = _search_content(
                 resolved_path,
                 file_pattern_value,
                 regex,
@@ -304,17 +346,36 @@ def search_files(
                 max_results_value,
                 context_lines_value,
             )
+            preview, results_file, preview_shortened = persist_items(
+                "search_files", "content_matches", matches
+            )
+            result = {
+                "pattern": pattern,
+                "mode": "content",
+                "matches": preview,
+                "total_matches": len(matches),
+                "preview_count": len(preview),
+                "files_searched": files_searched,
+                "skipped_large_files": skipped_large,
+                "truncated": more,
+                "preview_truncated": preview_shortened,
+            }
+            if results_file:
+                result["results_file"] = results_file
+            if more:
+                result["hint"] = (
+                    "More matches exist than max_results. Raise max_results "
+                    "or narrow the path/file_pattern/regex."
+                )
+            elif results_file:
+                result["hint"] = (
+                    "Full matches are in results_file (JSONL); read them "
+                    "with read_file (offset/length)."
+                )
             return _ok(
                 tool="search_files",
                 reason=reason,
-                result={
-                    "pattern": pattern,
-                    "mode": "content",
-                    "matches": matches,
-                    "total_matches": len(matches),
-                    "files_searched": files_searched,
-                    "truncated": truncated,
-                },
+                result=result,
                 path=path_value,
                 pattern=pattern,
             )

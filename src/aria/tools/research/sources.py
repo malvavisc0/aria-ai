@@ -12,6 +12,7 @@ import json
 import re
 import socket
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from urllib.parse import (
     parse_qsl,
@@ -383,7 +384,17 @@ def _web_search_sync(query: str, limit: int) -> list[Source]:
         payload = json.loads(
             web_search(reason="research", query=query, max_results=limit)
         )
-        findings = payload.get("data", {}).get("findings", [])
+        data = payload.get("data", {})
+        findings = data.get("findings", [])
+        results_file = data.get("results_file")
+        if results_file:
+            # The model-facing payload is a bounded preview; the full list
+            # lives in the persisted JSONL file.
+            findings = [
+                json.loads(line)
+                for line in Path(results_file).read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
     except Exception as exc:
         logger.debug(f"research web search failed: {exc}")
         return []

@@ -418,6 +418,21 @@ class TestDispatch:
             assert payload["data"] == {"results": []}
 
     @pytest.mark.asyncio
+    async def test_top_level_family_args_return_invalid_args(self):
+        """Flattened args (query at top level) must get an actionable error."""
+        result = await ax(
+            reason="test",
+            family="web",
+            command="search",
+            **{"query": "flattened"},
+        )
+        data = json.loads(result)
+        error = data["data"]["error"]
+        assert error["code"] == "invalid_args"
+        assert "query" in error["message"]
+        assert "args" in error["how_to_fix"]
+
+    @pytest.mark.asyncio
     async def test_no_args_returns_missing_required_args(self):
         result = await ax()
         data = json.loads(result)

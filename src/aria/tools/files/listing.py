@@ -9,6 +9,9 @@ def _build_directory_tree(
 ) -> dict[str, Any]:
     """Build directory tree structure recursively.
 
+    The full tree is built; callers persist large trees to a file and
+    return a bounded preview instead of truncating the data.
+
     Args:
         path: Path to build tree from
         current_depth: Current recursion depth
@@ -39,6 +42,34 @@ def _build_directory_tree(
             "type": "directory",
             "error": "Permission denied",
         }
+
+
+def _preview_tree(
+    tree: dict[str, Any],
+    max_depth: int = 2,
+    max_children: int = 20,
+) -> dict[str, Any]:
+    """Return a bounded preview of a tree for the model's context.
+
+    The full tree remains available in the persisted output file.
+    """
+
+    def prune(node: dict[str, Any], depth: int) -> dict[str, Any]:
+        preview = {key: value for key, value in node.items() if key != "children"}
+        if node.get("type") != "directory" or "children" not in node:
+            return preview
+        children = node["children"]
+        if depth >= max_depth:
+            if children:
+                preview["children_omitted"] = len(children)
+            return preview
+        shown = children[:max_children]
+        preview["children"] = [prune(child, depth + 1) for child in shown]
+        if len(children) > max_children:
+            preview["children_omitted"] = len(children) - max_children
+        return preview
+
+    return prune(tree, 0)
 
 
 def _count_tree_items(tree: dict[str, Any]) -> tuple[int, int]:

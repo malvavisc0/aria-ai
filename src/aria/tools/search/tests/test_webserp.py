@@ -65,3 +65,57 @@ class TestWebSearch:
         assert payload["status"] == "success"
         assert payload["data"]["count"] == 1
         assert payload["data"]["findings"][0]["url"] == "https://example.com"
+
+    @patch("aria.tools.search.webserp._run_webserp")
+    def test_default_max_results_is_20(self, mock_run):
+        """Research needs more than a token handful of results."""
+        mock_run.return_value = json.dumps({"results": []})
+
+        web_search("Test", query="hello")
+
+        mock_run.assert_called_once_with(query="hello", max_results=20)
+
+    @patch("aria.tools.search.webserp._run_webserp")
+    def test_max_results_is_capped(self, mock_run):
+        """An oversized request must not return an unbounded result set."""
+        mock_run.return_value = json.dumps({"results": []})
+
+        web_search("Test", query="hello", max_results=10_000)
+
+        mock_run.assert_called_once_with(query="hello", max_results=20)
+
+    @patch("aria.tools.search.webserp._run_webserp")
+    def test_empty_results_include_retry_hint(self, mock_run):
+        """A zero-hit search succeeds with a hint, not a capability verdict."""
+        mock_run.return_value = json.dumps({"results": [], "unresponsive_engines": []})
+
+        result = web_search("Test", query="hello")
+        payload = json.loads(result)
+
+        assert payload["status"] == "success"
+        assert payload["data"]["count"] == 0
+        hint = payload["data"]["hint"]
+        assert "no matches" in hint
+        assert "retry once" in hint
+        assert "does not mean web access is unavailable" in hint
+
+    @patch("aria.tools.search.webserp._run_webserp")
+    def test_engine_failures_with_no_results_return_error(self, mock_run):
+        """Engine outages must surface as a recoverable error, not zero hits."""
+        mock_run.return_value = json.dumps(
+            {
+                "results": [],
+                "unresponsive_engines": [
+                    ["duckduckgo", "timeout"],
+                    ["startpage", "HTTP 403"],
+                ],
+            }
+        )
+
+        result = web_search("Test", query="hello")
+        payload = json.loads(result)
+
+        assert payload["status"] == "error"
+        assert payload["data"]["error"]["code"] == "search_engines_failed"
+        assert "duckduckgo: timeout" in _response_error(result)
+        assert payload["data"]["error"]["recoverable"] is True

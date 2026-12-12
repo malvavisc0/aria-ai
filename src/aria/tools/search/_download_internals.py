@@ -11,13 +11,18 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 from loguru import logger
 
 from aria.tools import (
     utc_timestamp,
+)
+from aria.tools._network_guard import (
+    URLNotPublicError,
+    redirect_request,
+    validate_public_url,
 )
 from aria.tools.search.constants import (
     BINARY_CONTENT_TYPES,
@@ -28,6 +33,9 @@ from aria.tools.search.constants import (
     TIMEOUT,
     USER_AGENTS,
 )
+
+_MAX_REDIRECTS = 5
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 
 
 def _validate_url(url: str) -> str:
@@ -145,28 +153,56 @@ def _retry_delay(attempt: int) -> float:
 
 
 def _fetch_attempt(
-    client: httpx.Client, url: str, max_size: int, attempt: int
+    client: httpx.Client,
+    url: str,
+    max_size: int,
+    attempt: int,
+    headers: dict[str, str],
 ) -> tuple[str | bytes, str, str | None]:
-    """Single fetch attempt; returns (content, content_type, filename)."""
+    """Single fetch attempt; returns (content, content_type, filename).
+
+    ``headers`` are passed per request (not attached to the client) so
+    each redirect hop can drop credentials via the shared redirect policy.
+    """
 
     if attempt > 0:
         time.sleep(_retry_delay(attempt))
 
-    # Stream so the size limit aborts mid-transfer: a chunked response (no
-    # Content-Length) or a lying one would otherwise be buffered fully in
-    # memory before being rejected.
-    chunks: list[bytes] = []
-    total = 0
-    with client.stream("GET", url) as response:
-        response.raise_for_status()
-        content_length = response.headers.get("content-length")
-        if content_length:
-            _check_size_limit(int(content_length), max_size)
-        for chunk in response.iter_bytes():
-            total += len(chunk)
-            _check_size_limit(total, max_size)
-            chunks.append(chunk)
-        return _process_response(b"".join(chunks), response, url, max_size)
+    # Follow redirects manually so every hop passes the SSRF guard;
+    # ``follow_redirects=True`` could redirect a public URL to loopback.
+    logical_url = url
+    hop_headers = headers
+    for _ in range(_MAX_REDIRECTS + 1):
+        validate_public_url(logical_url)
+        chunks: list[bytes] = []
+        total = 0
+        with client.stream("GET", logical_url, headers=hop_headers) as response:
+            if response.status_code in _REDIRECT_STATUSES:
+                location = response.headers.get("location")
+                if not location:
+                    raise ValueError("Redirect response missing Location header")
+                next_url = urljoin(logical_url, location)
+                _, hop_headers = redirect_request(
+                    response.status_code,
+                    "GET",
+                    logical_url,
+                    next_url,
+                    hop_headers,
+                )
+                logical_url = next_url
+                continue
+
+            response.raise_for_status()
+            content_length = response.headers.get("content-length")
+            if content_length:
+                _check_size_limit(int(content_length), max_size)
+            for chunk in response.iter_bytes():
+                total += len(chunk)
+                _check_size_limit(total, max_size)
+                chunks.append(chunk)
+            return _process_response(b"".join(chunks), response, logical_url, max_size)
+
+    raise ValueError(f"Too many redirects (max {_MAX_REDIRECTS})")
 
 
 def _is_retryable_http_status(status_code: int) -> bool:
@@ -187,15 +223,16 @@ def _fetch_file(
         headers.update(custom_headers)
 
     last_exc: Exception | None = None
+    # Headers travel per request, not on the client: each redirect hop
+    # must be able to drop credentials for other origins.
     with httpx.Client(
         timeout=httpx.Timeout(TIMEOUT),
-        follow_redirects=True,
-        headers=headers,
+        follow_redirects=False,
         verify=True,
     ) as client:
         for attempt in range(MAX_RETRIES):
             try:
-                return _fetch_attempt(client, url, max_size, attempt)
+                return _fetch_attempt(client, url, max_size, attempt, headers)
             except httpx.TimeoutException as exc:
                 last_exc = exc
                 last_error = f"Request timeout (attempt {attempt + 1}/{MAX_RETRIES})"
@@ -207,7 +244,7 @@ def _fetch_file(
                     time.sleep(2**attempt)
                     continue
                 break
-            except URLDownloadError:
+            except (URLNotPublicError, URLDownloadError):
                 raise
             except Exception as exc:
                 last_exc = exc

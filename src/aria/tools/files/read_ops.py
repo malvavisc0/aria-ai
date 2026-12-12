@@ -12,17 +12,25 @@ from aria.tools.files.decorators import with_file_operation_error_handling
 from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 
 
-def _read_lines_streaming(file_path: Path, offset: int, length: int) -> list[str]:
+def _read_lines_streaming(
+    file_path: Path,
+    offset: int,
+    length: int,
+    max_chars: int = 24_000,
+) -> list[str]:
     """Read lines from file using streaming.
 
     Lines exceeding ``MAX_LINE_LENGTH`` are truncated with a notice so the
     agent knows to read the file with a smaller ``length`` or use other
-    tools for the full content.
+    tools for the full content. Reading also stops once ``max_chars`` of
+    content is collected so 200 wide lines cannot return a multi-hundred-
+    kilobyte payload to a small model.
 
     Args:
         file_path: Path to the file
         offset: Starting line number (0-indexed)
         length: Number of lines to read (0 = read all remaining)
+        max_chars: Soft character budget for the returned lines
 
     Returns:
         List[str]: Lines read from file (without newline characters)
@@ -30,6 +38,7 @@ def _read_lines_streaming(file_path: Path, offset: int, length: int) -> list[str
     from aria.tools.files.constants import MAX_LINE_LENGTH
 
     lines = []
+    used_chars = 0
     try:
         with open(file_path, encoding="utf-8") as f:
             for i, line in enumerate(f):
@@ -44,7 +53,10 @@ def _read_lines_streaming(file_path: Path, offset: int, length: int) -> list[str
                         f"{len(text) - MAX_LINE_LENGTH:,} chars omitted. "
                         f"Use a smaller length to read this file.]"
                     )
+                if lines and used_chars + len(text) > max_chars:
+                    break
                 lines.append(text)
+                used_chars += len(text)
         return lines
     except OSError as exc:
         raise FileOperationError(f"Failed to read file: {exc}") from exc
@@ -170,20 +182,30 @@ def read_file(
         lines_returned = len(lines)
         next_offset = offset_value + lines_returned
         has_more = next_offset < total_lines
+        chars_returned = sum(len(line) for line in lines)
+
+        data: dict[str, object] = {
+            "file_name": file_name,
+            "lines": lines,
+            "offset": offset_value,
+            "lines_returned": lines_returned,
+            "chars_returned": chars_returned,
+            "total_lines": total_lines,
+            "has_more": has_more,
+            "next_offset": next_offset if has_more else None,
+            "mode": "chunked",
+        }
+        if has_more:
+            # The file itself is the persisted artifact; metadata lets the
+            # agent navigate it instead of receiving the whole file at once.
+            data["hint"] = (
+                f"Continue with offset={next_offset} to read more of {file_name}."
+            )
 
         return _ok(
             tool="read_file",
             reason=reason,
-            result={
-                "file_name": file_name,
-                "lines": lines,
-                "offset": offset_value,
-                "lines_returned": lines_returned,
-                "total_lines": total_lines,
-                "has_more": has_more,
-                "next_offset": next_offset if has_more else None,
-                "mode": "chunked",
-            },
+            result=data,
             file_name=file_name,
         )
 

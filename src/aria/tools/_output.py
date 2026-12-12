@@ -10,14 +10,23 @@ so individual tools don't reimplement the same pattern.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from aria.tools.constants import BASE_DIR
 
 # Retention: files older than this are pruned on each write.
 _RETENTION_DAYS = 7
+
+# Responses above this size are persisted to a file and replaced by a
+# preview. Small responses stay inline so callers keep the full data.
+PERSIST_THRESHOLD = 16_000
+PREVIEW_ITEMS = 20
+PREVIEW_CHARS = 8_000
 
 
 def write_tool_output(tool: str, suffix: str, content: str) -> str:
@@ -44,11 +53,11 @@ def write_tool_output(tool: str, suffix: str, content: str) -> str:
     path = output_dir / f"{ts}_{safe_suffix}_{digest}.txt"
     path.write_text(content, encoding="utf-8")
 
-    _cleanup_old_files(output_dir)
+    cleanup_old_files(output_dir)
     return str(path)
 
 
-def _cleanup_old_files(directory: Path, days: int = _RETENTION_DAYS) -> None:
+def cleanup_old_files(directory: Path, days: int = _RETENTION_DAYS) -> None:
     """Delete files in *directory* older than *days*.
 
     Runs inline after each write — cheap because the directory only
@@ -60,3 +69,47 @@ def _cleanup_old_files(directory: Path, days: int = _RETENTION_DAYS) -> None:
             mtime = datetime.fromtimestamp(file.stat().st_mtime)
             if mtime < cutoff:
                 file.unlink(missing_ok=True)
+
+
+def _jsonl(items: Sequence[Any]) -> str:
+    return "\n".join(json.dumps(item, ensure_ascii=False) for item in items)
+
+
+def preview_items(items: Sequence[Any]) -> tuple[list[Any], bool]:
+    """Return a bounded preview of *items* and whether it was shortened."""
+    preview: list[Any] = []
+    used_chars = 0
+    for item in items:
+        size = len(json.dumps(item, ensure_ascii=False))
+        if preview and (
+            len(preview) >= PREVIEW_ITEMS or used_chars + size > PREVIEW_CHARS
+        ):
+            break
+        preview.append(item)
+        used_chars += size
+    return preview, len(preview) < len(items)
+
+
+def persist_items(
+    tool: str, suffix: str, items: Sequence[Any]
+) -> tuple[list[Any], str | None, bool]:
+    """Persist large item lists and return ``(preview, path, shortened)``.
+
+    The full list is written as JSON Lines (one item per line), so the
+    agent can navigate it with ``read_file(offset=..., length=...)``.
+    Lists at or below ``PERSIST_THRESHOLD`` are returned unchanged.
+    """
+    content = _jsonl(items)
+    if len(content) <= PERSIST_THRESHOLD:
+        return list(items), None, False
+    path = write_tool_output(tool, suffix, content)
+    preview, shortened = preview_items(items)
+    return preview, path, shortened
+
+
+def persist_payload(tool: str, suffix: str, payload: Any) -> tuple[str | None, bool]:
+    """Persist a large JSON payload and report whether it was written."""
+    content = json.dumps(payload, ensure_ascii=False, indent=2)
+    if len(content) <= PERSIST_THRESHOLD:
+        return None, False
+    return write_tool_output(tool, suffix, content), True

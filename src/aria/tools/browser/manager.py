@@ -33,9 +33,18 @@ from pathlib import Path
 from typing import cast
 
 from loguru import logger
-from playwright.async_api import Browser, Page, Playwright, async_playwright
+from playwright.async_api import (
+    Browser,
+    BrowserContext,
+    Page,
+    Playwright,
+    Route,
+    async_playwright,
+)
 
+from aria.core.citations import _is_public_http
 from aria.tools import tool_error_response, tool_success_response
+from aria.tools._output import cleanup_old_files
 from aria.tools.browser.constants import (
     BROWSER_COMMAND_TIMEOUT,
     BROWSER_CONTENT_DIR,
@@ -85,6 +94,7 @@ class BrowserManager:
         _process: Subprocess running browser serve.
         _playwright: Playwright instance.
         _browser: Connected Browser instance.
+        _context: Browser context with the SSRF request guard.
         _page: Current Page instance.
     """
 
@@ -108,6 +118,7 @@ class BrowserManager:
         self._process: subprocess.Popen | None = None
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
+        self._context: BrowserContext | None = None
         self._page: Page | None = None
         # Serialise all page operations — the browser serves a single page
         # and concurrent navigations destroy each other's execution context.
@@ -147,8 +158,16 @@ class BrowserManager:
             )
 
             if not await self._wait_for_cdp():
-                logger.error("Browser CDP endpoint did not become ready")
+                process = self._process
                 self._cleanup_process()
+                stderr = ""
+                if process is not None and process.stderr is not None:
+                    try:
+                        stderr = process.stderr.read(4096) or ""
+                    except Exception as exc:
+                        logger.debug(f"Could not read browser stderr: {exc}")
+                detail = f": {stderr.strip()[-500:]}" if stderr.strip() else ""
+                logger.error(f"Browser CDP endpoint did not become ready{detail}")
                 return False
 
             self._playwright = await async_playwright().start()
@@ -157,6 +176,11 @@ class BrowserManager:
 
             # Browser workaround: ignore SSL errors
             context = await self._browser.new_context(ignore_https_errors=True)
+            # Route every request (navigation, redirects, subresources)
+            # through the SSRF guard; otherwise a public page could redirect
+            # the browser to loopback or cloud metadata.
+            await context.route("**/*", self._guard_request)
+            self._context = context
             self._page = await context.new_page()
 
             logger.info(f"Browser started on port {self._port}")
@@ -189,6 +213,7 @@ class BrowserManager:
                 self._playwright = None
 
         self._cleanup_process()
+        self._context = None
         self._page = None
         logger.info("Browser stopped")
 
@@ -304,6 +329,23 @@ class BrowserManager:
             exc.how_to_fix = "Browser crashed and was restarted. Retry the action."
         return tool_error_response(tool=tool, reason=reason, exc=exc)
 
+    async def _guard_request(self, route: Route) -> None:
+        """Block browser requests to non-public addresses."""
+        url = route.request.url
+        if url.startswith(("about:", "data:", "blob:")):
+            await route.continue_()
+            return
+        try:
+            allowed = await _is_public_http(url)
+        except Exception as exc:
+            logger.warning(f"SSRF check failed for {url}: {exc}")
+            allowed = False
+        if allowed:
+            await route.continue_()
+            return
+        logger.warning(f"Blocked non-public browser request: {url}")
+        await route.abort("blockedbyclient")
+
     def _persist_content(self, content: str, url: str, action: str) -> Path:
         """Write content to a timestamped file and return the path.
 
@@ -317,6 +359,7 @@ class BrowserManager:
         """
         path = _build_content_filepath(url, action)
         path.write_text(content, encoding="utf-8")
+        cleanup_old_files(BROWSER_CONTENT_DIR)
         return path
 
     async def _safe_title(self) -> str:

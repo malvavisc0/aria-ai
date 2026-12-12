@@ -118,6 +118,9 @@ def download(
         output_value = output or "auto"
         validated_format = _validate_format(output_value)
         max_size_value = MAX_FILE_SIZE if max_size is None else max_size
+        if max_size_value <= 0:
+            max_size_value = MAX_FILE_SIZE
+        max_size_value = min(max_size_value, MAX_FILE_SIZE)
 
         download_path_value = str(DOWNLOADS_DIR)
 
@@ -151,6 +154,8 @@ def download(
     except URLDownloadError as exc:
         return tool_error_response(get_function_name(), reason, exc)
     except ContentParsingError as exc:
+        return tool_error_response(get_function_name(), reason, exc)
+    except ToolError as exc:
         return tool_error_response(get_function_name(), reason, exc)
     except Exception as exc:
         logger.exception("download failed unexpectedly")

@@ -18,7 +18,7 @@ from ._state import (
     initial_workflow_state,
     state_reducer,
 )
-from ._utils import generate_agent_id, get_instructions_extras
+from ._utils import get_instructions_extras
 from .context_window import fetch_context_window, resolve_window
 from .memory import BackgroundFlushMemory, IdempotentVectorMemoryBlock
 from .utility import utility_completion
@@ -35,7 +35,6 @@ __all__ = [
     "initial_workflow_state",
     "state_reducer",
     # _utils
-    "generate_agent_id",
     "get_instructions_extras",
     # _factory
     "get_agent_workflow",

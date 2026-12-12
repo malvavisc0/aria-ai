@@ -255,3 +255,35 @@ async def test_screenshot_writes_png_and_returns_metadata(tmp_path: Path) -> Non
     assert payload["data"]["size_bytes"] == 4
     assert payload["data"]["full_page"] is True
     assert payload["data"]["title"] == "Example"
+
+
+@pytest.mark.asyncio
+async def test_guard_request_blocks_non_public_url() -> None:
+    manager = _make_manager()
+    route = AsyncMock()
+    route.request.url = "http://127.0.0.1/admin"
+
+    with patch(
+        "aria.tools.browser.manager._is_public_http",
+        new=AsyncMock(return_value=False),
+    ):
+        await manager._guard_request(route)
+
+    route.abort.assert_awaited_once_with("blockedbyclient")
+    route.continue_.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_guard_request_allows_public_url() -> None:
+    manager = _make_manager()
+    route = AsyncMock()
+    route.request.url = "https://example.com/"
+
+    with patch(
+        "aria.tools.browser.manager._is_public_http",
+        new=AsyncMock(return_value=True),
+    ):
+        await manager._guard_request(route)
+
+    route.continue_.assert_awaited_once()
+    route.abort.assert_not_awaited()

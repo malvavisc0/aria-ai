@@ -2,6 +2,7 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Any, cast
 
 from aria.tools.files import edit_file, write_file
 
@@ -135,11 +136,20 @@ class TestWriteOperations:
         data = json.loads(result)
 
         assert data["status"] == "error"
-        assert "exceed" in data["error"]["message"].lower()
+        assert "exceed" in data["data"]["error"]["message"].lower()
 
     def test_write_file_invalid_path(self):
         result = write_file("Testing invalid path", "../outside.txt", "test")
         assert json.loads(result)["status"] == "error"
+
+    def test_missing_arguments_returns_actionable_error(self):
+        """Malformed tool calls must tell the model which args are required."""
+        result = cast(Any, write_file)("Testing missing args")
+        payload = json.loads(result)
+        error = payload["data"]["error"]
+        assert error["code"] == "INVALID_ARGS"
+        assert error["recoverable"] is True
+        assert "file_name" in error["how_to_fix"]
 
     # --- write_file: append mode ---
 
@@ -167,7 +177,7 @@ class TestWriteOperations:
         assert json.loads(result)["status"] == "error"
 
     def test_write_file_invalid_mode(self):
-        result = write_file(
+        result = cast(Any, write_file)(
             "Testing invalid mode",
             str(self.base_dir / "test.txt"),
             "content",

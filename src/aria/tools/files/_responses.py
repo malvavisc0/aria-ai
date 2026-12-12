@@ -6,7 +6,7 @@ ensuring consistent output format using the Standard Envelope pattern.
 
 from typing import Any
 
-from aria.tools import get_function_name, tool_error_response, tool_response
+from aria.tools import err, get_function_name, tool_response
 
 
 def file_success_response(reason: str, data: dict[str, Any], tool: str = "") -> str:
@@ -34,11 +34,20 @@ def _ok(tool: str, reason: str, result: dict[str, Any], **metadata) -> str:
     return tool_response(tool=tool, reason=reason, data=result, **metadata)
 
 
-def _err(tool: str, reason: str, message: str, **metadata) -> str:
-    """Build a standard error response from a message string."""
-    return tool_error_response(
+def _err(
+    tool: str,
+    reason: str,
+    message: str,
+    code: str = "INVALID_ARGS",
+    how_to_fix: str = "Correct the arguments and retry.",
+    **metadata,
+) -> str:
+    """Build a standard error response for invalid tool arguments."""
+    return err(
         tool=tool,
         reason=reason,
-        exc=RuntimeError(message),
+        code=code,
+        message=message,
+        how_to_fix=how_to_fix,
         **metadata,
     )

@@ -15,11 +15,31 @@ from aria.tools.files._internals import _error_response, _validate_inputs
 from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 
 
+def _accepted_parameters(func: Callable) -> list[str]:
+    """Return parameter names the model may pass to *func*."""
+    return [
+        param.name
+        for param in inspect.signature(func).parameters.values()
+        if param.kind
+        in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    ]
+
+
+def _looks_like_argument_error(exc: TypeError) -> bool:
+    """Distinguish malformed tool-call kwargs from real TypeError bugs."""
+    text = str(exc)
+    return (
+        "missing" in text
+        or "unexpected keyword" in text
+        or "positional argument" in text
+    )
+
+
 def with_file_operation_error_handling(operation_name: str) -> Callable:
     """Decorator for standardized error handling in file operations.
 
-    Handles FileSecurityError, FileOperationError, and general exceptions,
-    returning properly formatted error responses.
+    Handles FileSecurityError, FileOperationError, argument errors, and
+    general exceptions, returning properly formatted error responses.
 
     Args:
         operation_name: Name of the operation for error reporting
@@ -56,6 +76,18 @@ def with_file_operation_error_handling(operation_name: str) -> Callable:
 
             try:
                 return func(*args, **kwargs)
+            except TypeError as exc:
+                if not _looks_like_argument_error(exc):
+                    logger.exception(f"Unexpected error for {file_identifier}")
+                    return _error_response(operation_name, file_identifier, exc, reason)
+                logger.warning(f"Invalid tool arguments for {file_identifier}: {exc}")
+                return _error_response(
+                    operation_name,
+                    file_identifier,
+                    exc,
+                    reason,
+                    accepted_args=_accepted_parameters(func),
+                )
             except FileSecurityError as exc:
                 logger.warning(
                     f"Security validation failed for {file_identifier}: {exc}"

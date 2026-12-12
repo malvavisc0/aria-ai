@@ -4,6 +4,24 @@
 
 A comprehensive guide to all tools available in the `src/aria/tools` package. Each tool returns JSON-formatted responses. Tools are organized into **categories** managed by a centralized registry, plus a unified `ax` dispatcher that routes to domain tools (web, browser, memory, knowledge, research, HTTP, python, processes, documents, mcp).
 
+## Output Size and Persistence
+
+Tools never drop data to fit the model's context. Small results are returned
+inline. When a result set exceeds the inline threshold (~16 KB), the complete
+output is written to disk and the response carries:
+
+- `results_file`/`tree_file`/`content_file`/`stdout_file` — path to the full output.
+- a bounded preview in the normal result field (`matches`, `findings`, `tree`, `entries`, …).
+- `preview_count`/`preview_truncated` (or `truncated` when the caller's own
+  `max_results` limit stopped the search).
+- a `hint` telling the agent to continue with
+  `read_file(offset=..., length=...)`.
+
+Large search results are persisted as JSON Lines (one item per line) so
+`read_file` can navigate them line by line. `read_file` itself is chunked and
+returns `has_more`, `next_offset`, and `chars_returned`; the file on disk is
+the complete artifact.
+
 ## Docstring Convention
 
 All tool function docstrings follow an LLM-friendly format designed to help the LLM make good tool-selection decisions. Each docstring includes:
@@ -166,7 +184,7 @@ Each category has a private loader that lazily imports the tool modules and wrap
 
 **Package:** `aria.tools.browser` -- **Routed via:** `ax` (family `browser`: `visit`, `click`, `screenshot`, `close`) -- **Requires:** Browser (`aria browser download`)
 
-Browser automation using the self-contained Obscura headless browser with Playwright CDP. Supports rendering, screenshots, and stealth mode (default on). Browser starts automatically with the Aria server.
+Browser automation using the self-contained Obscura headless browser with Playwright CDP. Supports rendering, screenshots, and stealth mode (default on). Browser starts automatically with the Aria server. Every request, redirect, and subresource is routed through the SSRF guard; non-public addresses are aborted.
 
 ### `visit_url(reason, url)` -- async
 
@@ -281,7 +299,14 @@ Find files by name (`mode="name"`, regex; empty pattern lists every file),
 search content (`mode="content"`, regex), or show a folder tree
 (`mode="tree"`, depth-limited by `max_depth`).
 
-**Returns:** JSON with `matches[]`, `count`, or `tree`, plus totals.
+The full result set is never truncated. Large result sets are written to
+`results_file` (JSONL) or `tree_file` (JSON), and the response contains a
+bounded `matches`/`tree` preview plus `preview_truncated` and a navigation
+hint. `truncated: true` means the caller's `max_results` limit stopped the
+search; raise it for a complete list.
+
+**Returns:** JSON with `matches[]`, `count`, or `tree`, plus totals, preview
+metadata, and the persisted file path when one was written.
 
 ### `write_file(reason, file_name, contents, mode="overwrite")`
 
@@ -292,7 +317,7 @@ Write or append. Auto-creates parent dirs. Atomic writes with backup.
 | `reason` | `str` | -- | Why you're writing |
 | `file_name` | `str` | -- | Absolute path |
 | `contents` | `str` | -- | Content to write |
-| `mode` | `str` | `"overwrite"` | `"overwrite"` or `"append"` |
+| `mode` | `"overwrite"` \| `"append"` | `"overwrite"` | `"overwrite"` or `"append"` |
 
 **Returns (overwrite):** `bytes_written`, `lines_written`, `created`, `backup_created`
 **Returns (append):** `bytes_appended`, `new_total_lines`, `new_file_size`
@@ -323,7 +348,11 @@ edit_file("Removing code", "module.py", offset=2, length=3)
 
 ### `http_request(reason, method, url, headers?, body?, timeout?)`
 
-General-purpose HTTP requests via `httpx` with redirect following.
+General-purpose HTTP requests via `httpx` with validated redirect following.
+Every URL, including each redirect hop, passes the SSRF guard: loopback,
+private, link-local, and cloud-metadata addresses are rejected with
+`url_not_public`. Response bodies are persisted under the tool output
+directory and pruned after 7 days.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -465,12 +494,15 @@ The agent reports the job's name and ends its turn instead of polling. The TUI s
 | `start` | `name`, `command` | `name`, `pid`, message |
 | `stop` | `name` | `name`, message |
 | `status` | `name` | `name`, `pid`, `status`, `return_code` |
-| `logs` | `name` | `stdout`, `stderr` (tail) |
+| `logs` | `name` | `stdout`, `stderr` (tails), `stdout_file`, `stderr_file` (full logs) |
 | `list` | -- | `processes[]` |
 | `restart` | `name` | `name`, `pid`, message |
 | `signal` | `name`, `signal_name` | `name`, message |
 
 > `action` is injected automatically by the `ax` dispatcher (do not pass it in `args`).
+>
+> `logs` returns bounded tails plus the full `stdout_file`/`stderr_file` paths;
+> read those with `read_file(offset=..., length=...)` for the complete log.
 
 **Security:** Blocklist includes `shutdown`, `reboot`, `halt`, `poweroff`, `mkfs`, `dd`, `shred`, `wipe` (matched by command name).
 
@@ -493,7 +525,7 @@ process("Stopping", action="stop", name="devserver")
 
 **Package:** `aria.tools.search` -- **Routed via:** `ax` (family `web`)
 
-### `web_search(reason, query, max_results=5)`
+### `web_search(reason, query, max_results=20)`
 
 Searches the web using webserp — a metasearch CLI that queries Google, DuckDuckGo, Brave, Yahoo, Mojeek, Startpage, and Presearch in parallel with browser impersonation. No API keys required.
 
@@ -501,13 +533,15 @@ Searches the web using webserp — a metasearch CLI that queries Google, DuckDuc
 |-----------|------|---------|-------------|
 | `reason` | `str` | -- | Why |
 | `query` | `str` | -- | Search query |
-| `max_results` | `int` | `5` | Max results |
+| `max_results` | `int` | `20` | Max results (capped at 20) |
 
-**Returns:** `findings[]` with `url`, `title`, `content`, and `engine` per result. Returns URLs, not page content -- use `visit_url` or `download` to fetch full pages.
+**Returns:** `findings[]` with `url`, `title`, `content`, and `engine` per result. Large result sets add `results_file` (JSONL) and a preview count; read the file for the rest. Returns URLs, not page content -- use `visit_url` or `download` to fetch full pages.
 
 ### `download(reason, url, output="auto", custom_headers?, max_size?, convert_to_markdown=False)`
 
-Download files (PDFs, images, archives, HTML, etc.) to disk.
+Download files (PDFs, images, archives, HTML, etc.) to disk. Every redirect
+hop is checked by the SSRF guard; loopback and private addresses are rejected
+with `url_not_public`.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -515,7 +549,7 @@ Download files (PDFs, images, archives, HTML, etc.) to disk.
 | `url` | `str` | -- | Direct URL |
 | `output` | `str` | `"auto"` | `auto`, `markdown`, `text`, `binary` |
 | `custom_headers` | `Dict[str, str]` | `None` | HTTP headers |
-| `max_size` | `int` | `None` | Max bytes (default 5 MB) |
+| `max_size` | `int` | `None` | Max bytes (default and cap: 5 MB) |
 | `convert_to_markdown` | `bool` | `False` | Convert HTML to markdown |
 
 **Returns:** `file_path`, `metadata` (mime_type, size_bytes), optionally a markdown version.
@@ -574,15 +608,21 @@ Execute shell commands with timeout handling, output capture, and security const
 
 **Response format:**
 
-Single commands return a **flat response** (no wrapper):
+Single commands return a standard envelope whose `data` holds the result:
 
 ```json
 {
-  "command": "echo hello",
-  "return_code": 0,
-  "execution_time": 0.001,
-  "stdout_file": "/path/to/shell_output/20260101_120000_stdout_a1b2c3d4.txt",
-  "stdout_head_tail": "hello"
+  "status": "success",
+  "tool": "shell",
+  "reason": "Echo hello",
+  "timestamp": "2026-01-01T12:00:00Z",
+  "data": {
+    "command": "echo hello",
+    "return_code": 0,
+    "execution_time": 0.001,
+    "stdout_file": "/path/to/shell_output/20260101_120000_stdout_a1b2c3d4.txt",
+    "stdout_head_tail": "hello"
+  }
 }
 ```
 
@@ -590,20 +630,27 @@ Fields `stdout_file`/`stderr_file` and `stdout_head_tail`/`stderr_head_tail`
 are present only when the corresponding output is non-empty. Use `read_file`
 on the returned paths to inspect full output.
 
-Batch commands (2+) return a **results array**:
+Batch commands (2+) return a **results array** under `data`:
 
 ```json
 {
-  "results": [
-    {"command": "echo hello", "return_code": 0, "stdout_file": "/path/.../stdout_*.txt", "stdout_head_tail": "hello", "execution_time": 0.001},
-    {"command": "echo world", "return_code": 0, "stdout_file": "/path/.../stdout_*.txt", "stdout_head_tail": "world", "execution_time": 0.001}
-  ],
-  "execution_time": 0.002,
-  "stopped_early": false
+  "status": "success",
+  "data": {
+    "results": [
+      {"command": "echo hello", "return_code": 0, "stdout_file": "/path/.../stdout_*.txt", "stdout_head_tail": "hello", "execution_time": 0.001},
+      {"command": "echo world", "return_code": 0, "stdout_file": "/path/.../stdout_*.txt", "stdout_head_tail": "world", "execution_time": 0.001}
+    ],
+    "execution_time": 0.002,
+    "stopped_early": false
+  }
 }
 ```
 
-Blocked commands return `return_code: 1` with an `error` field. Timed-out commands include `timed_out: true`.
+Blocked commands return `status: "error"` with the `COMMAND_BLOCKED` code and
+a `how_to_fix` telling the agent to hand the user a copy-paste command.
+Timeouts return `status: "error"` with code `command_timeout`; partial output
+stays available through the `stdout_file`/`stderr_file` context paths. Batch
+responses set `timed_out: true` and a `hint` when any command times out.
 
 ```python
 shell("Git status", commands="git status")

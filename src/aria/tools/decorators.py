@@ -1,6 +1,7 @@
 """Shared decorators for tool functions."""
 
 import inspect
+import json
 import time
 from collections.abc import Callable
 from functools import wraps
@@ -36,6 +37,39 @@ def _extract_args_summary(kwargs: dict) -> str:
     return _truncate(filtered, max_len=400)
 
 
+def _result_status(result: Any) -> tuple[str, str]:
+    """Inspect a structured tool response for an error envelope.
+
+    Tool functions signal expected failures by returning a JSON envelope
+    with ``status: "error"`` instead of raising. Without sniffing the
+    payload the decorator would log every such failure as a success,
+    hiding tool problems from logs and dashboards.
+
+    Returns:
+        ``(status, detail)`` where ``detail`` carries the error code and
+        message for the log line (empty for success).
+    """
+    if not isinstance(result, str):
+        return "success", ""
+    try:
+        payload = json.loads(result)
+    except (json.JSONDecodeError, ValueError):
+        return "success", ""
+    if not isinstance(payload, dict) or payload.get("status") != "error":
+        return "success", ""
+
+    data = payload.get("data")
+    error = data.get("error") if isinstance(data, dict) else None
+    if not isinstance(error, dict):
+        error = payload.get("error")
+    if not isinstance(error, dict):
+        return "error", ""
+
+    code = str(error.get("code", ""))
+    message = _truncate(str(error.get("message", "")), max_len=200)
+    return "error", f' | error_code="{code}" | error="{message}"'
+
+
 def log_tool_call(func: Callable) -> Callable:
     """Decorator that logs tool call entry and exit with structured data.
 
@@ -65,9 +99,10 @@ def log_tool_call(func: Callable) -> Callable:
         try:
             result = func(*args, **kwargs)
             elapsed = time.time() - start
+            status, detail = _result_status(result)
             _tool_log.debug(
-                f"{name} → END | duration={elapsed:.2f}s | status=success"
-                f" | result_len={len(str(result))}"
+                f"{name} → END | duration={elapsed:.2f}s | status={status}"
+                f"{detail} | result_len={len(str(result))}"
             )
             return result
         except Exception as exc:
@@ -92,9 +127,10 @@ def log_tool_call(func: Callable) -> Callable:
         try:
             result = await func(*args, **kwargs)
             elapsed = time.time() - start
+            status, detail = _result_status(result)
             _tool_log.debug(
-                f"{name} → END | duration={elapsed:.2f}s | status=success"
-                f" | result_len={len(str(result))}"
+                f"{name} → END | duration={elapsed:.2f}s | status={status}"
+                f"{detail} | result_len={len(str(result))}"
             )
             return result
         except Exception as exc:
@@ -120,8 +156,8 @@ def tool_function(
 
     Wrapper order (outermost -> innermost):
     1. log_tool_call
-    2. validation decorator (optional)
-    3. error handler decorator (optional)
+    2. error handler decorator (optional)
+    3. validation decorator (optional)
 
     Args:
         operation_name: Operation name passed to the decorator factory.
@@ -136,11 +172,13 @@ def tool_function(
     def decorator(func: Callable) -> Callable:
         result = func
 
-        if error_handler is not None:
-            result = error_handler(operation_name)(result)
-
         if validation_decorator is not None and validate is not None:
             result = validation_decorator(**validate)(result)
+
+        # The error handler must be outermost so it also catches argument
+        # binding errors raised by the validation wrapper itself.
+        if error_handler is not None:
+            result = error_handler(operation_name)(result)
 
         result = log_tool_call(result)
         return result

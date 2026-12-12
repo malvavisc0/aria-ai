@@ -135,7 +135,8 @@ def _execute_command_internal(
 
         logger.info("Command executed with return code {}", result.returncode)
         if result.stdout:
-            logger.info("stdout: {}", result.stdout[:2000])
+            # Output can contain secrets; keep the payload at DEBUG.
+            logger.debug("stdout: {}", result.stdout[:2000])
         if result.stderr:
             logger.debug("stderr: {}", result.stderr[:2000])
         return _build_response(

@@ -1,6 +1,7 @@
 """File write and modification operations."""
 
 from pathlib import Path
+from typing import Literal
 
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -37,7 +38,7 @@ class WriteFileSchema(BaseModel):
         )
     )
     contents: str = Field(description="The full content to write into the file.")
-    mode: str = Field(
+    mode: Literal["overwrite", "append"] = Field(
         default="overwrite",
         description=(
             "'overwrite' to replace the entire file (creates parent dirs), "
@@ -225,7 +226,7 @@ def write_file(
     reason: Reason,
     file_name: str,
     contents: str,
-    mode: str = "overwrite",
+    mode: Literal["overwrite", "append"] = "overwrite",
 ) -> str:
     """Write or append to a file (atomic, dirs auto-created, backup on overwrite).
 

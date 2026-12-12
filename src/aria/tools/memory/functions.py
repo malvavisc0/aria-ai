@@ -3,6 +3,7 @@
 import uuid
 
 from aria.tools import Reason, err, ok
+from aria.tools._output import persist_items
 from aria.tools.decorators import log_tool_call
 from aria.tools.identity import effective_agent_id
 
@@ -183,16 +184,22 @@ def _action_search(
         )
 
     results = db.search(agent_id, query, max_results)
-    return ok(
-        tool=_TOOL,
-        reason=reason,
-        data={
-            "action": "search",
-            "query": query,
-            "results_count": len(results),
-            "results": results,
-        },
-    )
+    preview, results_file, shortened = persist_items(_TOOL, "search", results)
+    data: dict[str, object] = {
+        "action": "search",
+        "query": query,
+        "results_count": len(results),
+        "results": preview,
+        "preview_count": len(preview),
+        "preview_truncated": shortened,
+    }
+    if results_file:
+        data["results_file"] = results_file
+        data["hint"] = (
+            "The full result set is in results_file (JSONL); read it with "
+            "read_file (offset/length)."
+        )
+    return ok(tool=_TOOL, reason=reason, data=data)
 
 
 def _action_list(
@@ -207,16 +214,22 @@ def _action_list(
     When multiple tags are provided, returns entries matching ALL tags.
     """
     entries = db.list_entries(agent_id, tags=tags, max_results=max_results)
+    preview, results_file, shortened = persist_items(_TOOL, "list", entries)
 
-    return ok(
-        tool=_TOOL,
-        reason=reason,
-        data={
-            "action": "list",
-            "count": len(entries),
-            "entries": entries,
-        },
-    )
+    data: dict[str, object] = {
+        "action": "list",
+        "count": len(entries),
+        "entries": preview,
+        "preview_count": len(preview),
+        "preview_truncated": shortened,
+    }
+    if results_file:
+        data["results_file"] = results_file
+        data["hint"] = (
+            "The full entry list is in results_file (JSONL); read it with "
+            "read_file (offset/length)."
+        )
+    return ok(tool=_TOOL, reason=reason, data=data)
 
 
 def _action_update(

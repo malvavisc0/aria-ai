@@ -28,6 +28,7 @@ def _error_response(
     file_name: str,
     exc: Exception,
     reason: str = "",
+    accepted_args: list[str] | None = None,
 ) -> str:
     """Generate secure error response without information disclosure.
 
@@ -36,6 +37,8 @@ def _error_response(
         file_name: The file name involved in the operation
         exc: The exception that occurred
         reason: The agent's stated reason for calling this tool
+        accepted_args: Parameters the tool accepts, used to make malformed
+            tool-call errors actionable for the model
 
     Returns:
         str: JSON formatted error response
@@ -45,7 +48,19 @@ def _error_response(
     recoverable = getattr(exc, "recoverable", False)
     how_to_fix = getattr(exc, "how_to_fix", None)
 
-    if isinstance(exc, FileSecurityError):
+    if isinstance(exc, TypeError):
+        # Malformed tool-call arguments (missing or extra fields) are the
+        # model's most common failure mode; tell it exactly what to pass.
+        error_code = "INVALID_ARGS"
+        error_msg = f"Invalid arguments for {operation}: {exc}"
+        recoverable = True
+        how_to_fix = "Retry with a JSON object containing the tool's arguments"
+        if accepted_args:
+            how_to_fix += f": {', '.join(accepted_args)}."
+        else:
+            how_to_fix += "."
+        logger.warning(f"Invalid tool arguments for {file_name}: {exc}")
+    elif isinstance(exc, FileSecurityError):
         error_msg = f"Security validation failed: {str(exc)}"
         logger.warning(f"Security validation failed for {file_name}: {exc}")
     elif isinstance(exc, FileOperationError):
@@ -71,9 +86,9 @@ def _error_response(
     response = {
         "status": "error",
         "tool": operation,
-        "reason": reason,
+        "reason": reason or f"unspecified_{operation}_operation",
         "timestamp": utc_timestamp(),
-        "error": error_block,
+        "data": {"error": error_block},
     }
 
     return safe_json(response)

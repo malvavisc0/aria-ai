@@ -15,7 +15,7 @@ from typing import Any, Literal, cast
 from loguru import logger
 from pydantic import BaseModel, Field, create_model
 
-from aria.tools import Reason, tool_response
+from aria.tools import Reason, err, tool_response
 from aria.tools.ax.target_factories import (
     _academic_search,
     _browser_click,
@@ -650,6 +650,7 @@ async def ax(
     family: str = "",
     command: str = "",
     args: dict[str, Any] | None = None,
+    **extra: Any,
 ) -> str:
     """Dispatch to a domain tool family with structured I/O.
 
@@ -659,6 +660,24 @@ async def ax(
     Returns:
         Structured JSON response from the target function.
     """
+    if extra:
+        # Small models sometimes flatten the family arguments to the top
+        # level instead of nesting them under ``args``. Return a structured
+        # correction instead of raising an unactionable TypeError.
+        return err(
+            tool="ax",
+            reason=reason or "invalid_args",
+            code="invalid_args",
+            message=(
+                f"Unexpected top-level arguments: {', '.join(sorted(extra))}. "
+                "Command arguments belong inside args."
+            ),
+            how_to_fix=(
+                "Call ax with reason, family, command, and args "
+                '(args is a JSON object, e.g. {"query": "..."}).'
+            ),
+        )
+
     reason_missing = not (reason or "").strip()
     response, ignored, accepted = await _dispatch_ax(reason, family, command, args)
     return _with_warnings(response, reason_missing, ignored, accepted)

@@ -238,14 +238,6 @@ class StatefulAgentWorkflow(AgentWorkflow):
     async def call_tool(self, ctx: Any, ev: ToolCall) -> ToolCallResult:
         """Run the parent tool call step and synchronize custom state.
 
-        Applies deterministic tool-output compression before the result
-        is injected into the agent context, keeping the full output in
-        ``ToolOutput.raw_output`` for logging/diagnostics.
-
-        Tracks cumulative tool output size within the turn. When the
-        running total exceeds the budget, even normally-small outputs
-        are compressed to prevent silent accumulation.
-
         If the parent ``call_tool`` raises unexpectedly, the error is
         caught and wrapped in an error :class:`ToolCallResult` so the
         agent can surface it instead of crashing the workflow.

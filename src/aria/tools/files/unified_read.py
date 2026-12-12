@@ -6,6 +6,8 @@ This module provides 2 unified read tools:
 - search_files: Find files by name, search contents, or show a folder tree
 """
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from aria.tools.files.read_ops import read_file
@@ -55,7 +57,7 @@ class SearchFilesSchema(BaseModel):
             "Empty in name mode lists every file. Ignored in tree mode."
         ),
     )
-    mode: str | None = Field(
+    mode: Literal["name", "content", "tree"] | None = Field(
         default="name",
         description=(
             "'name' = match file names, 'content' = search inside files, "
@@ -71,16 +73,18 @@ class SearchFilesSchema(BaseModel):
         description="Search subdirectories recursively (default: true).",
     )
     max_results: int | None = Field(
-        default=500,
-        description="Maximum matches to return (default: 500).",
+        default=200,
+        description="Maximum matches to return (default: 200, max: 200).",
     )
     max_depth: int | None = Field(
         default=3,
-        description="Folder depth for tree mode (default: 3).",
+        description="Folder depth for tree mode (default: 3, max: 10).",
     )
     context_lines: int | None = Field(
         default=2,
-        description="Lines of context around each match for content mode (default: 2).",
+        description=(
+            "Lines of context around each match for content mode (default: 2, max: 5)."
+        ),
     )
     path: str | None = Field(
         default=".",

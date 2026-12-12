@@ -2,7 +2,6 @@
 
 import os
 import platform
-import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -11,7 +10,6 @@ from loguru import logger
 from aria.config.api import Browser
 from aria.config.api import Vllm as VllmConfig
 from aria.config.folders import Workspace
-from aria.config.models import Chat as ChatConfig
 
 
 def _default_shell() -> str:
@@ -40,24 +38,7 @@ def _gpu_line() -> str | None:
     return f"- **GPU**: {devices}"
 
 
-def generate_agent_id(agent_name: str) -> str:
-    """Generate a unique, human-readable identifier for an agent.
-
-    The generated ID is deterministic in shape but random in value:
-
-    ``{agent_name}_{8-hex-chars}``
-
-    Args:
-        agent_name: Prefix identifying the agent.
-
-    Returns:
-        A unique agent ID string.
-        Example: ``"aria_1a2b3c4d"``.
-    """
-    return f"{agent_name}_{uuid.uuid4().hex[:8]}"
-
-
-def get_instructions_extras(agent_name: str, add_agent_id: bool = True) -> str:
+def get_instructions_extras(agent_name: str) -> str:
     """
     Generates a formatted string containing additional information for
     instructions.
@@ -68,19 +49,14 @@ def get_instructions_extras(agent_name: str, add_agent_id: bool = True) -> str:
     - Default shell and workspace directory
     - Detected NVIDIA GPUs
     - Vision and browser availability
-    - Output-token and tool-call limits
-    - A unique ID generated for the agent (if add_agent_id is True)
     - Managed binaries on $PATH, and a hint for venv CLI extras
 
     Args:
-        agent_name (str): The name of the agent, used for generating a unique
-            agent ID.
-        add_agent_id (bool): Whether to include the unique agent ID in the
-            output string. Defaults to True.
+        agent_name (str): The name of the agent (kept for API stability).
 
     Returns:
         str: A formatted string containing the current date, time, timezone,
-            host information, and optionally agent ID.
+            host information, and capability availability.
     """
 
     def _ordinal_suffix(day: int) -> str:
@@ -101,12 +77,6 @@ def get_instructions_extras(agent_name: str, add_agent_id: bool = True) -> str:
 
     shell_name = _default_shell()
 
-    # Include generation token budget so the model is aware of its limit.
-    max_tok = VllmConfig.max_tokens
-
-    # Include iteration budget so the agent can self-regulate tool usage.
-    max_iter = ChatConfig.max_iteration
-
     # Vision support — so the agent knows if it can analyze images.
     vision = VllmConfig.vision_enabled
 
@@ -117,7 +87,7 @@ def get_instructions_extras(agent_name: str, add_agent_id: bool = True) -> str:
     workspace_path = str(Workspace.path)
 
     lines: list[str] = [
-        "Runtime context (internal reference — do not reproduce it in replies):",
+        "Runtime context (current session values):",
         "",
         f"- **Date**: {date_str} {timestamp.strftime('%H:%M')} ({tz})",
         f"- **System OS**: {host}",
@@ -127,14 +97,10 @@ def get_instructions_extras(agent_name: str, add_agent_id: bool = True) -> str:
     gpu_line = _gpu_line()
     if gpu_line:
         lines.append(gpu_line)
-    lines.extend(
-        [
-            f"- **Vision Support**: {'yes' if vision else 'no'} | **Browser Access**: {'yes' if browser else 'no'}",
-            f"- **Limits**: {max_tok} output tokens, {max_iter} tool calls per response",
-        ]
+    lines.append(
+        f"- **Vision Support**: {'yes' if vision else 'no'} | "
+        f"**Browser Access**: {'yes' if browser else 'no'}"
     )
-    if add_agent_id:
-        lines.append(f"- **Agent ID**: {generate_agent_id(agent_name)}")
 
     for line in (_managed_binaries_line(), _venv_line()):
         if line:
@@ -154,10 +120,16 @@ def _managed_binaries_line() -> str | None:
     try:
         if not bin_path.exists():
             return None
+        # Skip shared libraries (``foo.so``, ``foo.so.1``) — only runnable
+        # binaries the agent could actually invoke belong in the per-turn
+        # context.
         installed = sorted(
             f.name
             for f in bin_path.iterdir()
-            if f.is_file() and not f.name.startswith(".")
+            if f.is_file()
+            and not f.name.startswith(".")
+            and not f.name.endswith(".so")
+            and ".so." not in f.name
         )
     except OSError as e:
         logger.warning(f"Failed to list managed binaries: {e}")

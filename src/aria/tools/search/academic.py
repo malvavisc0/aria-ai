@@ -17,6 +17,7 @@ import httpx
 from loguru import logger
 
 from aria.tools import Reason, ok
+from aria.tools._output import persist_items
 from aria.tools.decorators import log_tool_call
 
 _ATOM = "{http://www.w3.org/2005/Atom}"
@@ -293,7 +294,7 @@ async def academic_results(
             continue
         seen.add(key)
         unique.append(item)
-    unique = unique[: max(1, min(int(max_results) * len(requested), 30))]
+    unique = unique[: max(1, int(max_results) * len(requested))]
     return {
         "query": query,
         "count": len(unique),
@@ -354,4 +355,18 @@ async def academic_search(
         follow_redirects=True,
     ) as client:
         data = await academic_results(client, query, sources, max_results)
+    results = data.get("results", [])
+    preview, results_file, shortened = persist_items(
+        "academic_search", "results", results
+    )
+    data["results"] = preview
+    data["total_count"] = len(results)
+    data["preview_count"] = len(preview)
+    data["preview_truncated"] = shortened
+    if results_file:
+        data["results_file"] = results_file
+        data["hint"] = (
+            "The full result set is in results_file (JSONL); read it with "
+            "read_file (offset/length)."
+        )
     return ok(tool="academic_search", reason=reason, data=data)

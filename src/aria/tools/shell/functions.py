@@ -65,7 +65,9 @@ def _run_shell_command(
     Returns:
         Dict with data payload (stdout, stderr, return_code, etc.).
     """
-    logger.info(f"Executing shell command: {command}")
+    # Commands can contain secrets (tokens, keys); keep them at DEBUG and
+    # truncate so credentials do not reach INFO logs.
+    logger.debug(f"Executing shell command: {command[:500]}")
     _validate_command(command)
 
     actual_timeout = min(
@@ -175,10 +177,30 @@ def _single_command_response(
             working_dir=cmd_working_dir,
             env=cmd_env,
         )
+        result_data = result["data"]
+        if result_data.get("timed_out"):
+            return err(
+                tool=tool_name,
+                reason=reason,
+                code="command_timeout",
+                message=(
+                    "Command timed out; partial output is saved to the "
+                    "listed stdout_file/stderr_file paths."
+                ),
+                how_to_fix=(
+                    "Retry with a larger timeout, or start it with "
+                    "`ax processes start` for long-running work."
+                ),
+                **{
+                    key: value
+                    for key, value in result_data.items()
+                    if key != "timed_out"
+                },
+            )
         return tool_response(
             tool=tool_name,
             reason=reason,
-            data=result["data"],
+            data=result_data,
         )
     except ShellExecutionError as e:
         return err(
@@ -279,6 +301,7 @@ def shell(
     timeout: int | None = None,
     working_dir: str | None = None,
     env: dict[str, str] | None = None,
+    **extra: Any,
 ) -> str:
     """Execute shell commands with timeout and security constraints.
 
@@ -302,6 +325,20 @@ def shell(
         files for chunked reading).
     """
     normalized = _normalize_commands(commands)
+
+    if extra:
+        # Small models sometimes invent argument names (e.g. description).
+        # Return an actionable correction instead of a raw TypeError.
+        return err(
+            tool=get_function_name(),
+            reason=reason or "invalid_args",
+            code="invalid_args",
+            message=f"Unexpected arguments: {', '.join(sorted(extra))}",
+            how_to_fix=(
+                "Use only reason, commands, stop_on_error, timeout, "
+                "working_dir, and env."
+            ),
+        )
 
     if not normalized:
         return err(
@@ -336,6 +373,12 @@ def shell(
     }
     if stopped_early:
         data["stopped_early"] = True
+    if any(result.get("timed_out") for result in results):
+        data["timed_out"] = True
+        data["hint"] = (
+            "One or more commands timed out; partial output is saved. "
+            "Retry with a larger timeout or use `ax processes start`."
+        )
 
     return tool_response(
         tool=get_function_name(),

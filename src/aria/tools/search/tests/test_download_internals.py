@@ -33,6 +33,7 @@ def _streaming_client(
     mock_response.headers = headers or {}
     mock_response.encoding = encoding
     mock_response.raise_for_status = Mock()
+    mock_response.is_redirect = False
     if isinstance(body, Exception):
         mock_response.iter_bytes.side_effect = body
     else:

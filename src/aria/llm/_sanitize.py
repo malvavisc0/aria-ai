@@ -14,7 +14,6 @@ transparently before every API call.
 
 import copy
 import json
-import re
 from typing import TYPE_CHECKING, Any, Iterable, List, Sequence, cast
 
 import httpx
@@ -31,35 +30,7 @@ from llama_index.llms.openai_like import OpenAILike
 from loguru import logger
 from openai.types.chat import ChatCompletionMessageParam
 
-_KV_PATTERN = re.compile(
-    r'"(\w+)"\s*:\s*' r'("(?:[^"\\]|\\.)*"|[\d.]+|true|false|null)'
-)
-
 _JSON_DECODER = json.JSONDecoder()
-
-
-def _literal_value(raw_v: str) -> Any:
-    if raw_v.startswith('"'):
-        return json.loads(raw_v)
-    if raw_v == "true":
-        return True
-    if raw_v == "false":
-        return False
-    if raw_v == "null":
-        return None
-    try:
-        return json.loads(raw_v)
-    except (json.JSONDecodeError, ValueError):
-        return raw_v
-
-
-def _regex_recover(arguments: str) -> dict[str, Any] | None:
-    matches = _KV_PATTERN.findall(arguments)
-    if not matches:
-        return None
-    recovered = {k: _literal_value(raw_v) for k, raw_v in matches}
-    logger.warning("Regex-recovered tool-call arguments: {}", recovered)
-    return recovered
 
 
 def _raw_decode_recover(arguments: str) -> dict[str, Any] | None:
@@ -87,10 +58,12 @@ def _sanitize_tool_call_args(arguments: Any) -> dict[str, Any]:
     ``_postprocess_messages`` it crashes with a 400 Bad Request because
     ``json.loads()`` raises ``JSONDecodeError: Extra data``.
 
-    This helper attempts to recover a valid JSON object from the raw
-    string.  If recovery fails, it returns an empty dict ``{}`` so the
-    request can at least proceed (the tool will report a missing-argument
-    error which is handled gracefully by the agent loop).
+    This helper recovers a complete leading JSON object when the message
+    has trailing garbage.  Partially written key/value fragments are
+    intentionally dropped rather than executed: a tool must never run
+    with a guessed subset of its arguments. If recovery fails, it returns
+    an empty dict ``{}`` so the request can proceed and the tool reports
+    an actionable missing-argument error.
     """
     if isinstance(arguments, dict):
         return arguments
@@ -110,10 +83,6 @@ def _sanitize_tool_call_args(arguments: Any) -> dict[str, Any]:
     recovered = _raw_decode_recover(arguments)
     if recovered is not None:
         return recovered
-
-    regex_result = _regex_recover(arguments)
-    if regex_result is not None:
-        return regex_result
 
     logger.warning(
         "Could not sanitize tool-call arguments, defaulting to {{}}: {}",

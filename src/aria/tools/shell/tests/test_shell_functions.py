@@ -22,6 +22,19 @@ class TestShellSingleCommand:
         """Parse result and return the top-level envelope."""
         return json.loads(result)
 
+    def test_unexpected_argument_returns_structured_error(self):
+        """Invented argument names must not raise an opaque TypeError."""
+        result = shell(
+            reason="Test",
+            commands="echo hi",
+            **{"description": "wrong field"},
+        )
+        payload = json.loads(result)
+        assert payload["status"] == "error"
+        error = payload["data"]["error"]
+        assert error["code"] == "invalid_args"
+        assert "description" in error["message"]
+
     def test_execute_simple_string_command(self):
         """Test executing a simple command string."""
         result = shell(
@@ -74,15 +87,18 @@ class TestShellSingleCommand:
             assert tmpdir in cmd_data["stdout_head_tail"]
 
     def test_execute_command_timeout(self):
-        """Test command execution timeout."""
+        """A timeout must surface as an actionable error, not a success."""
         result = shell(
             reason="Test timeout",
             commands="python3 -c 'import time; time.sleep(10)'",
             timeout=1,
         )
-        cmd_data = self._get_result_data(result)
+        envelope = json.loads(result)
+        error = envelope["data"]["error"]
 
-        assert cmd_data["timed_out"] is True
+        assert envelope["status"] == "error"
+        assert error["code"] == "command_timeout"
+        assert "timed out" in error["message"].lower()
 
     def test_execute_command_error_handling(self):
         """Test command execution with non-zero exit code."""
