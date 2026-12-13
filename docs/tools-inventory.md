@@ -453,7 +453,7 @@ VRAM); it is enabled by default and can be disabled with
 `ARIA_KNOWLEDGE_RERANK_ENABLED=false`.
 `ARIA_KNOWLEDGE_WATCH=true` polls for changed files.
 
-### Research tools (`ax research`)
+### Research tools (`ax` research family)
 
 | Command | Description |
 |---------|-------------|
@@ -792,7 +792,6 @@ Web and browser access are available through the `ax` CLI:
 | Command | Description |
 |---------|-------------|
 | `ax web search "query"` | Web search |
-| `ax web academic "query"` | arXiv / PubMed / Semantic Scholar search |
 | `ax web fetch "url"` | Fetch URL content (auto-detects file vs website) |
 | `ax web youtube "url"` | YouTube transcript |
 | `ax browser visit "url"` | Visit a page in the browser (stays open for click) |
@@ -800,6 +799,10 @@ Web and browser access are available through the `ax` CLI:
 | `ax browser screenshot` | Capture the current page as PNG |
 | `ax browser close` | Close browser page |
 | `ax python run "file"` | Run a Python file |
+
+Academic search (`ax(family="web", command="academic")`) and the research,
+documents, http, and mcp families are agent tool calls, not `ax` CLI
+subcommands.
 
 ---
 
@@ -820,13 +823,13 @@ Web and browser access are available through the `ax` CLI:
 | Download a file | `ax web fetch` |
 | Get a YouTube transcript | `ax web youtube` |
 | Run Python code | `ax python run` |
-| Make HTTP requests | `ax http request` |
+| Make HTTP requests | `ax(family="http", command="request")` |
 | Run a background job | `ax processes start` |
 | Check / stop a background job | `ax processes status` / `logs` / `stop` |
 | Persistent memory | `ax memory <action>` |
 | Reindex knowledge hub | `aria knowledge reindex` or `ax knowledge reindex` |
-| Convert office/PDF to markdown | `ax documents convert` |
-| OCR an image to text | `ax documents extract` |
-| Check Granite-Docling converter | `ax documents status` |
-| List MCP servers | `ax mcp list` |
-| Call an MCP tool | `ax mcp call` |
+| Convert office/PDF to markdown | `ax(family="documents", command="convert")` |
+| OCR an image to text | `ax(family="documents", command="extract")` |
+| Check Granite-Docling converter | `aria documents status` or `ax(family="documents", command="status")` |
+| List MCP servers | `aria mcp list` or `ax(family="mcp", command="list")` |
+| Call an MCP tool | `ax(family="mcp", command="call")` |

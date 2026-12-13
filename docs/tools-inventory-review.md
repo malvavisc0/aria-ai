@@ -173,7 +173,7 @@ There is no TUI, API, or CLI mirror for IMDb, so the blast radius is contained.
 
 **Evidence.** No recorded calls. The feature lives in `src/aria/tools/search/finance.py` (592 lines) with 485 lines of tests (34 tests). It depends on `yfinance`, which is rate-limit-prone and scrapes an API Yahoo changes without notice.
 
-**Recommendation.** Remove it if Aria is not deliberately a finance assistant. The generic alternatives (`ax web search`, `ax http request`, `ax web fetch`) cover occasional price or news questions without a dedicated dependency. If finance stays, treat it as a documented, best-effort extra rather than a core family.
+**Recommendation.** Remove it if Aria is not deliberately a finance assistant. The generic alternatives (`ax web search`, `ax(family="http", command="request")`, `ax web fetch`) cover occasional price or news questions without a dedicated dependency. If finance stays, treat it as a documented, best-effort extra rather than a core family.
 
 **What removal touches (complete list):**
 

@@ -14,13 +14,13 @@ There are three upload types:
 | Upload type | At upload time | Agent access |
 |---|---|---|
 | **Images** (png, jpg, webp, gif, bmp, tiff) | Vision API → text description | `[Image 1 (photo.jpg)]: A red car on a highway…` |
-| **Documents** (pdf, docx, xlsx, pptx, csv, html) | Persisted raw (no conversion) | path listed in prompt → `ax documents convert` on demand |
+| **Documents** (pdf, docx, xlsx, pptx, csv, html) | Persisted raw (no conversion) | path listed in prompt → `ax(family="documents", command="convert")` on demand |
 | **Text/code files** (txt, md, json, xml, yaml, toml, py, js, ts, sh, log, ini, cfg, rst) | Persisted raw (no conversion) | read directly with `read_file` |
 
 Raw uploads of **all** types persist to `~/.aria/workspace/uploads/` and
 their paths are listed in an `[Uploaded files]` block. **No document is
 converted at upload time** — conversion happens only when the agent calls
-`ax documents convert`. This keeps uploads instant even for huge files
+`ax(family="documents", command="convert")`. This keeps uploads instant even for huge files
 and leaves the agent in control of *when* and *whether* to convert.
 
 ## Architecture
@@ -43,7 +43,7 @@ User attaches files in the TUI, CLI, or API
 │  AgentWorkflow.run(prompt)      │ ← Text-only, unchanged
 │  (raw upload paths listed,      │
 │   convert on demand via         │
-│   ax documents convert)         │
+│   ax(family="documents", command="convert"))         │
 └─────────────────────────────────┘
 ```
 
@@ -108,7 +108,7 @@ Fits comfortably in both 32K and 256K context windows.
 Documents of any type are **not** converted at upload time. The upload
 handler persists the raw file into `~/.aria/workspace/uploads/` and the
 prompt lists its path. Conversion happens only when the agent calls the
-`ax documents convert` tool — there is exactly one conversion path.
+`ax(family="documents", command="convert")` tool — there is exactly one conversion path.
 
 ### How it works
 
@@ -118,12 +118,12 @@ prompt lists its path. Conversion happens only when the agent calls the
 2. The prompt lists the raw paths and tells the agent how to access them:
    ```
    [Uploaded files] (raw paths — use `read_file` directly for text/code
-   files, `ax documents convert` for office/HTML/PDF):
+   files, `ax(family="documents", command="convert")` for office/HTML/PDF):
    - /path/t1_abc123_report.pdf
    ```
 
 3. When the agent decides it needs a document, it calls
-   `ax documents convert` with the absolute path. Routing is decided by
+   `ax(family="documents", command="convert")` with the absolute path. Routing is decided by
    file extension:
    - **Already-text** (`.txt`, `.md`, `.json`, `.csv`, `.py`, …) → refused;
      the agent reads them directly with `read_file`.
@@ -175,15 +175,15 @@ uv run aria documents install
 ```
 
 This auto-pulls CUDA torch when an NVIDIA GPU is detected, else CPU
-torch. Check the worker state with either of:
+torch. Check the worker state from the CLI:
 
 ```bash
 uv run aria documents status
-# or, agent-side:
-ax documents status
 ```
 
-The worker is optional. If it is not installed, `ax documents convert`
+or from the agent with `ax(family="documents", command="status")`.
+
+The worker is optional. If it is not installed, `ax(family="documents", command="convert")`
 falls back to MarkItDown for PDFs (`auto` backend) — a quality
 downgrade, not a functional failure.
 
@@ -196,7 +196,7 @@ Already-text formats (`.txt`, `.md`, `.rst`, `.json`, `.csv`, `.xml`,
 
 ### Error handling
 
-`ax documents convert` returns a structured error for missing files,
+`ax(family="documents", command="convert")` returns a structured error for missing files,
 unsupported extensions, oversized files, or failed conversion. The agent
 reads the error and adapts (e.g. falls back, or reports the failure).
 
@@ -233,5 +233,5 @@ resolves the Docling preset through that cache on first conversion.
 | `src/aria/config/pdf.py` | `Pdf`, `DoclingVenv` configuration |
 | `src/aria/scripts/docling.py` | Worker install/detect/uninstall |
 | `src/worker/` | Isolated Granite-Docling worker package |
-| `src/aria/tools/documents/` | `ax documents` tool family (`convert`, `status`) |
+| `src/aria/tools/documents/` | `ax` documents family (`convert`, `extract`, `status`) |
 | `src/aria/config/api.py` | `Vllm.vision_enabled` configuration |

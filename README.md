@@ -27,11 +27,11 @@
 | 🌐 | **Browser Automation** | Obscura self-contained headless browser with CDP/Playwright, rendering, and screenshots |
 | 🔒 | **Privacy First** | Your data stays on your machine |
 | 🌐 | **Web & Academic Research** | Web search, arXiv/PubMed/Semantic Scholar, video transcripts, and more |
-| 🔬 | **Deep Research** | `ax research run` plans sub-questions, searches web + papers + your documents, fetches open-access full text, verifies quotes, audits citations, and writes a cited report |
+| 🔬 | **Deep Research** | `ax(family="research", command="run")` plans sub-questions, searches web + papers + your documents, fetches open-access full text, verifies quotes, audits citations, and writes a cited report |
 | 💻 | **Code Execution** | Safe Python sandbox and shell commands |
 | 📊 | **Knowledge & Memory** | Hybrid RRF retrieval + in-process reranker, verified citations, automatic memory capture with a TUI browser |
-| ⏳ | **Background Jobs & Briefs** | Long crawls, downloads, and scheduled research briefs keep going after Aria replies (`ax processes`, `ax research schedule_add`) |
-| 📄 | **Document Conversion** | Convert office/HTML/PDF uploads to markdown on demand via `ax documents convert` (MarkItDown + optional local Granite-Docling for scanned PDFs) |
+| ⏳ | **Background Jobs & Briefs** | Long crawls, downloads, and scheduled research briefs keep going after Aria replies (`ax processes`, `ax(family="research", command="schedule_add")`) |
+| 📄 | **Document Conversion** | Convert office/HTML/PDF uploads to markdown on demand via `ax(family="documents", command="convert")` (MarkItDown + optional local Granite-Docling for scanned PDFs) |
 | 🔌 | **MCP Integration** | Connect stdio, SSE, and streamable-HTTP MCP servers from the CLI, TUI, and API |
 | 🔧 | **CLI Tool Commands** | Domain-specific CLI commands for web, memory, processes, knowledge, and more |
 
@@ -269,21 +269,16 @@ aria config api           # Show API endpoints
 Agent-facing commands for research, knowledge, code execution, and workflow management.
 
 ```bash
-# Web & academic research
+# Web research
 ax web search "query"         # Web search
-ax web academic "query"       # arXiv / PubMed / Semantic Scholar
 ax web fetch "url"            # Fetch URL content
+ax web youtube "url"          # Fetch a YouTube transcript
 
 # Browser
 ax browser visit "url"        # Open a page (stays open for click)
 ax browser click "selector"   # Click an element
 ax browser screenshot         # Capture the page as PNG
 ax browser close              # Close the page
-
-# Deep research
-ax research run "question"    # Plan, search, verify quotes, write a cited report
-ax research schedule_add "Daily AI" "What changed in AI?" 1440
-ax research schedule_list
 
 # Memory (facts)
 ax memory store "key" "v"     # Store a fact
@@ -305,6 +300,11 @@ ax processes list             # List background processes
 ax doctor preflight            # Verify installation
 ```
 
+Deep research (`run`, `schedule_add`, `schedule_list`) and academic search are
+agent tool families, not `ax` CLI subcommands: the agent calls
+`ax(family="research", command="run")` or `ax(family="web", command="academic")`,
+and the chat accepts `/research <question>`.
+
 ---
 
 ## 🖥️ Terminal UI
@@ -320,7 +320,10 @@ aria chat --continue   # resume the most recent thread
 
 Use `Ctrl+K` for commands and starter prompts, `Ctrl+B` for threads, `Ctrl+N`
 for a new thread, `Ctrl+O` for activity, and `Ctrl+J` to inspect an answer's
-sources and files. `Ctrl+T` previews the Aria Ink, Paper, Sage, and Mono
+sources and files. The composer is multiline: `Enter` sends, while
+`Shift+Enter` or `Alt+Enter` adds a line. The **Enhance** button (hidden on
+narrow terminals) or `Ctrl+E` rewrites the draft in place with the prompt
+enhancer, and `/enhance` toggles enhancement for the next send. `Ctrl+T` previews the Aria Ink, Paper, Sage, and Mono
 themes, including system light/dark detection; `^R` renames the current
 thread. Press `?` or `F1` for the full keyboard reference. While a turn runs, the primary button becomes **Stop**
 (`Ctrl+C` also cancels). The session panel shows context as a charge gauge
