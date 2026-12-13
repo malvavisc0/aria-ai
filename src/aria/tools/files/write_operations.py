@@ -28,22 +28,17 @@ from aria.tools.files.read_ops import _count_lines_efficiently
 class WriteFileSchema(BaseModel):
     """Schema exposed to the LLM for write_file."""
 
-    reason: str = Field(
-        description="Required. Brief explanation of why you are writing this file."
-    )
+    reason: str = Field(description="Why you are writing this file.")
     file_name: str = Field(
         description=(
             "Absolute path to the file to create or overwrite "
             "(e.g. /home/user/project/file.txt)."
         )
     )
-    contents: str = Field(description="The full content to write into the file.")
+    contents: str = Field(description="Full file content.")
     mode: Literal["overwrite", "append"] = Field(
         default="overwrite",
-        description=(
-            "'overwrite' to replace the entire file (creates parent dirs), "
-            "'append' to add content to the end of an existing file."
-        ),
+        description="overwrite | append.",
     )
 
 
@@ -54,9 +49,7 @@ class EditFileSchema(BaseModel):
     how many existing lines to replace/delete, and the new lines to insert.
     """
 
-    reason: str = Field(
-        description="Required. Brief explanation of why you are editing this file."
-    )
+    reason: str = Field(description="Why you are editing this file.")
     file_name: str = Field(
         description=(
             "Absolute path to an existing file to edit "
@@ -71,17 +64,11 @@ class EditFileSchema(BaseModel):
     )
     length: int = Field(
         default=0,
-        description=(
-            "Number of existing lines to remove or replace starting at offset. "
-            "0 = pure insert (no lines removed)."
-        ),
+        description="Lines to remove/replace; 0 = insert.",
     )
     new_lines: list[str] | None = Field(
         default=None,
-        description=(
-            "Lines to insert or use as replacements. "
-            "Omit or null for a pure delete (length > 0, no new lines)."
-        ),
+        description="Replacement lines; omit for delete.",
     )
 
 

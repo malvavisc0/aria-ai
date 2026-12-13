@@ -60,7 +60,7 @@ class PromptEnhancerAgent(FunctionAgent):
         """Return the full system prompt as the agent would see it at runtime.
 
         Uses the shared ``get_instructions_extras`` helper but strips
-        sections irrelevant to the enhancer (managed binaries, venv
+        sections irrelevant to the enhancer (managed tools, venv
         commands) since it never executes commands.
 
         Returns:
@@ -77,13 +77,14 @@ class PromptEnhancerAgent(FunctionAgent):
     def _strip_irrelevant_extras(extras: str) -> str:
         """Remove runtime context lines the enhancer doesn't need.
 
-        Strips the managed-binaries and venv-CLIs bullets since the prompt
+        Strips the managed-tools and venv-CLIs bullets since the prompt
         enhancer never executes commands.
         """
         import re
 
         pattern = re.compile(
-            r"^- \*\*(?:Managed binaries|Venv CLIs)\*\*:.*\n?", re.MULTILINE
+            r"^- \*\*(?:Managed tools|Managed binaries|Venv CLIs)\*\*:.*\n?",
+            re.MULTILINE,
         )
         return pattern.sub("", extras).strip()
 

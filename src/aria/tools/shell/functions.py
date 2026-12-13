@@ -30,19 +30,17 @@ class ShellToolSchema(BaseModel):
     retry with incorrect argument formats.
     """
 
-    reason: str = Field(
-        description="Required. Brief explanation of why you are executing this command"
-    )
-    commands: str = Field(description="The shell command string to execute")
-    stop_on_error: bool = Field(default=True, description="Stop on first failure")
+    reason: str = Field(description="Why you are running this command.")
+    commands: str = Field(description="Command to run.")
+    stop_on_error: bool = Field(default=True, description="Stop on first failure.")
     timeout: int | None = Field(
         default=None,
-        description="Timeout in seconds (default: 30, max: configurable via ARIA_MAX_TIMEOUT)",
+        description="Seconds (default: 30).",
     )
-    working_dir: str | None = Field(default=None, description="Working directory path")
+    working_dir: str | None = Field(default=None, description="Working directory.")
     env: dict[str, str] | None = Field(
         default=None,
-        description="Additional environment variables to set for execution",
+        description="Extra environment variables.",
     )
 
 

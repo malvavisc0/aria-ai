@@ -57,10 +57,7 @@ _FAMILY_LINES: dict[str, str] = {
         "fetch {url} | youtube {url}"
     ),
     "browser": "visit {url} | click {selector} | screenshot | close",
-    "documents": (
-        "convert {file_name} (PDF/Office to markdown) | "
-        "extract {file_name} (image or scan to text) | status"
-    ),
+    "documents": "convert {file_name} | extract {file_name} | status",
     "memory": (
         "store {key, value, tags?} | recall {key} | search {query} | list {tags?} | "
         "update {entry_id, value} | delete {entry_id}"
@@ -69,11 +66,8 @@ _FAMILY_LINES: dict[str, str] = {
         "start {name, command, use_shell?, working_dir?, timeout?} | status {name} | "
         "logs {name} | stop {name} | list | restart {name} | signal {name, signal_name}"
     ),
-    "research": (
-        "run {question, max_sources?, depth?} (deep research to cited report) | "
-        "schedule_* (args via help)"
-    ),
-    "python": "run {code} (sandboxed)",
+    "research": "run {question, max_sources?, depth?} | schedule_* (args via help)",
+    "python": "run {code}",
     "http": "request {method, url, headers?, body?}",
     "knowledge": "status | search {query, top_k?} | reindex",
     "mcp": "list {server?} | call {server, tool, arguments}",
@@ -92,7 +86,7 @@ _DESC_ORDER = (
     "mcp",
 )
 
-_DESC_HEADER = "Run one domain command: ax(family, command, args). Common calls:"
+_DESC_HEADER = "ax(family, command, args) — commands:"
 _DESC_FOOTER = (
     "Any family in detail: family='help', command='lookup', args={'topic': '<family>'}."
 )

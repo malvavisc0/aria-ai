@@ -82,8 +82,8 @@ def get_agent(
     agent = ChatterAgent(
         name="Aria",
         description=(
-            "A friendly conversational AI assistant for natural dialogue, "
-            "general knowledge, and complex reasoning with structured analysis"
+            "A local research and engineering tool for verified answers, "
+            "file work, shell execution, and web research"
         ),
         tools=tools,
         llm=llm,

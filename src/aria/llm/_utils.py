@@ -5,11 +5,9 @@ import platform
 from datetime import datetime
 from pathlib import Path
 
-from loguru import logger
-
 from aria.config.api import Browser
 from aria.config.api import Vllm as VllmConfig
-from aria.config.folders import Workspace
+from aria.config.folders import Bin, Workspace
 
 
 def _default_shell() -> str:
@@ -49,7 +47,7 @@ def get_instructions_extras(agent_name: str) -> str:
     - Default shell and workspace directory
     - Detected NVIDIA GPUs
     - Vision and browser availability
-    - Managed binaries on $PATH, and a hint for venv CLI extras
+    - The managed-tools directory on $PATH
 
     Args:
         agent_name (str): The name of the agent (kept for API stability).
@@ -88,71 +86,19 @@ def get_instructions_extras(agent_name: str) -> str:
 
     lines: list[str] = [
         "Runtime context (current session values):",
-        "",
         f"- **Date**: {date_str} {timestamp.strftime('%H:%M')} ({tz})",
-        f"- **System OS**: {host}",
-        f"- **Shell**: {shell_name}",
-        f"- **Workspace**: `{workspace_path}` (default directory for file and shell operations)",
+        f"- **System OS**: {host} | **Shell**: {shell_name}",
+        f"- **Workspace**: `{workspace_path}` (default for files and shell)",
     ]
     gpu_line = _gpu_line()
     if gpu_line:
         lines.append(gpu_line)
     lines.append(
-        f"- **Vision Support**: {'yes' if vision else 'no'} | "
-        f"**Browser Access**: {'yes' if browser else 'no'}"
+        f"- **Vision**: {'yes' if vision else 'no'} | "
+        f"**Browser**: {'yes' if browser else 'no'}"
+    )
+    lines.append(
+        f"- **Managed tools**: `{Bin.path}` on PATH; list with `ax doctor extras`."
     )
 
-    for line in (_managed_binaries_line(), _venv_line()):
-        if line:
-            lines.append(line)
-
     return "\n".join(lines)
-
-
-def _managed_binaries_line() -> str | None:
-    """Return a bullet listing Aria-managed binaries, or None on IO error.
-
-    The binaries directory is created during init; this only reads it.
-    """
-    from aria.config.folders import Bin
-
-    bin_path = Bin.path
-    try:
-        if not bin_path.exists():
-            return None
-        # Skip shared libraries (``foo.so``, ``foo.so.1``) — only runnable
-        # binaries the agent could actually invoke belong in the per-turn
-        # context.
-        installed = sorted(
-            f.name
-            for f in bin_path.iterdir()
-            if f.is_file()
-            and not f.name.startswith(".")
-            and not f.name.endswith(".so")
-            and ".so." not in f.name
-        )
-    except OSError as e:
-        logger.warning(f"Failed to list managed binaries: {e}")
-        return None
-
-    listing = f" — {', '.join(installed)}" if installed else ""
-    return f"- **Managed binaries**: `{bin_path}` (on $PATH){listing}"
-
-
-def _venv_line() -> str | None:
-    """Return the venv-CLIs hint bullet, or None when no venv extras exist.
-
-    The full categorized list stays on demand: available via
-    ``ax doctor extras``.
-    """
-    from aria.cli.extras import venv_extras_available
-
-    try:
-        if venv_extras_available():
-            return (
-                "- **Venv CLIs**: extra CLI tools are installed in the active "
-                "venv — list via `ax doctor extras`."
-            )
-    except OSError as e:
-        logger.warning(f"Failed to list venv extras: {e}")
-    return None

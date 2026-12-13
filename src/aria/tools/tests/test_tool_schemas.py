@@ -177,14 +177,13 @@ class TestAriaAgentToolSchemas:
     def test_total_tool_payload_stays_small(self):
         """Names, descriptions, and schemas the model reads every turn.
 
-        Recalibrated 2026-12-09 after the family removals and the
-        list_files/search_files merge: worst case (all families
-        advertised) measures ~8.1k chars. Cap set at 8,500 to leave
-        room for a new small tool while catching bloat.
+        Recalibrated 2026-12-13 after the 4B prompt/tool trim: worst
+        case (all families advertised) measures ~6.7k chars. Cap set at
+        7,000 to leave a little room while catching bloat.
         """
         total = sum(
             len(t.metadata.description)
             + len(json.dumps(t.metadata.get_parameters_dict()))
             for t in self.tools
         )
-        assert total <= 8_500, f"tool payload grew to {total} chars"
+        assert total <= 7_000, f"tool payload grew to {total} chars"

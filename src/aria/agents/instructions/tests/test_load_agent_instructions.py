@@ -19,10 +19,10 @@ class TestLoadAgentInstructions:
     def test_loads_consolidated_sections_within_aria(self):
         """Aria's consolidated prompt should load its own sections."""
         result = load_agent_instructions("aria")
-        assert "## Hard constraints" in result
+        assert "## Rules" in result
         assert "## Workflow" in result
         assert "## Output" in result
-        assert "## Voice" in result
+        assert "## Capabilities" in result
 
     def test_retired_base_content_not_loaded(self):
         """Retired base-section content must not resurface by default."""

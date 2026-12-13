@@ -30,27 +30,22 @@ ALL_CATEGORIES = [
 # Descriptions written for the LLM — avoid jargon, describe when to use
 DESCRIPTIONS = {
     "shell": (
-        "Execute terminal commands and return stdout/stderr with parsed exit "
-        "codes. Use this to run CLI tools, git, or any shell binary. Writes to "
-        "the workspace only. Not for Python computations — use `ax python run` "
-        "for those. Not for background jobs — use `ax processes start`; never "
-        "background anything with `&` or `nohup` here."
+        "Run shell commands; returns exit code, stdout, stderr. Use for CLI "
+        "tools, git, and system checks. Writes only in the workspace. Use "
+        "`ax python run` for Python and `ax processes start` for background "
+        "jobs; never use `&` or `nohup` here."
     ),
     "read_file": (
-        "Read a text file in chunks. Use offset/length to page through large "
-        "files. Returns lines with line numbers and metadata. For PDFs and "
-        "office files, run `ax documents convert` first, then read the "
-        "produced markdown."
+        "Read a text file in chunks; use offset/length to page. For PDFs and "
+        "office files, use the ax documents family first, then read the markdown."
     ),
     "write_file": (
-        "Write text content to a file. Creates parent directories "
-        "automatically. Overwrites existing files. Use edit_file for partial "
-        "changes to existing files."
+        "Write full text to a file; creates parent directories and overwrites. "
+        "Use edit_file for partial changes."
     ),
     "edit_file": (
-        "Modify a file in place with insert/replace/delete operations at "
-        "specific line numbers. Read the file first to know the line numbers. "
-        "Returns changed line count."
+        "Edit a file at specific line numbers. Read it first; returns changed "
+        "line count."
     ),
     "search_files": (
         "Find files by name (mode='name', regex on file names), search file "
