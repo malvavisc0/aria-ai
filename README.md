@@ -222,7 +222,7 @@ aria server status    # Check status
 aria llm install         # Build isolated vLLM venv + install pinned wheel
 aria llm install --version 0.35.0  # Install a specific pinned release
 aria llm update          # Recreate the isolated venv at the latest PyPI release
-aria llm status          # Check installation status, version, and venv path
+aria llm status          # Check installation status, version, venv path, and endpoint health
 aria llm info            # Show vLLM configuration details
 aria llm start           # Start the vLLM server
 aria llm stop            # Stop the vLLM server
@@ -326,9 +326,13 @@ narrow terminals) or `Ctrl+E` rewrites the draft in place with the prompt
 enhancer, and `/enhance` toggles enhancement for the next send. `Ctrl+T` previews the Aria Ink, Paper, Sage, and Mono
 themes, including system light/dark detection; `^R` renames the current
 thread. Press `?` or `F1` for the full keyboard reference. While a turn runs, the primary button becomes **Stop**
-(`Ctrl+C` also cancels). The session panel shows context as a charge gauge
-(`◈ 18k/128k  █▏░░░░░░░░ 14%`) and shows the last turn's approximate decode
-speed (`◷ 43 tok/s`). It keeps failures visible while folding healthy tools
+(`Ctrl+C` also cancels). The session panel shows chat endpoint health
+(`✓ endpoint host`, `! endpoint host` when the server rejects the API key,
+or `? endpoint host` when a probe is inconclusive), context as a charge gauge
+(`◈ 18k/128k  █▏░░░░░░░░ 14%`), and the last turn's approximate decode
+speed (`◷ 43 tok/s`). Turns fail fast when the connection is refused or the
+API key is rejected; a slow probe never blocks a turn by itself. It keeps
+failures visible while folding healthy tools
 behind **N more tools**. Evidence and Activity hints appear only
 when they apply. On narrow terminals, the Threads drawer opens over the
 transcript, the wordmark hides, and the model block compacts to **N fixes**.

@@ -42,6 +42,8 @@ Example:
     ```
 """
 
+import asyncio
+
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -214,7 +216,7 @@ def uninstall_command():
 
 @app.command("status")
 def check_status():
-    """Check vLLM installation status, version, and venv path.
+    """Check vLLM installation status, version, venv path, and endpoint reachability.
 
     Example:
         ```bash
@@ -222,6 +224,7 @@ def check_status():
         ```
     """
     from aria.config.api import Vllm as VllmConfig
+    from aria.llm.health import check_endpoint, display_url
 
     table = Table(show_header=True, header_style="bold cyan")
     table.add_column("Property", style="cyan", width=20)
@@ -235,6 +238,31 @@ def check_status():
     else:
         table.add_row("vLLM", "[red]✗ Not installed[/red]")
         table.add_row("Install", "Run: aria llm install")
+
+    endpoint = asyncio.run(check_endpoint())
+    endpoint_url = display_url(endpoint.url)
+    if not endpoint.url:
+        table.add_row(
+            "Endpoint",
+            f"[yellow]– not configured[/yellow] — {endpoint.detail}",
+        )
+    elif endpoint.reachable is False:
+        table.add_row(
+            "Endpoint",
+            f"[red]✗ unreachable[/red] {endpoint_url} — {endpoint.detail}",
+        )
+    elif not endpoint.authorized:
+        table.add_row(
+            "Endpoint",
+            f"[red]✗ unauthorized[/red] {endpoint_url} — {endpoint.detail}",
+        )
+    elif endpoint.reachable is None:
+        table.add_row(
+            "Endpoint",
+            f"[yellow]– unknown[/yellow] {endpoint_url} — {endpoint.detail}",
+        )
+    else:
+        table.add_row("Endpoint", f"[green]✓ reachable[/green] {endpoint_url}")
 
     console.print(table)
 

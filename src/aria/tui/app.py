@@ -62,6 +62,12 @@ from aria.core.store.store import (
     ToolRunRecord,
     UserRecord,
 )
+from aria.llm.health import (
+    EndpointStatus,
+    check_endpoint,
+    clear_endpoint_cache,
+    display_url,
+)
 from aria.tui.capabilities import CapabilitiesScreen
 from aria.tui.knowledge import KnowledgeScreen
 from aria.tui.memory import MemoryScreen
@@ -276,6 +282,10 @@ class AriaTUI(App[None]):
         self._knowledge_next_turn = False
         self._enhance_next_turn = False
         self._enhance_running = False
+        # Last endpoint probe verdict; a completed turn outranks a stale
+        # failure. The epoch discards probes that resolve after a success.
+        self._endpoint_status: EndpointStatus | None = None
+        self._endpoint_epoch = 0
 
     @property
     def _notebook(self) -> Screen:
@@ -352,6 +362,7 @@ class AriaTUI(App[None]):
         self._update_hints()
         self.call_after_refresh(self._update_hints)
         self.run_worker(self._refresh_capabilities(), exclusive=True, group="session")
+        self.run_worker(self._probe_endpoint(), exclusive=True, group="endpoint")
         if self._locale_hint:
             logger.warning(
                 "terminal locale is not UTF-8; rendering forced to UTF-8 — "
@@ -928,6 +939,59 @@ class AriaTUI(App[None]):
         except Exception:
             logger.opt(exception=True).warning("capability refresh failed")
 
+    async def _probe_endpoint(self) -> None:
+        """Refresh the session endpoint row with one reachability probe."""
+        epoch = self._endpoint_epoch
+        try:
+            status = await check_endpoint()
+            if epoch != self._endpoint_epoch:
+                return
+            self._endpoint_status = status
+            panels = self._notebook.query(SessionPanel)
+            if not panels:
+                return
+            panels.first().show_endpoint(
+                status.reachable,
+                status.url,
+                status.detail,
+                status.authorized,
+            )
+            # A probe must never stomp the live turn status; the caller
+            # already has a specific failure message in that case.
+            if self._can_cancel():
+                return
+            if status.reachable is False:
+                clear_endpoint_cache()
+                self._set_status(
+                    f"Model endpoint not reachable: {display_url(status.url)}",
+                    error=True,
+                )
+            elif not status.authorized:
+                clear_endpoint_cache()
+                self._set_status(
+                    f"Model endpoint rejected the API key: {display_url(status.url)}",
+                    error=True,
+                )
+        except Exception:
+            logger.opt(exception=True).warning("endpoint probe failed")
+
+    def _mark_endpoint_usable(self) -> None:
+        """A completed turn proves the endpoint works; drop a stale failure."""
+        status = self._endpoint_status
+        if status is None or status.usable or not status.url:
+            return
+        self._endpoint_epoch += 1
+        self._endpoint_status = EndpointStatus(
+            url=status.url,
+            reachable=True,
+            detail="last turn completed",
+        )
+        try:
+            session = self._session()
+        except NoMatches:
+            return
+        session.show_endpoint(True, status.url, "last turn completed")
+
     def _show_context(self) -> None:
         window = get_state().served_context_window() if self._model else None
         session = self._session()
@@ -1224,6 +1288,7 @@ class AriaTUI(App[None]):
             self._record_speed(event.metadata)
             self._show_context()
             self._set_status()
+            self._mark_endpoint_usable()
             self.refresh_bindings()
             await self._refresh_threads()
         elif isinstance(event, TurnFailed):
@@ -1232,6 +1297,12 @@ class AriaTUI(App[None]):
                 "Turn cancelled" if event.cancelled else "Turn failed", error=True
             )
             await self._show_turn_error(answer, event.error, cancelled=event.cancelled)
+            # A failed turn is the right moment to refresh endpoint health,
+            # but a user cancel says nothing about it.
+            if not event.cancelled:
+                self.run_worker(
+                    self._probe_endpoint(), exclusive=True, group="endpoint"
+                )
         if isinstance(event, (TurnFinished, TurnFailed)):
             self._update_send_button()
             self._update_hints()

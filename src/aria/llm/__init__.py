@@ -20,6 +20,12 @@ from ._state import (
 )
 from ._utils import get_instructions_extras
 from .context_window import fetch_context_window, resolve_window
+from .health import (
+    EndpointStatus,
+    check_endpoint,
+    display_url,
+    is_transport_failure,
+)
 from .memory import BackgroundFlushMemory, IdempotentVectorMemoryBlock
 from .utility import utility_completion
 
@@ -46,4 +52,9 @@ __all__ = [
     # context_window
     "fetch_context_window",
     "resolve_window",
+    # health
+    "EndpointStatus",
+    "check_endpoint",
+    "display_url",
+    "is_transport_failure",
 ]

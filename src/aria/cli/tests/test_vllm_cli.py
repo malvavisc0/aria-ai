@@ -1,10 +1,11 @@
 """Tests for aria llm CLI commands (install/update/uninstall/restart/etc)."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from typer.testing import CliRunner
 
 from aria.cli.llm import app
+from aria.llm.health import EndpointStatus
 
 runner = CliRunner()
 
@@ -210,7 +211,7 @@ class TestUninstall:
 
 
 class TestStatus:
-    """aria llm status — shows venv row."""
+    """aria llm status — venv and endpoint reachability rows."""
 
     def test_status_shows_venv_row_when_installed(self):
         with (
@@ -220,6 +221,14 @@ class TestStatus:
                 "aria.config.api.Vllm.get_venv_path",
                 return_value="/home/u/.aria/venvs/vllm",
             ),
+            patch(
+                "aria.llm.health.check_endpoint",
+                new=AsyncMock(
+                    return_value=EndpointStatus(
+                        url="http://test/v1", reachable=True, detail="HTTP 200"
+                    )
+                ),
+            ),
         ):
             result = runner.invoke(app, ["status"])
 
@@ -227,16 +236,109 @@ class TestStatus:
         assert "Installed" in result.output
         assert "0.24.0" in result.output
         assert "/home/u/.aria/venvs/vllm" in result.output
+        assert "reachable" in result.output
 
     def test_status_shows_install_hint_when_not_installed(self):
         with (
             patch("aria.cli.llm.is_vllm_installed", return_value=False),
+            patch(
+                "aria.llm.health.check_endpoint",
+                new=AsyncMock(
+                    return_value=EndpointStatus(
+                        url="http://test/v1", reachable=True, detail="HTTP 200"
+                    )
+                ),
+            ),
         ):
             result = runner.invoke(app, ["status"])
 
         assert result.exit_code == 0
         assert "Not installed" in result.output
         assert "aria llm install" in result.output
+
+    def test_status_reports_unreachable_endpoint(self):
+        with (
+            patch("aria.cli.llm.is_vllm_installed", return_value=True),
+            patch("aria.cli.llm.get_vllm_version", return_value="0.24.0"),
+            patch(
+                "aria.llm.health.check_endpoint",
+                new=AsyncMock(
+                    return_value=EndpointStatus(
+                        url="http://test/v1",
+                        reachable=False,
+                        detail="connection refused",
+                    )
+                ),
+            ),
+        ):
+            result = runner.invoke(app, ["status"])
+
+        assert result.exit_code == 0
+        assert "unreachable" in result.output
+        assert "connection refused" in result.output
+
+    def test_status_reports_rejected_credentials(self):
+        with (
+            patch("aria.cli.llm.is_vllm_installed", return_value=True),
+            patch("aria.cli.llm.get_vllm_version", return_value="0.24.0"),
+            patch(
+                "aria.llm.health.check_endpoint",
+                new=AsyncMock(
+                    return_value=EndpointStatus(
+                        url="http://test/v1",
+                        reachable=True,
+                        detail="HTTP 401 (unauthorized)",
+                        authorized=False,
+                    )
+                ),
+            ),
+        ):
+            result = runner.invoke(app, ["status"])
+
+        assert result.exit_code == 0
+        assert "unauthorized" in result.output
+        assert "HTTP 401" in result.output
+
+    def test_status_survives_unconfigured_endpoint(self):
+        with (
+            patch("aria.cli.llm.is_vllm_installed", return_value=False),
+            patch(
+                "aria.llm.health.check_endpoint",
+                new=AsyncMock(
+                    return_value=EndpointStatus(
+                        url="",
+                        reachable=None,
+                        detail="CHAT_OPENAI_API is not set",
+                    )
+                ),
+            ),
+        ):
+            result = runner.invoke(app, ["status"])
+
+        assert result.exit_code == 0
+        assert "Not installed" in result.output
+        assert "not configured" in result.output
+
+    def test_status_sanitizes_credentials_in_url(self):
+        with (
+            patch("aria.cli.llm.is_vllm_installed", return_value=True),
+            patch("aria.cli.llm.get_vllm_version", return_value="0.24.0"),
+            patch(
+                "aria.llm.health.check_endpoint",
+                new=AsyncMock(
+                    return_value=EndpointStatus(
+                        url="https://user:secret@test/v1",
+                        reachable=True,
+                        detail="HTTP 200",
+                    )
+                ),
+            ),
+        ):
+            result = runner.invoke(app, ["status"])
+
+        assert result.exit_code == 0
+        assert "secret" not in result.output
+        assert "https://test/v1" in result.output
 
 
 class TestInstall:

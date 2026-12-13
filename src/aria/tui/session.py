@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from textual.app import ComposeResult
 from textual.containers import Vertical
@@ -18,6 +19,7 @@ from textual.widgets import Label
 
 from aria.core.capabilities import Capability, Status
 from aria.core.jobs import Job, elapsed
+from aria.llm.health import display_url
 
 # One row per capability, in reading order. Each label names what the user
 # gets, not the component that provides it.
@@ -190,12 +192,63 @@ class SessionPanel(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Label("SESSION", classes="section")
+        yield Label("", id="session-endpoint", classes="session-row -off")
         yield Label("", id="session-speed", classes="session-row -off")
         yield Label("", id="session-context", classes="session-row -off")
         yield Vertical(id="session-tools")
         with Vertical(id="session-jobs-section"):
             yield Label("BACKGROUND", classes="section")
             yield Vertical(id="session-jobs")
+
+    def show_endpoint(
+        self,
+        reachable: bool | None,
+        url: str,
+        detail: str,
+        authorized: bool = True,
+    ) -> None:
+        """Show chat endpoint health; hidden until probed.
+
+        ``reachable=None`` means the probe was inconclusive (timeout or
+        configuration problem) and is rendered muted rather than as an
+        outage. ``authorized=False`` marks a reachable server that rejected
+        the configured credentials.
+        """
+        try:
+            label = self.query_one("#session-endpoint", Label)
+        except NoMatches:
+            return
+        parts = urlparse(url)
+        host = parts.netloc.rsplit("@", 1)[-1] or url
+        if not url:
+            content = Content.assemble(
+                ("• ", "$text-muted"),
+                ("endpoint not configured", "$text-muted"),
+            )
+        elif reachable is False:
+            content = Content.assemble(
+                ("✗ ", "$error"),
+                (f"endpoint {host}", "$error"),
+            )
+        elif not authorized:
+            content = Content.assemble(
+                ("! ", "$warning"),
+                (f"endpoint {host}", "$warning"),
+            )
+        elif reachable is None:
+            content = Content.assemble(
+                ("? ", "$text-muted"),
+                (f"endpoint {host}", "$text-muted"),
+            )
+        else:
+            content = Content.assemble(
+                ("✓ ", "$text-muted"),
+                (f"endpoint {host}", "$foreground"),
+            )
+        label.update(content)
+        safe_url = display_url(url)
+        label.tooltip = f"{safe_url} — {detail}" if safe_url else detail
+        label.display = True
 
     def show_context(self, meter: Content) -> None:
         """Replace the context meter; the row stays reserved when unknown."""

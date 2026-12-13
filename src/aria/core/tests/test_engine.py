@@ -31,6 +31,11 @@ from aria.core.events import (
 from aria.core.mcp import McpRegistry, McpServerConfig, McpStatus
 from aria.core.state import _state
 from aria.core.store.store import ConversationStore
+from aria.llm.health import EndpointStatus
+
+
+async def _endpoint_ok(*_args: Any, **_kwargs: Any) -> EndpointStatus:
+    return EndpointStatus(url="http://test/v1", reachable=True, detail="HTTP 200")
 
 
 class FakeMemory:
@@ -224,6 +229,7 @@ async def test_run_turn_streams_and_persists(monkeypatch: pytest.MonkeyPatch) ->
     workflow = FakeWorkflow(handler)
 
     monkeypatch.setattr(_state, "agents_workflow", workflow)
+    monkeypatch.setattr("aria.core.engine.check_endpoint", _endpoint_ok)
     monkeypatch.setattr(
         "aria.core.engine.create_memory", lambda _thread_id: FakeMemory()
     )
@@ -269,6 +275,7 @@ async def test_run_turn_streams_and_persists(monkeypatch: pytest.MonkeyPatch) ->
 def _patch_turn_common(monkeypatch: pytest.MonkeyPatch, workflow: FakeWorkflow) -> None:
     """Apply the standard fake-memory/tracing patches for a turn test."""
     monkeypatch.setattr(_state, "agents_workflow", workflow)
+    monkeypatch.setattr("aria.core.engine.check_endpoint", _endpoint_ok)
     monkeypatch.setattr(
         "aria.core.engine.create_memory", lambda _thread_id: FakeMemory()
     )
@@ -355,6 +362,135 @@ async def test_workflow_exception_yields_turn_failed_and_persists_partial(
     messages = store.get_messages(thread_id)
     assert messages[1].content == "partial"
     assert messages[1].metadata["error"] == "model connection exploded"
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_run_turn_fails_fast_when_endpoint_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unavailable endpoint fails the turn before the workflow runs."""
+    store, user_id, thread_id = _make_store()
+    workflow = FakeWorkflow(ExplodingHandler())
+    _patch_turn_common(monkeypatch, workflow)
+
+    async def _endpoint_down(*_args: Any, **_kwargs: Any) -> EndpointStatus:
+        return EndpointStatus(
+            url="http://user:secret@test/v1",
+            reachable=False,
+            detail="connection refused",
+        )
+
+    monkeypatch.setattr("aria.core.engine.check_endpoint", _endpoint_down)
+
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    failed = next(event for event in events if isinstance(event, TurnFailed))
+    assert "Model endpoint not reachable" in failed.error
+    assert "connection refused" in failed.error
+    assert "secret" not in failed.error
+    assert "http://test/v1" in failed.error
+    assert workflow.calls == []
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_run_turn_fails_fast_when_credentials_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reachable endpoint that rejects the key fails before the workflow."""
+    store, user_id, thread_id = _make_store()
+    workflow = FakeWorkflow(ExplodingHandler())
+    _patch_turn_common(monkeypatch, workflow)
+
+    async def _unauthorized(*_args: Any, **_kwargs: Any) -> EndpointStatus:
+        return EndpointStatus(
+            url="http://test/v1",
+            reachable=True,
+            detail="HTTP 401 (unauthorized)",
+            authorized=False,
+        )
+
+    monkeypatch.setattr("aria.core.engine.check_endpoint", _unauthorized)
+
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    failed = next(event for event in events if isinstance(event, TurnFailed))
+    assert "rejected the API key" in failed.error
+    assert "HTTP 401" in failed.error
+    assert workflow.calls == []
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_run_turn_proceeds_when_probe_is_inconclusive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow or malformed probe must not block a turn that may succeed."""
+    store, user_id, thread_id = _make_store()
+    final = AgentOutput(
+        response=ChatMessage(role=MessageRole.ASSISTANT, content="ok"),
+        current_agent_name="Aria",
+    )
+    workflow = FakeWorkflow(FakeHandler([], final))
+    _patch_turn_common(monkeypatch, workflow)
+
+    async def _endpoint_unknown(*_args: Any, **_kwargs: Any) -> EndpointStatus:
+        return EndpointStatus(url="http://test/v1", reachable=None, detail="timed out")
+
+    monkeypatch.setattr("aria.core.engine.check_endpoint", _endpoint_unknown)
+
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    finished = next(event for event in events if isinstance(event, TurnFinished))
+    assert finished.answer_text == "ok"
+    assert workflow.calls
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_transport_error_reports_endpoint_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mid-turn connection failure is reported as endpoint unreachability."""
+
+    class RaisingHandler:
+        async def stream_events(self):
+            yield AgentStream(delta="par", response="par", current_agent_name="Aria")
+            raise ConnectionError("connection reset by peer")
+
+    store, user_id, thread_id = _make_store()
+    _patch_turn_common(monkeypatch, FakeWorkflow(RaisingHandler()))
+
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    failed = next(event for event in events if isinstance(event, TurnFailed))
+    assert "Model endpoint not reachable" in failed.error
+    assert "connection reset by peer" in failed.error
     await engine.close()
 
 

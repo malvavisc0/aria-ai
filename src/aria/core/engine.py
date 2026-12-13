@@ -54,6 +54,13 @@ from aria.core.store.store import ConversationStore
 from aria.core.streaming import StreamAccumulator, stream_agent_response
 from aria.core.title import maybe_title_thread
 from aria.core.tracing import trace_session
+from aria.llm.health import (
+    EndpointStatus,
+    check_endpoint,
+    clear_endpoint_cache,
+    display_url,
+    is_transport_failure,
+)
 from aria.llm.memory import BackgroundFlushMemory
 from aria.tools.identity import reset_current_user, set_current_user
 
@@ -115,6 +122,16 @@ class ConversationEngine:
                         self._mcp_registry = None
                         await registry.close()
             return self._mcp_registry
+
+    async def _endpoint_gate(self) -> EndpointStatus:
+        """Probe the chat endpoint, reusing a recent healthy verdict.
+
+        Healthy and inconclusive verdicts are cached briefly in
+        :mod:`aria.llm.health`, so consecutive turns — including API requests
+        served by separate engine instances — do not each pay a fresh
+        TCP/TLS round trip. Definitive failures are never cached.
+        """
+        return await check_endpoint(cache=True)
 
     async def mcp_status(self) -> dict[str, McpStatus] | None:
         """Read known server states without connecting; None means invalid config."""
@@ -209,6 +226,31 @@ class ConversationEngine:
             user_message_id=user_message.id,
             assistant_message_id=assistant_message.id,
         )
+
+        # Fail fast only when the probe proved the endpoint unusable: a
+        # refused connection or rejected credentials. Inconclusive probes
+        # (timeout, malformed URL) must not block a turn that might succeed.
+        endpoint = await self._endpoint_gate()
+        error = ""
+        if endpoint.reachable is False:
+            error = (
+                f"Model endpoint not reachable: "
+                f"{display_url(endpoint.url)} ({endpoint.detail})"
+            )
+        elif not endpoint.authorized:
+            error = (
+                f"Model endpoint rejected the API key: "
+                f"{display_url(endpoint.url)} ({endpoint.detail})"
+            )
+        if error:
+            logger.bind(thread_id=request.thread_id).warning(error)
+            await self._fail(assistant_message.id, "", error)
+            yield TurnFailed(
+                thread_id=request.thread_id,
+                user_message=request.text,
+                error=error,
+            )
+            return
 
         mcp_token = set_current_registry(await self._mcp())
         try:
@@ -341,11 +383,19 @@ class ConversationEngine:
             return
         except Exception as exc:
             logger.bind(thread_id=request.thread_id).exception("Turn failed")
-            await self._fail(assistant_message.id, accumulator.answer_text, str(exc))
+            error = str(exc)
+            if is_transport_failure(exc):
+                # The cached "healthy" verdict is no longer trustworthy.
+                clear_endpoint_cache()
+                error = (
+                    f"Model endpoint not reachable: "
+                    f"{display_url(ChatConfig.api_url)} ({error})"
+                )
+            await self._fail(assistant_message.id, accumulator.answer_text, error)
             yield TurnFailed(
                 thread_id=request.thread_id,
                 user_message=request.text,
-                error=str(exc),
+                error=error,
             )
             return
         finally:

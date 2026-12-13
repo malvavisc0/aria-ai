@@ -50,6 +50,7 @@ from aria.core.store.store import (
     ConversationStore,
     UserRecord,
 )
+from aria.llm.health import EndpointStatus
 from aria.tui.app import ActivityPulse, AriaTUI, PromptArea, _ensure_utf8_rendering
 from aria.tui.capabilities import CapabilitiesScreen
 from aria.tui.overlays import HelpScreen, ThemePicker
@@ -1802,3 +1803,103 @@ async def test_rename_dialog_prefills_auto_generated_title(
         await pilot.pause()
         dialog = app.screen.query_one("#rename-input", Input)
         assert dialog.value == "Battery Yield Review"
+
+
+async def _wait_for_endpoint_row(app: AriaTUI, pilot) -> Label:
+    """Wait for the mount-time probe worker to paint the session row."""
+    row = app.query_one("#session-endpoint", Label)
+    for _ in range(50):
+        if str(row.content):
+            return row
+        await pilot.pause()
+    return row
+
+
+async def test_endpoint_row_shows_reachable_on_mount() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        row = await _wait_for_endpoint_row(app, pilot)
+        assert row.display is True
+        assert "endpoint" in str(row.content)
+
+
+async def test_endpoint_row_and_status_report_unreachable_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_probe(*_args: object, **_kwargs: object) -> EndpointStatus:
+        return EndpointStatus(
+            url="http://test/v1", reachable=False, detail="connection refused"
+        )
+
+    monkeypatch.setattr("aria.tui.app.check_endpoint", fake_probe)
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        row = await _wait_for_endpoint_row(app, pilot)
+        assert row.display is True
+        assert "✗" in str(row.content)
+        assert "not reachable" in str(app.query_one("#status", Static).content)
+
+
+async def test_inconclusive_probe_is_not_reported_as_an_outage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_probe(*_args: object, **_kwargs: object) -> EndpointStatus:
+        return EndpointStatus(url="http://test/v1", reachable=None, detail="timed out")
+
+    monkeypatch.setattr("aria.tui.app.check_endpoint", fake_probe)
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        row = await _wait_for_endpoint_row(app, pilot)
+        assert "?" in str(row.content)
+        assert not str(app.query_one("#status", Static).content)
+
+
+async def test_rejected_credentials_are_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_probe(*_args: object, **_kwargs: object) -> EndpointStatus:
+        return EndpointStatus(
+            url="http://test/v1",
+            reachable=True,
+            detail="HTTP 401 (unauthorized)",
+            authorized=False,
+        )
+
+    monkeypatch.setattr("aria.tui.app.check_endpoint", fake_probe)
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        row = await _wait_for_endpoint_row(app, pilot)
+        assert "!" in str(row.content)
+        assert "rejected the API key" in str(app.query_one("#status", Static).content)
+
+
+async def test_completed_turn_clears_a_stale_endpoint_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_probe(*_args: object, **_kwargs: object) -> EndpointStatus:
+        return EndpointStatus(
+            url="http://test/v1", reachable=False, detail="connection refused"
+        )
+
+    monkeypatch.setattr("aria.tui.app.check_endpoint", fake_probe)
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        row = await _wait_for_endpoint_row(app, pilot)
+        assert "✗" in str(row.content)
+
+        # Turn completion clears the error status before flipping the row.
+        app._set_status()
+        app._mark_endpoint_usable()
+
+        assert "✓" in str(row.content)
+        assert not app.query_one("#status", Static).has_class("-error")
