@@ -35,7 +35,7 @@ class Vllm:
     # e.g. ``v0.24.0`` → ``0.24.0``).  The prebuilt PyPI wheel is
     # installed into a separate venv at ``~/.aria/venvs/vllm`` so
     # Aria's own dependency tree stays clean.
-    version: str = get_optional_env("ARIA_VLLM_VERSION", "0.34.0")
+    version: str = get_optional_env("ARIA_VLLM_VERSION", "0.35.0")
 
     @classmethod
     def get_venv_path(cls) -> Path:
@@ -117,7 +117,7 @@ class Vllm:
     moe_backend: str = get_optional_env("ARIA_VLLM_MOE_BACKEND", "")
     linear_backend: str = get_optional_env("ARIA_VLLM_LINEAR_BACKEND", "")
     prefix_caching: bool = (
-        get_optional_env("ARIA_VLLM_PREFIX_CACHING", "").lower() == "true"
+        get_optional_env("ARIA_VLLM_PREFIX_CACHING", "true").lower() == "true"
     )
 
     # --- KV cache RAM offloading ---
@@ -157,7 +157,7 @@ class Vllm:
             f"got '{kv_offloading_size_gb}'"
         )
 
-    max_tokens: int = int(get_optional_env("ARIA_MAX_TOKENS", "8192"))
+    max_tokens: int = int(get_optional_env("ARIA_MAX_TOKENS", "16384"))
 
     # --- LLM sampling parameters ---
     temperature: float = float(get_optional_env("ARIA_VLLM_TEMPERATURE", "0.1"))
@@ -172,7 +172,10 @@ class Vllm:
     )
     seed: int = int(get_optional_env("ARIA_VLLM_SEED", "42"))
     # Reasoning effort for thinking models (vLLM request-level field).
-    # One of "low"/"medium"/"high"/"none" (or "" to omit). Default "low".
+    # vLLM accepts "none"/"minimal"/"low"/"medium"/"high"/"xhigh"/"max",
+    # or "" to omit. The model's chat template must honor it: Qwen3.8's
+    # template uses ``enable_thinking`` instead, so this is inert there
+    # and thinking is controlled by ARIA_VLLM_CHAT_TEMPLATE_KWARGS.
     reasoning_effort: str = get_optional_env("ARIA_VLLM_REASONING_EFFORT", "low")
 
     # Context sizes for each model type
@@ -292,7 +295,7 @@ class Browser:
     or TLS impersonation breaks a specific site.
     """
 
-    version: str = get_optional_env("ARIA_BROWSER_VERSION", "0.2.8")
+    version: str = get_optional_env("ARIA_BROWSER_VERSION", "0.2.9")
     port: int = int(get_optional_env("ARIA_BROWSER_PORT", "9222"))
     stealth: bool = get_optional_env("ARIA_BROWSER_STEALTH", "true").lower() == "true"
 

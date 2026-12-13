@@ -109,7 +109,7 @@ class Chat:
     )
     # Wall-clock budget for one full agent turn (stream + tool calls).
     # 0 disables the deadline.
-    turn_timeout = _Lazy(lambda: float(get_optional_env("ARIA_TURN_TIMEOUT", "900")))
+    turn_timeout = _Lazy(lambda: float(get_optional_env("ARIA_TURN_TIMEOUT", "1800")))
 
     @classmethod
     def get_port(cls) -> int:

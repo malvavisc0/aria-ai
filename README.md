@@ -220,7 +220,7 @@ aria server status    # Check status
 
 # Inference engine
 aria llm install         # Build isolated vLLM venv + install pinned wheel
-aria llm install --version 0.34.0  # Install a specific pinned release
+aria llm install --version 0.35.0  # Install a specific pinned release
 aria llm update          # Recreate the isolated venv at the latest PyPI release
 aria llm status          # Check installation status, version, and venv path
 aria llm info            # Show vLLM configuration details
@@ -432,7 +432,7 @@ ARIA_VLLM_QUANT = gptq
 ARIA_VLLM_GPU_MEMORY_UTILIZATION =
 
 # vLLM isolated venv (advanced overrides)
-#ARIA_VLLM_VERSION = 0.34.0          # pinned PyPI release tag
+#ARIA_VLLM_VERSION = 0.35.0          # pinned PyPI release tag
 #ARIA_VLLM_VENV = /opt/vllm          # use a pre-existing venv (Aria won't create/delete it)
 #ARIA_VLLM_REMOTE = true            # skip local process mgmt (external server)
 ```
