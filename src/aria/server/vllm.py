@@ -39,6 +39,15 @@ from aria.server.process_utils import (
 from aria.server.vllm_command import _VllmCommandMixin
 
 
+def _redact_command(cmd: list[str]) -> str:
+    """Join a command for logging, masking secret flag values."""
+    redacted = list(cmd)
+    for index, arg in enumerate(redacted[:-1]):
+        if arg == "--api-key":
+            redacted[index + 1] = "***"
+    return " ".join(redacted)
+
+
 class VllmServerManager(_VllmCommandMixin):
     """Manages vLLM inference server processes for chat.
 
@@ -325,7 +334,9 @@ class VllmServerManager(_VllmCommandMixin):
         for role, cmd, port in servers:
             log_file = DebugConfig.logs_path.parent / "vllm.log"
             log_files[role] = log_file
-            logger.info(f"Starting {role} server on port {port}: {' '.join(cmd)}")
+            logger.info(
+                f"Starting {role} server on port {port}: {_redact_command(cmd)}"
+            )
             logger.info(f"  stderr → {log_file}")
 
             log_fh = open(log_file, "w")

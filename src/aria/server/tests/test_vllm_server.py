@@ -5,7 +5,23 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from aria.server.vllm import VllmServerManager
+from aria.server.vllm import VllmServerManager, _redact_command
+
+
+def test_redact_command_masks_api_key():
+    """The vLLM API key must never reach INFO logs."""
+    cmd = [
+        "python",
+        "-m",
+        "vllm.entrypoints.openai.api_server",
+        "--api-key",
+        "super-secret",
+        "--port",
+        "9090",
+    ]
+    rendered = _redact_command(cmd)
+    assert "super-secret" not in rendered
+    assert "--api-key ***" in rendered
 
 
 class TestFindOrphanPids:
