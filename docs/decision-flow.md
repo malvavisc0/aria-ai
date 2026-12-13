@@ -37,7 +37,7 @@ graph TD
     ConfirmCheck -- No --> Exec[Execute Tool with a `reason`]
 
     %% Tool Execution & Budget Monitoring
-    Exec --> ProgressCheck{3 failed attempts or ~12 tool calls\nOR first blocker?}
+    Exec --> ProgressCheck{3 failed attempts or ~50 tool calls\nOR first blocker?}
     
     ProgressCheck -- Yes --> HaltBlock[Stop: Report current state & blockers] --> End
     ProgressCheck -- No --> EvalResult{Tool call successful?}
@@ -65,7 +65,7 @@ graph TD
 | Node | Description | Source |
 |------|-------------|--------|
 | **Incoming User Request** | Entry point. Every interaction starts here. | — |
-| **Assess Scope & One-Line Plan** | For work spanning more than three steps or files, state a one-line plan first. | `aria.md` — Workflow 1 (Plan) |
+| **Assess Scope & One-Line Plan** | Classify the request first: this machine, files, current information, a command, or a factual claim → call the matching tool before answering. Only pure reasoning or work over already-verified inputs may skip tools. For work spanning more than three steps or files, state a one-line plan first. If the user says a tool exists or asks whether you searched, call it now. | `aria.md` — Workflow 1 (Classify, then plan) + Tools |
 | **Answerable from verified session evidence or Runtime Context alone?** | The first branch. Date, OS, shell, workspace, GPU, vision, and browser availability answer directly from the Runtime Context section — no tool calls. Everything else needs this-session evidence: system state, files, and web content route to tools, and general knowledge is verified with a search before it is stated. "I don't have visibility" is never the answer when a command exists. | `aria.md` — Workflow 4 (Verify every claim) |
 
 ### 2. Direct Answer Path
@@ -95,14 +95,14 @@ graph TD
 
 | Node | Description | Source |
 |------|-------------|--------|
-| **Delete/overwrite user-owned files, write outside workspace, or state-changing network call?** | Harmless commands run without asking — the default is execute. The shell security layer blocks sudo, package managers, and disk/shutdown tools before they run; blocked calls are reported, never bypassed. These three are the gaps the blocklist doesn't cover — ask before them. Installs and sudo are never executed, only proposed. | `aria.md` — Execution |
+| **Delete/overwrite user-owned files, write outside workspace, or state-changing network call?** | Harmless commands run without asking — the default is execute. The shell security layer blocks sudo, system package managers, and disk/shutdown tools before they run; blocked calls are reported, never bypassed. These three are the gaps the blocklist doesn't cover — ask before them. System installs and sudo are never executed, only proposed; workspace-local installs (project venv or local prefix) are allowed. | `aria.md` — Execution |
 | **Ask Once: Exact Command & Scope** | Present the exact command and its scope and wait. No re-asking within a task unless the scope expands. | `aria.md` — Execution |
 
 ### 6. Budget Monitoring
 
 | Node | Description | Source |
 |------|-------------|--------|
-| **3 failed attempts or ~12 tool calls OR first blocker?** | Stop after 3 failed attempts or about 12 tool calls in a task, and report the blocker in 1–2 lines. | `aria.md` — Workflow 10 (Stop and report) |
+| **3 failed attempts or ~50 tool calls OR first blocker?** | Stop after 3 failed attempts or about 50 tool calls in a task, and report the blocker in 1–2 lines. | `aria.md` — Workflow 10 (Stop and report) |
 | **Stop: Report current state & blockers** | Deliver verified partial results with gaps flagged and explain what blocked progress. | `aria.md` — Workflow 10 |
 
 ### 7. Failure Handling
@@ -126,6 +126,6 @@ graph TD
 
 - **All paths converge at claim verification.** Whether the agent answers directly, starts a background job, succeeds, or fails — every response is verified against session evidence before reaching the user; unverifiable claims are marked **unverified**, never invented.
 - **All exit paths go through `Halt` or `HaltBlock`.** The agent never silently disappears. Every stop includes a report of what happened and what's pending, plus verified partial results with gaps flagged.
-- **The confirmation gate sits between tool selection and execution.** Destructive actions (deleting or overwriting user-owned files, writing outside the workspace, state-changing network calls) are never attempted without explicit user approval. Installs and sudo sit above the gate entirely: they are never executed, only proposed as copy-paste commands — and the shell security layer blocks them anyway.
+- **The confirmation gate sits between tool selection and execution.** Destructive actions (deleting or overwriting user-owned files, writing outside the workspace, state-changing network calls) are never attempted without explicit user approval. System installs and sudo sit above the gate entirely: they are never executed, only proposed as copy-paste commands — and the shell security layer blocks them anyway. Workspace-local installs (project venv or local prefix) are allowed.
 - **Failure handling has a single-retry ceiling.** One retry for transient failures, zero for deterministic. After that, the agent stops and reports rather than looping.
 - **An empty result is not a capability verdict.** A search that returns nothing is a query problem: simplify, retry once, then report no results. Never state a knowledge cutoff or claim that web access is unavailable.

@@ -143,10 +143,15 @@ class TestValidateCommand:
         _validate_command("cat file.txt")
         _validate_command("chmod 755 file")
 
-    def test_pip_blocked(self):
-        """Test that pip install is blocked."""
+    def test_pip_not_blocked(self):
+        """Workspace-local installs are allowed; only root/system managers are blocked."""
+        assert _is_blocked_command("pip install requests") is False
+        assert _is_blocked_command("python -m pip install requests") is False
+
+    def test_system_package_manager_blocked(self):
+        """System package managers still require root and stay blocked."""
         with pytest.raises(CommandBlockedError):
-            _validate_command("pip install requests")
+            _validate_command("apt install requests")
 
 
 class TestValidateWorkingDir:

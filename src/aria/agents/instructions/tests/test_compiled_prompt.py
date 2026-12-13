@@ -32,7 +32,7 @@ _PLACEHOLDER_RE = re.compile(r"\{\{[^}]+\}\}")
 # post-consolidation baseline + ~10% headroom. Measured on resident content
 # only so the guardrail tracks markdown bloat, not environment-dependent
 # extras (managed binaries / venv table).
-ARIA_BUDGET_WORDS = 740  # resident baseline 674 (concision pass: 1,416 → 674)
+ARIA_BUDGET_WORDS = 920  # resident baseline 879 (tool inventory + classify gate)
 PROMPT_ENHANCER_BUDGET_WORDS = 280  # resident baseline 242 (concision pass: 545 → 242)
 
 # A paragraph in an agent md that is >40% token-overlap (Jaccard) with a
@@ -142,9 +142,10 @@ class TestAriaBehaviorContracts:
         assert "Constraints 1–4 are never overridden, even with user approval" in prompt
         assert "constraints > execution > workflow > output" in prompt
 
-    def test_no_sudo_no_self_install(self, prompt: str):
+    def test_no_sudo_workspace_installs(self, prompt: str):
         assert "Never run privileged commands" in prompt
-        assert "Never install or uninstall software" in prompt
+        assert "Install dependencies only in a workspace venv or local prefix" in prompt
+        assert "never use sudo or system package managers" in prompt
         assert "copy-paste command" in prompt
 
     def test_approval_triggers_concrete(self, prompt: str):
@@ -156,6 +157,26 @@ class TestAriaBehaviorContracts:
         """Harmless commands must run without asking; triggers are the only gate."""
         assert "run commands by default" in prompt
         assert "harmless ones never need permission" in prompt
+
+    def test_workspace_installs_allowed(self, prompt: str):
+        """Non-root workspace-local installs are permitted; system installs are not."""
+        assert "Workspace installs only" in prompt
+        assert "workspace venv or local prefix" in prompt
+        assert "never use sudo or system package managers" in prompt
+
+    def test_tool_inventory_is_explicit(self, prompt: str):
+        """The 4B model must know its tools exist; omission causes denial loops."""
+        assert "You have six tools" in prompt
+        assert "`ax` routes web" in prompt
+        assert 'family="web", command="search"' in prompt
+        assert 'family="browser", command="visit"' in prompt
+        assert "Never claim you lack web access, search, browser, or shell" in prompt
+
+    def test_classify_requests_before_answering(self, prompt: str):
+        """Machine/file/current-info requests must trigger a tool call first."""
+        assert "Classify, then plan" in prompt
+        assert "call the matching tool first" in prompt
+        assert "never argue about capabilities" in prompt
 
     def test_blocked_commands_reported_not_bypassed(self, prompt: str):
         """The tool layer blocks dangerous commands; never bypass, hand it back."""
@@ -206,13 +227,14 @@ class TestAriaBehaviorContracts:
         assert "may be outdated" not in prompt
 
     def test_stopping_budget(self, prompt: str):
-        assert "After 3 failed attempts or ~12 tool calls" in prompt
+        assert "After 3 failed attempts or ~50 tool calls" in prompt
         assert "Retry a transient failure" in prompt
         assert "verified partial results" in prompt
 
     def test_output_contract(self, prompt: str):
         assert "Bottom line in 1–2 sentences" in prompt
         assert "[source](URL)" in prompt
+        assert "for local evidence use `path:line` or the command name" in prompt
         assert "What remains uncertain or contested" in prompt
         assert "The next useful check" in prompt
 
