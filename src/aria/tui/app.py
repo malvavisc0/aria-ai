@@ -7,6 +7,7 @@ import io
 import sys
 from collections.abc import Iterable
 from contextlib import aclosing
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -1210,7 +1211,9 @@ class AriaTUI(App[None]):
         elif isinstance(event, ArtifactCreated):
             answer.artifacts.append(event.artifact)
         elif isinstance(event, ThreadRenamed):
-            self._update_title(event.title)
+            if event.thread_id == self.conversation.id:
+                self.conversation = replace(self.conversation, title=event.title)
+                self._update_title(event.title)
             await self._refresh_threads()
         elif isinstance(event, TurnFinished):
             await answer.finish_answer(event.answer_text)

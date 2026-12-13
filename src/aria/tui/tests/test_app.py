@@ -1768,3 +1768,37 @@ async def test_research_turn_still_applies_toggles() -> None:
 
         assert captured["command"] == "research,knowledge"
         assert app._knowledge_next_turn is False
+
+
+async def test_rename_dialog_prefills_auto_generated_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    streaming = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield AnswerDelta("Done.")
+        streaming.set()
+        await finish.wait()
+        yield TurnFinished(request.thread_id, "assistant", "Done.")
+        yield ThreadRenamed(request.thread_id, "Battery Yield Review")
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        prompt = app.query_one("#prompt", PromptArea)
+        prompt.value = "How does the yield behave?"
+        await pilot.press("enter")
+        await asyncio.wait_for(streaming.wait(), timeout=3)
+        finish.set()
+        if app._turn_task is not None:
+            await asyncio.wait_for(app._turn_task, timeout=3)
+        await pilot.pause()
+
+        assert app.conversation.title == "Battery Yield Review"
+        app.action_rename_thread()
+        await pilot.pause()
+        dialog = app.screen.query_one("#rename-input", Input)
+        assert dialog.value == "Battery Yield Review"
