@@ -404,15 +404,15 @@ Screen.-narrow #composer { border-top: none; }
 #activity-pulse { width: 1; height: 1; margin-right: 1; color: $primary; }
 #status { width: 1fr; height: 1; color: $text-muted; }
 #status.-error { color: $error; }
-#prompt-frame { height: 3; background: $panel; }
-#prompt-frame:focus-within { background: $surface; }
-#prompt-rail { width: 1; height: 3; background: $border-blurred; }
-#prompt-frame:focus-within #prompt-rail { background: $primary; }
+#prompt-frame { height: auto; min-height: 3; background: $panel; border-left: solid $border-blurred; }
+#prompt-frame:focus-within { background: $surface; border-left: solid $primary; }
 #prompt-frame:focus-within #prompt-mark { color: $primary; }
-#prompt-mark { width: 3; height: 1; margin-top: 1; content-align: center middle; color: $text-muted; text-style: bold; }
+#prompt-mark { width: 3; height: auto; min-height: 1; margin-top: 1; content-align: center middle; color: $text-muted; text-style: bold; }
 #prompt, #prompt:focus {
     width: 1fr;
-    height: 1;
+    height: auto;
+    min-height: 1;
+    max-height: 8;
     margin-top: 1;
     padding: 0;
     border: none;
@@ -420,8 +420,8 @@ Screen.-narrow #composer { border-top: none; }
     background-tint: transparent;
     color: $foreground;
 }
-#prompt > .input--placeholder { color: $text-muted; }
-#prompt > .input--cursor { color: $background; background: $primary; }
+#prompt > .text-area--placeholder { color: $text-muted; }
+#prompt > .text-area--cursor { color: $background; background: $primary; }
 #hints { height: 1; margin-top: 1; margin-bottom: 1; padding: 0 1; color: $text-muted; background: $background; }
 Screen.-narrow #hints { margin: 0; }
 
@@ -446,6 +446,9 @@ Screen.-narrow #hints { margin: 0; }
 }
 #model { max-width: 60%; margin-left: 2; color: $foreground; }
 Screen.-narrow #model { max-width: 50%; margin-left: 1; }
+Screen.-narrow #enhance { display: none; }
+#enhance { margin: 1 0; color: $text-muted; }
+#enhance:hover { color: $primary; }
 #send { margin: 1 1; color: $primary; text-style: bold; }
 #welcome { height: auto; padding: 1 2 0 2; }
 Screen.-narrow #welcome { padding: 1 1 0 1; }

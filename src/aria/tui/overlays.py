@@ -124,6 +124,7 @@ class HelpScreen(ModalScreen[None]):
             "SESSION",
             (
                 ("^J", "Inspect evidence"),
+                ("^E", "Enhance the prompt draft"),
                 ("^O", "Expand tool steps"),
                 ("^R", "Rename the current thread"),
                 ("^W", "Show background jobs"),

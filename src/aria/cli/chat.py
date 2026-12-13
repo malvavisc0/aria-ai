@@ -461,27 +461,29 @@ async def _chat_loop(
             processed, images = await asyncio.to_thread(
                 process_attachments, tuple(attachments), conversation.id
             )
-            command = (
-                "research"
-                if research_next
-                else "knowledge"
-                if knowledge_next
-                else "enhance"
-                if enhance_next
-                else None
-            )
+            # Turn modes compose: research, knowledge, and enhancement can
+            # all apply to one turn; none is silently dropped.
+            modes = [
+                mode
+                for mode, on in (
+                    ("research", research_next),
+                    ("knowledge", knowledge_next),
+                    ("enhance", enhance_next),
+                )
+                if on
+            ]
             research_next = False
+            knowledge_next = False
+            enhance_next = False
             request = TurnRequest(
                 thread_id=conversation.id,
                 user_id=user.identifier,
                 text=text,
-                command=command,
+                command=",".join(modes) or None,
                 attachment_paths=tuple(processed),
                 image_data=tuple(images),
             )
             attachments.clear()
-            knowledge_next = False
-            enhance_next = False
             renderer = _Renderer(show_thinking=show_thinking)
             turn_task = asyncio.ensure_future(_run_engine(engine, request, renderer))
             try:

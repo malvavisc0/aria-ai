@@ -18,6 +18,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.css.query import NoMatches
+from textual.message import Message
 from textual.screen import Screen
 from textual.timer import Timer
 from textual.widget import Widget
@@ -29,6 +30,7 @@ from textual.widgets import (
     ListView,
     Markdown,
     Static,
+    TextArea,
 )
 
 from aria import __version__
@@ -49,6 +51,7 @@ from aria.core.events import (
     TurnRequest,
 )
 from aria.core.jobs import Job, list_jobs
+from aria.core.prompt import enhance_prompt
 from aria.core.state import get_state
 from aria.core.store.store import (
     ArtifactRecord,
@@ -84,23 +87,74 @@ _IDLE_PLACEHOLDER = "Ask anything…   @path attaches a file"
 _NARROW_PLACEHOLDER = "Ask anything…"
 
 
-class PromptInput(Input):
-    """An input that never paints its block cursor over the placeholder."""
+class PromptArea(TextArea):
+    """Multiline prompt editor: Enter sends, Shift+Enter or Alt+Enter adds a line."""
 
-    def _restart_blink(self) -> None:
-        super()._restart_blink()
-        if not self.value:
-            self._cursor_visible = False
+    class Submitted(Message):
+        """Posted when the user submits the prompt."""
 
-    def _watch_value(self, value: str) -> None:
-        super()._watch_value(value)
-        self._cursor_visible = bool(value)
+        def __init__(self, text: str) -> None:
+            self.text = text
+            super().__init__()
 
-    def _toggle_cursor(self) -> None:
-        if self.value:
-            super()._toggle_cursor()
-        else:
-            self._cursor_visible = False
+    def action_submit(self) -> None:
+        """Submit the current prompt text."""
+        if self.text.strip():
+            self.post_message(self.Submitted(self.text))
+
+    @property
+    def value(self) -> str:
+        """Input-compatible alias for the prompt text."""
+        return self.text
+
+    @value.setter
+    def value(self, value: str) -> None:
+        self.load_text(value)
+        self.show_cursor = bool(value)
+
+    def load_text(self, text: str) -> None:
+        """Load text and keep the block cursor off an empty placeholder."""
+        super().load_text(text)
+        self.show_cursor = bool(text)
+
+    def on_mount(self) -> None:
+        """Keep the block cursor off the empty placeholder."""
+        self.show_cursor = bool(self.text)
+
+    def on_text_area_changed(self) -> None:
+        """Hide the cursor while the placeholder is the only visible text."""
+        self.show_cursor = bool(self.text)
+
+    @property
+    def cursor_position(self) -> int:
+        """Input-compatible linear cursor offset."""
+        row, column = self.selection[1]
+        lines = self.text.split("\n")
+        return sum(len(line) + 1 for line in lines[:row]) + column
+
+    @cursor_position.setter
+    def cursor_position(self, value: int) -> None:
+        lines = self.text.split("\n")
+        remaining = max(value, 0)
+        for row, line in enumerate(lines):
+            if remaining <= len(line):
+                self.move_cursor((row, remaining))
+                return
+            remaining -= len(line) + 1
+        self.move_cursor((len(lines) - 1, len(lines[-1])))
+
+    async def _on_key(self, event: events.Key) -> None:
+        if event.key == "enter":
+            event.stop()
+            event.prevent_default()
+            self.action_submit()
+            return
+        if event.key in ("shift+enter", "alt+enter"):
+            event.stop()
+            event.prevent_default()
+            self.insert("\n")
+            return
+        await super()._on_key(event)
 
 
 class ActivityPulse(Static):
@@ -173,6 +227,7 @@ class AriaTUI(App[None]):
         Binding("escape", "close_threads", show=False),
         Binding("pageup", "scroll_chat(-1)", show=False),
         Binding("pagedown", "scroll_chat(1)", show=False),
+        Binding("ctrl+e", "enhance_prompt", "Enhance", show=False, priority=True),
         Binding("ctrl+p", "command_palette", show=False),
     ]
     _BINDING_INDEX = {
@@ -218,6 +273,8 @@ class AriaTUI(App[None]):
         self._ui_state = "idle"
         self._hint_timer: Timer | None = None
         self._knowledge_next_turn = False
+        self._enhance_next_turn = False
+        self._enhance_running = False
 
     @property
     def _notebook(self) -> Screen:
@@ -260,12 +317,17 @@ class AriaTUI(App[None]):
                             yield ActivityPulse(id="activity-pulse", markup=False)
                             yield Static("", id="status", markup=False)
                         with Horizontal(id="prompt-frame"):
-                            yield Static("", id="prompt-rail")
                             yield Label("›", id="prompt-mark")
-                            yield PromptInput(
+                            yield PromptArea(
                                 placeholder=_IDLE_PLACEHOLDER,
                                 id="prompt",
                                 compact=True,
+                            )
+                            yield Button(
+                                "Enhance",
+                                id="enhance",
+                                classes="quiet-button",
+                                tooltip="Rewrite the draft before sending (Ctrl+E)",
                             )
                             yield Button("↵ Send", id="send", classes="quiet-button")
                         yield Static("", id="hints", markup=False)
@@ -280,7 +342,7 @@ class AriaTUI(App[None]):
     async def on_mount(self) -> None:
         self._apply_layout(self.size.width)
         self._set_state(self._model_state())
-        self._notebook.query_one("#prompt", PromptInput).focus()
+        self._notebook.query_one("#prompt", PromptArea).focus()
         self._job_refresh = self.set_interval(3, self._refresh_jobs, pause=True)
         await self._refresh_threads()
         await self._load_transcript()
@@ -327,7 +389,7 @@ class AriaTUI(App[None]):
         self._notebook.set_class(compact, "-compact")
         self._notebook.set_class(narrow, "-narrow")
         try:
-            prompt = self._notebook.query_one("#prompt", PromptInput)
+            prompt = self._notebook.query_one("#prompt", PromptArea)
         except NoMatches:
             return
         prompt.placeholder = _NARROW_PLACEHOLDER if narrow else _IDLE_PLACEHOLDER
@@ -380,6 +442,11 @@ class AriaTUI(App[None]):
             self.action_toggle_knowledge,
         )
         yield SystemCommand(
+            "Enhance prompt",
+            "Rewrite the current draft with the prompt enhancer",
+            self.action_enhance_prompt,
+        )
+        yield SystemCommand(
             "Memory",
             "Browse and delete what Aria remembers",
             self.action_memory,
@@ -403,7 +470,7 @@ class AriaTUI(App[None]):
             yield SystemCommand(name, description, partial(self._seed_prompt, prompt))
 
     def _seed_prompt(self, text: str) -> None:
-        prompt = self._notebook.query_one("#prompt", Input)
+        prompt = self._notebook.query_one("#prompt", PromptArea)
         prompt.value = text
         prompt.focus()
         prompt.cursor_position = len(text)
@@ -795,7 +862,7 @@ class AriaTUI(App[None]):
         chat.anchor()
         chat.scroll_end(animate=False)
         self._notebook.query_one("#new-reply", Button).display = False
-        self._notebook.query_one("#prompt", Input).focus()
+        self._notebook.query_one("#prompt", PromptArea).focus()
 
     def _session(self) -> SessionPanel:
         return self._notebook.query_one("#session", SessionPanel)
@@ -937,14 +1004,14 @@ class AriaTUI(App[None]):
         ):
             self._confirm_delete()
 
-    async def on_input_submitted(self, event: Input.Submitted) -> None:
-        text = event.value.strip()
+    async def on_prompt_area_submitted(self, event: PromptArea.Submitted) -> None:
+        text = event.text.strip()
         if not text:
             return
         if self._turn_active:
             self._set_status("A turn is running. Your draft is kept.")
             return
-        event.input.value = ""
+        self._notebook.query_one("#prompt", PromptArea).clear()
         if text.startswith("/"):
             await self._handle_command(text)
             return
@@ -964,14 +1031,18 @@ class AriaTUI(App[None]):
         self._update_hints()
         self.refresh_bindings()
 
+    @on(Button.Pressed, "#enhance")
+    async def _enhance_clicked(self) -> None:
+        await self.action_enhance_prompt()
+
     @on(Button.Pressed, "#send")
     async def _send(self) -> None:
         if self._turn_active:
             self.action_cancel_turn()
             return
-        prompt = self._notebook.query_one("#prompt", PromptInput)
+        prompt = self._notebook.query_one("#prompt", PromptArea)
         prompt.focus()
-        await prompt.action_submit()
+        prompt.action_submit()
 
     @on(Button.Pressed, ".starter")
     def _pick_starter(self, event: Button.Pressed) -> None:
@@ -1051,6 +1122,9 @@ class AriaTUI(App[None]):
                 return
             await self._start_turn(argument, command="research")
             return
+        if command == "/enhance":
+            self.action_toggle_enhance()
+            return
         if command == "/memory":
             self.action_memory()
             return
@@ -1065,14 +1139,22 @@ class AriaTUI(App[None]):
             processed, images = await asyncio.to_thread(
                 process_attachments, tuple(attachments), thread_id
             )
-            if command is None:
-                command = "knowledge" if self._knowledge_next_turn else None
+            # Compose turn modes: explicit command first, then the toggles
+            # the user armed for this turn. Both toggles can apply at once.
+            modes: list[str] = []
+            if command:
+                modes.append(command)
+            if self._knowledge_next_turn and "knowledge" not in modes:
+                modes.append("knowledge")
+            if self._enhance_next_turn and "enhance" not in modes:
+                modes.append("enhance")
+            self._enhance_next_turn = False
             self._knowledge_next_turn = False
             request = TurnRequest(
                 thread_id=thread_id,
                 user_id=self.user.identifier,
                 text=text,
-                command=command,
+                command=",".join(modes) or None,
                 attachment_paths=tuple(processed),
                 image_data=tuple(images),
             )
@@ -1235,7 +1317,7 @@ class AriaTUI(App[None]):
         self._notebook.query_one("#sidebar", Vertical).remove_class("-open")
         if self._pending_delete is not None:
             self._confirm_delete()
-        self._notebook.query_one("#prompt", Input).focus()
+        self._notebook.query_one("#prompt", PromptArea).focus()
 
     def action_toggle_sidebar(self) -> None:
         sidebar = self._notebook.query_one("#sidebar", Vertical)
@@ -1270,6 +1352,43 @@ class AriaTUI(App[None]):
         self._knowledge_next_turn = not self._knowledge_next_turn
         state = "on" if self._knowledge_next_turn else "off"
         self._set_status(f"Knowledge grounding {state} for next turn")
+
+    def action_toggle_enhance(self) -> None:
+        self._enhance_next_turn = not self._enhance_next_turn
+        state = "on" if self._enhance_next_turn else "off"
+        self._set_status(f"Prompt enhancement {state} for next turn")
+
+    async def action_enhance_prompt(self) -> None:
+        """Rewrite the current draft in place with the prompt enhancer."""
+        if self.screen is not self._notebook or self._enhance_running:
+            return
+        prompt = self._notebook.query_one("#prompt", PromptArea)
+        text = prompt.text.strip()
+        if not text:
+            self._set_status("Type a prompt before enhancing.")
+            return
+        self._enhance_running = True
+        button = self._notebook.query_one("#enhance", Button)
+        button.disabled = True
+        self._set_status("Enhancing prompt…")
+        try:
+            enhanced, meta = await enhance_prompt(text, "enhance")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.opt(exception=True).warning("prompt enhancement failed")
+            self._set_status(f"Enhancement failed: {exc}")
+            return
+        finally:
+            self._enhance_running = False
+            button.disabled = False
+        if meta.get("prompt_enhanced") and enhanced.strip() != text:
+            prompt.load_text(enhanced)
+            prompt.cursor_position = len(enhanced)
+            prompt.focus()
+            self._set_status("Prompt enhanced.")
+        else:
+            self._set_status("Prompt unchanged (enhancer unavailable).")
 
     def action_rename_thread(self) -> None:
         if self.screen is not self._notebook:
@@ -1311,7 +1430,7 @@ class AriaTUI(App[None]):
             self._set_status("Could not rename this thread.", error=True)
 
     async def on_key(self, event: events.Key) -> None:
-        if event.character == "?" and not isinstance(self.focused, Input):
+        if event.character == "?" and not isinstance(self.focused, (Input, TextArea)):
             event.prevent_default()
             event.stop()
             self.action_help()

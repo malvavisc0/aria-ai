@@ -49,6 +49,27 @@ class TestEnhancePrompt:
         assert enhanced == "better question"
         assert meta == {"prompt_enhanced": True}
 
+    async def test_enhances_when_combined_with_other_modes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class FakeEnhancer:
+            async def run(self, user_msg: str) -> Any:
+                class Resp:
+                    structured_response = {
+                        "enhanced": "better question",
+                        "original": "question",
+                        "rationale": "clearer",
+                    }
+
+                return Resp()
+
+        monkeypatch.setattr(_state, "prompt_enhancer", FakeEnhancer())
+
+        enhanced, meta = await enhance_prompt("question", "knowledge,enhance")
+
+        assert enhanced == "better question"
+        assert meta == {"prompt_enhanced": True}
+
     async def test_enhancer_failure_falls_back_to_original(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -186,6 +207,43 @@ class TestHandleRequest:
 
         assert built == "hello\n\n[Uploaded files]:\n- /a/one.md\n- /two.txt"
         assert meta["attachments"] == ["one.md", "two.txt"]
+
+    async def test_combined_modes_apply_enhance_and_knowledge(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class FakeEnhancer:
+            async def run(self, user_msg: str) -> Any:
+                class Resp:
+                    structured_response = {
+                        "enhanced": "better question",
+                        "original": "question",
+                        "rationale": "clearer",
+                    }
+
+                return Resp()
+
+        class FakeIndexer:
+            async def query(self, q: str, top_k: int) -> list[dict[str, Any]]:
+                return [{"source": "doc.md", "text": "the excerpt"}]
+
+        monkeypatch.setattr(_state, "prompt_enhancer", FakeEnhancer())
+        monkeypatch.setattr(prompt_mod.KnowledgeHub, "enabled", True)
+        monkeypatch.setattr(prompt_mod.KnowledgeHub, "top_k", 2)
+        _install_indexer(monkeypatch, FakeIndexer)
+        monkeypatch.setattr(prompt_mod, "append_mcp_block", lambda p: p)
+
+        request = TurnRequest(
+            thread_id="t",
+            user_id="u",
+            text="hello",
+            command="knowledge,enhance",
+        )
+        built, meta = await handle_request(request)
+
+        assert meta["prompt_enhanced"] is True
+        assert meta["knowledge_grounded"] is True
+        assert "better question" in built
+        assert '<knowledge source="doc.md">' in built
 
 
 async def _identity_enhance(prompt: str, command: str | None) -> tuple[str, dict]:

@@ -50,11 +50,22 @@ async def describe_image(
     )
 
 
+def _command_modes(command: str | None) -> set[str]:
+    """Return the normalized turn modes in *command*.
+
+    ``TurnRequest.command`` carries one or more comma-separated modes
+    (``enhance``, ``knowledge``, ``research``); a single bare value keeps
+    working. Modes are independent, so a turn can be both enhanced and
+    knowledge-grounded.
+    """
+    return {part.strip() for part in (command or "").lower().split(",") if part.strip()}
+
+
 async def enhance_prompt(
     prompt: str, command: str | None
 ) -> tuple[str, dict[str, Any]]:
-    """Apply prompt enhancement when the ``enhance`` command is active."""
-    if (command or "").lower() != "enhance":
+    """Apply prompt enhancement when the ``enhance`` mode is active."""
+    if "enhance" not in _command_modes(command):
         return prompt, {}
     if not _state.prompt_enhancer:
         logger.warning("Prompt enhancer not available, returning original prompt")
@@ -211,6 +222,7 @@ async def retrieve_knowledge(
 
 async def handle_request(request: TurnRequest) -> tuple[str, dict[str, Any]]:
     """Build the final prompt and metadata for *request*."""
+    modes = _command_modes(request.command)
     prompt, enhance_meta = await enhance_prompt(request.text, request.command)
 
     file_paths = list(dict.fromkeys(request.attachment_paths))
@@ -228,7 +240,7 @@ async def handle_request(request: TurnRequest) -> tuple[str, dict[str, Any]]:
         prompt = with_memory
         meta["memory_injected"] = True
 
-    explicit = (request.command or "").lower() == "knowledge"
+    explicit = "knowledge" in modes
     if explicit:
         prompt = await retrieve_knowledge(prompt, query=request.text)
         meta["knowledge_grounded"] = True
@@ -243,7 +255,7 @@ async def handle_request(request: TurnRequest) -> tuple[str, dict[str, Any]]:
             meta["knowledge_grounded"] = True
             meta["knowledge_auto_grounded"] = True
 
-    if (request.command or "").lower() == "research":
+    if "research" in modes:
         prompt = (
             f"{prompt}\n\n[Research mode — call ax research run with the "
             "user's question, then report the bottom line, the report path, "

@@ -50,7 +50,7 @@ from aria.core.store.store import (
     ConversationStore,
     UserRecord,
 )
-from aria.tui.app import ActivityPulse, AriaTUI, _ensure_utf8_rendering
+from aria.tui.app import ActivityPulse, AriaTUI, PromptArea, _ensure_utf8_rendering
 from aria.tui.capabilities import CapabilitiesScreen
 from aria.tui.overlays import HelpScreen, ThemePicker
 from aria.tui.theme import (
@@ -81,7 +81,7 @@ async def test_tui_mounts_core_widgets() -> None:
     app = AriaTUI(engine, store, user, conversation)
 
     async with app.run_test(size=(80, 24)) as pilot:
-        prompt = app.query_one("#prompt", Input)
+        prompt = app.query_one("#prompt", PromptArea)
         assert prompt.has_focus
         assert not app.query_one("#session-jobs-section").display
         assert not str(
@@ -161,7 +161,7 @@ async def test_capabilities_opens_and_scrolls_without_losing_draft(
     monkeypatch.setattr("aria.tui.capabilities.snapshot_capabilities", snapshot)
     app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
     async with app.run_test(size=size) as pilot:
-        prompt = app.query_one("#prompt", Input)
+        prompt = app.query_one("#prompt", PromptArea)
         prompt.value = "A draft to keep"
         if size[0] < 100:
             assert await pilot.click("#model")
@@ -253,7 +253,7 @@ async def test_drawer_switches_to_history_and_restores_evidence(tmp_path: Path) 
             app.screen.query_one("#evidence-address", Static).content
         )
         await pilot.press("escape")
-        assert app.query_one("#prompt", Input).has_focus
+        assert app.query_one("#prompt", PromptArea).has_focus
 
         paragraph = answer.answer.query_one("MarkdownParagraph")
         citation = (25, 0)  # The [2] reference.
@@ -377,7 +377,7 @@ async def test_live_and_saved_exchanges_share_one_timestamp_and_skip_empty_activ
         assert not saved.query(".timestamp")
         assert not saved.activity.display
 
-        app.query_one(Input).value = "Thanks"
+        app.query_one("#prompt", PromptArea).value = "Thanks"
         await pilot.press("enter")
         await asyncio.wait_for(thinking.wait(), timeout=3)
         live = app.query(TurnAnswer).last()
@@ -424,7 +424,7 @@ async def test_turn_finishes_while_inspecting_an_earlier_answer(
     monkeypatch.setattr(engine, "run_turn", fake_turn)
     app = AriaTUI(engine, store, user, conversation)
     async with app.run_test(size=(160, 45)) as pilot:
-        prompt = app.query_one(Input)
+        prompt = app.query_one("#prompt", PromptArea)
         prompt.value = "Find the report"
         await pilot.click("#send")
         await asyncio.wait_for(streaming.wait(), timeout=3)
@@ -469,7 +469,7 @@ async def test_cancel_keeps_partial_answer_and_draft(
     monkeypatch.setattr(engine, "run_turn", fake_turn)
     app = AriaTUI(engine, store, user, conversation)
     async with app.run_test() as pilot:
-        prompt = app.query_one(Input)
+        prompt = app.query_one("#prompt", PromptArea)
         prompt.value = "Start"
         await pilot.press("enter")
         await asyncio.wait_for(streaming.wait(), timeout=3)
@@ -502,7 +502,7 @@ async def test_turn_failed_event_renders_error_notice_and_keeps_partial_answer(
     monkeypatch.setattr(engine, "run_turn", fake_turn)
     app = AriaTUI(engine, store, user, conversation)
     async with app.run_test() as pilot:
-        prompt = app.query_one(Input)
+        prompt = app.query_one("#prompt", PromptArea)
         prompt.value = "Summarize the pilot results"
         await pilot.press("enter")
         await asyncio.wait_for(streaming.wait(), timeout=3)
@@ -542,7 +542,7 @@ async def test_engine_exception_renders_error_notice_and_keeps_partial_answer(
     monkeypatch.setattr(engine, "run_turn", fake_turn)
     app = AriaTUI(engine, store, user, conversation)
     async with app.run_test() as pilot:
-        prompt = app.query_one(Input)
+        prompt = app.query_one("#prompt", PromptArea)
         prompt.value = "Summarize the pilot results"
         await pilot.press("enter")
         await asyncio.wait_for(streaming.wait(), timeout=3)
@@ -585,7 +585,7 @@ async def test_turn_finish_shows_decode_speed() -> None:
 
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        app.query_one(Input).value = "hello"
+        app.query_one("#prompt", PromptArea).value = "hello"
         await pilot.press("enter")
         await pilot.pause()
         if app._turn_task is not None:
@@ -639,7 +639,7 @@ async def test_tool_rendering_error_is_contained_and_shown(
 
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        app.query_one(Input).value = "Run the tool"
+        app.query_one("#prompt", PromptArea).value = "Run the tool"
         await pilot.press("enter")
         await pilot.pause()
         if app._turn_task is not None:
@@ -743,7 +743,7 @@ async def test_short_thread_reads_from_the_top_with_a_comfortable_measure(
     monkeypatch.setattr(engine, "run_turn", fake_turn)
     app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
     async with app.run_test(size=size) as pilot:
-        app.query_one(Input).value = "Who are you?"
+        app.query_one("#prompt", PromptArea).value = "Who are you?"
         await pilot.press("enter")
         if (task := app._turn_task) is not None:
             await asyncio.wait_for(task, timeout=3)
@@ -905,7 +905,7 @@ async def test_jobs_command_reports_when_nothing_runs() -> None:
     store, user, conversation, engine = _fixtures()
     app = AriaTUI(engine, store, user, conversation)
     async with app.run_test(size=(80, 24)) as pilot:
-        app.query_one(Input).value = "/jobs"
+        app.query_one("#prompt", PromptArea).value = "/jobs"
         await pilot.press("enter")
         status = app.query_one("#status", Static)
         assert "No background jobs" in str(status.content)
@@ -934,7 +934,7 @@ async def test_new_reply_cue_appears_only_when_scrolled_away(
     monkeypatch.setattr(engine, "run_turn", fake_turn)
     app = AriaTUI(engine, store, user, conversation)
     async with app.run_test(size=(80, 24)) as pilot:
-        app.query_one(Input).value = "Another one"
+        app.query_one("#prompt", PromptArea).value = "Another one"
         await pilot.press("enter")
         await asyncio.wait_for(streaming.wait(), timeout=3)
         cue = app.query_one("#new-reply", Button)
@@ -972,7 +972,7 @@ async def test_narrow_terminal_keeps_title_hints_and_placeholder(theme: Theme) -
 
     async with app.run_test(size=(52, 20)) as pilot:
         await pilot.pause()
-        prompt = app.query_one("#prompt", Input)
+        prompt = app.query_one("#prompt", PromptArea)
         assert prompt.placeholder == "Ask anything…"
         assert not app.query_one("#wordmark").display
         assert not app.query_one("#mast-divider").display
@@ -1070,28 +1070,24 @@ async def test_help_overlay_lists_keys_and_restores_focus() -> None:
             for label in app.screen.query(Label)
             if label.has_class("help-key")
         ]
-        assert "^T" in keys and "^J" in keys
+        assert "^T" in keys and "^J" in keys and "^E" in keys
         assert "Shift+Enter" not in keys
         assert app.screen.query_one("#help-dialog").region.width <= app.size.width
         await pilot.press("escape")
         await pilot.pause()
-        assert app.query_one("#prompt", Input).has_focus
+        assert app.query_one("#prompt", PromptArea).has_focus
 
 
-async def test_prompt_cursor_is_hidden_while_the_placeholder_is_shown() -> None:
+async def test_prompt_focuses_with_placeholder() -> None:
     store, user, conversation, engine = _fixtures()
     app = AriaTUI(engine, store, user, conversation)
 
-    async with app.run_test(size=(80, 24)) as pilot:
-        prompt = app.query_one("#prompt", Input)
+    async with app.run_test(size=(80, 24)):
+        prompt = app.query_one("#prompt", PromptArea)
         assert prompt.has_focus
-        assert not prompt._cursor_visible
-        prompt.value = "x"
-        await pilot.pause()
-        assert prompt._cursor_visible
-        prompt.value = ""
-        await pilot.pause()
-        assert not prompt._cursor_visible
+        assert prompt.text == ""
+        assert prompt.placeholder
+        assert prompt.show_cursor is False
 
 
 @pytest.mark.parametrize("animation_level", ["full", "none"])
@@ -1128,7 +1124,7 @@ async def test_activity_pulse_follows_the_live_turn_without_moving_the_chat(
         ]
         regions = [widget.region for widget in fixed]
         assert not pulse.content and pulse.auto_refresh is None
-        app.query_one(Input).value = "Find a reference"
+        app.query_one("#prompt", PromptArea).value = "Find a reference"
         await pilot.press("enter")
         task = app._turn_task
         assert task is not None
@@ -1179,7 +1175,7 @@ async def test_send_button_becomes_stop_and_cancels_the_turn(
     async with app.run_test(size=(80, 24)) as pilot:
         send = app.query_one("#send", Button)
         assert "Send" in str(send.label)
-        app.query_one(Input).value = "Start"
+        app.query_one("#prompt", PromptArea).value = "Start"
         await pilot.press("enter")
         await asyncio.wait_for(streaming.wait(), timeout=3)
         assert "Stop" in str(send.label)
@@ -1221,7 +1217,7 @@ async def test_hints_offer_evidence_and_activity_only_when_present(
     async with app.run_test(size=(160, 45)) as pilot:
         hints = str(app.query_one("#hints", Static).content)
         assert "^J Evidence" not in hints and "^O Activity" not in hints
-        app.query_one(Input).value = "Find the report"
+        app.query_one("#prompt", PromptArea).value = "Find the report"
         await pilot.press("enter")
         await asyncio.wait_for(mid_turn.wait(), timeout=3)
         hints = str(app.query_one("#hints", Static).content)
@@ -1487,7 +1483,7 @@ async def test_knowledge_toggle_grounds_next_turn(
         app.action_toggle_knowledge()
         assert app._knowledge_next_turn is True
 
-        app.query_one(Input).value = "hello"
+        app.query_one("#prompt", PromptArea).value = "hello"
         await pilot.press("enter")
         await pilot.pause()
         if app._turn_task is not None:
@@ -1626,3 +1622,149 @@ class TestUtf8Rendering:
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
         assert notified and "UTF-8" in notified[0]
+
+
+async def test_enhance_button_rewrites_draft(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_enhance(
+        text: str, command: str | None
+    ) -> tuple[str, dict[str, bool]]:
+        return text.upper(), {"prompt_enhanced": True}
+
+    monkeypatch.setattr("aria.tui.app.enhance_prompt", fake_enhance)
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        prompt = app.query_one("#prompt", PromptArea)
+        prompt.value = "draft prompt"
+        await pilot.click("#enhance")
+        await pilot.pause()
+        assert prompt.text == "DRAFT PROMPT"
+        assert prompt.has_focus
+        assert not app.query_one("#enhance", Button).disabled
+
+
+async def test_enhance_unchanged_result_keeps_draft(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_enhance(
+        text: str, command: str | None
+    ) -> tuple[str, dict[str, bool]]:
+        return text, {}
+
+    monkeypatch.setattr("aria.tui.app.enhance_prompt", fake_enhance)
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        prompt = app.query_one("#prompt", PromptArea)
+        prompt.value = "draft prompt"
+        await pilot.click("#enhance")
+        await pilot.pause()
+        assert prompt.text == "draft prompt"
+        assert "unchanged" in str(app.query_one("#status", Static).content)
+
+
+async def test_multiline_prompt_inserts_newline() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        prompt = app.query_one("#prompt", PromptArea)
+        prompt.value = "first"
+        await pilot.press("alt+enter")
+        await pilot.pause()
+        assert "\n" in prompt.text
+
+
+async def test_ctrl_e_enhances_focused_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_enhance(
+        text: str, command: str | None
+    ) -> tuple[str, dict[str, bool]]:
+        return text.upper(), {"prompt_enhanced": True}
+
+    monkeypatch.setattr("aria.tui.app.enhance_prompt", fake_enhance)
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        prompt = app.query_one("#prompt", PromptArea)
+        prompt.value = "draft"
+        await pilot.press("ctrl+e")
+        await pilot.pause()
+        assert prompt.text == "DRAFT"
+
+
+async def test_enhance_error_keeps_draft_and_reports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_enhance(
+        text: str, command: str | None
+    ) -> tuple[str, dict[str, bool]]:
+        raise RuntimeError("enhancer model down")
+
+    monkeypatch.setattr("aria.tui.app.enhance_prompt", fake_enhance)
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        prompt = app.query_one("#prompt", PromptArea)
+        prompt.value = "draft prompt"
+        await pilot.click("#enhance")
+        await pilot.pause()
+        assert prompt.text == "draft prompt"
+        assert "Enhancement failed" in str(app.query_one("#status", Static).content)
+        assert not app.query_one("#enhance", Button).disabled
+
+
+async def test_next_turn_toggles_compose() -> None:
+    store, user, conversation, engine = _fixtures()
+    captured: dict[str, object] = {}
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        captured["command"] = request.command
+        yield AnswerDelta("Done.")
+        yield TurnFinished(request.thread_id, "assistant", "Done.")
+
+    engine.run_turn = fake_turn  # type: ignore[method-assign]
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        app.action_toggle_knowledge()
+        app.action_toggle_enhance()
+        app.query_one("#prompt", PromptArea).value = "hello"
+        await pilot.press("enter")
+        await pilot.pause()
+        if app._turn_task is not None:
+            await app._turn_task
+        await pilot.pause()
+
+        assert captured["command"] == "knowledge,enhance"
+        assert app._knowledge_next_turn is False
+        assert app._enhance_next_turn is False
+
+
+async def test_research_turn_still_applies_toggles() -> None:
+    store, user, conversation, engine = _fixtures()
+    captured: dict[str, object] = {}
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        captured["command"] = request.command
+        yield AnswerDelta("Done.")
+        yield TurnFinished(request.thread_id, "assistant", "Done.")
+
+    engine.run_turn = fake_turn  # type: ignore[method-assign]
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        app.action_toggle_knowledge()
+        await app._handle_command("/research battery yield")
+        await pilot.pause()
+        if app._turn_task is not None:
+            await app._turn_task
+        await pilot.pause()
+
+        assert captured["command"] == "research,knowledge"
+        assert app._knowledge_next_turn is False
