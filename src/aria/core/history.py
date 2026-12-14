@@ -34,7 +34,13 @@ def _is_tool_message(msg: ChatMessage) -> bool:
 
 
 def _deduplicate_messages(messages: list[ChatMessage]) -> list[ChatMessage]:
-    """Collapse consecutive duplicate roles, keeping the last of each run."""
+    """Collapse consecutive duplicate roles, keeping the last of each run.
+
+    A steered mid-turn user message is an extra USER message that the
+    model needs to keep together with the original request: when either
+    side of a consecutive USER pair is marked ``steered``, their text is
+    merged instead of dropping the earlier message.
+    """
     deduplicated: list[ChatMessage] = []
     for msg in messages:
         prev = deduplicated[-1] if deduplicated else None
@@ -45,8 +51,19 @@ def _deduplicate_messages(messages: list[ChatMessage]) -> list[ChatMessage]:
             and _message_tool_call_count(prev) == 0
             and _message_tool_call_count(msg) == 0
         )
-        if can_collapse:
-            deduplicated[-1] = msg
+        if can_collapse and prev is not None:
+            if msg.role == MessageRole.USER and (
+                prev.additional_kwargs.get("steered")
+                or msg.additional_kwargs.get("steered")
+            ):
+                merged = ChatMessage(
+                    role=MessageRole.USER,
+                    content=f"{prev.content}\n\n{msg.content}",
+                    additional_kwargs={"steered": True},
+                )
+                deduplicated[-1] = merged
+            else:
+                deduplicated[-1] = msg
         else:
             deduplicated.append(msg)
     return deduplicated
@@ -170,5 +187,8 @@ def messages_to_chat_history(
         if message.metadata.get("error"):
             continue
         role = MessageRole.USER if message.role == "user" else MessageRole.ASSISTANT
-        raw.append(ChatMessage(role=role, content=message.content))
+        kwargs = {"steered": True} if message.metadata.get("steered") else {}
+        raw.append(
+            ChatMessage(role=role, content=message.content, additional_kwargs=kwargs)
+        )
     return _sanitize_chat_history(raw, drop_trailing_user=drop_trailing_user)

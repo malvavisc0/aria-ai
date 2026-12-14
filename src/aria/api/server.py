@@ -28,6 +28,7 @@ from aria.core.engine import ConversationEngine
 from aria.core.events import TurnEvent, TurnRequest
 from aria.core.lifecycle import shutdown, startup
 from aria.core.state import get_state
+from aria.core.steering import steer_turn
 from aria.core.store.store import (
     ConversationRecord,
     ConversationStore,
@@ -43,6 +44,11 @@ class MessageCreate(BaseModel):
     text: str = Field(min_length=1)
     command: str | None = None
     attachments: list[str] = Field(default_factory=list)
+    steer: bool = Field(
+        default=False,
+        description="Send this message into the thread's running turn instead "
+        "of starting a new turn.",
+    )
 
 
 class ApiError(HTTPException):
@@ -358,12 +364,18 @@ async def delete_thread(thread_id: str, request: Request) -> None:
 
 @app.post(
     "/v1/threads/{thread_id}/messages",
+    response_model=None,
     dependencies=[Depends(_require_auth)],
 )
 async def post_message(
     thread_id: str, body: MessageCreate, request: Request
-) -> StreamingResponse:
-    """Run one turn and stream its events as Server-Sent Events."""
+) -> StreamingResponse | JSONResponse:
+    """Run one turn and stream its events as Server-Sent Events.
+
+    With ``steer=true`` the message is queued into the thread's running
+    turn instead (the running stream emits a ``Steered`` event) and a
+    small JSON acknowledgement is returned.
+    """
     store = _store()
     if get_state().agents_workflow is None:
         raise ApiError(
@@ -373,6 +385,15 @@ async def post_message(
         )
     user = await _user(store, _user_id(request))
     await _owned_conversation(store, thread_id, user)
+    if body.steer:
+        if not steer_turn(thread_id, body.text):
+            raise ApiError(
+                status_code=409,
+                code="no_active_turn",
+                message="No running turn is accepting steering for this thread.",
+                how_to_fix="Wait for the turn to finish, then send without steer=true.",
+            )
+        return JSONResponse(status_code=202, content={"steered": True})
     # Attachment validation touches the filesystem, so keep it off the loop.
     attachments = await asyncio.to_thread(_safe_attachments, body.attachments)
     turn = TurnRequest(

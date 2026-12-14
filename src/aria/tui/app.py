@@ -42,6 +42,7 @@ from aria.core.engine import ConversationEngine
 from aria.core.events import (
     AnswerDelta,
     ArtifactCreated,
+    Steered,
     ThinkingDelta,
     ThreadRenamed,
     ToolCallFinished,
@@ -321,6 +322,9 @@ class AriaTUI(App[None]):
         self._history_cursor = 0
         self._last_failed: tuple[str, str | None] | None = None
         self._table_status = False
+        # Steered messages this client already echoed; the matching
+        # ``Steered`` event must not render a second bubble.
+        self._locally_steered: list[str] = []
 
     @property
     def _notebook(self) -> Screen:
@@ -754,6 +758,16 @@ class AriaTUI(App[None]):
         await self._notebook.query_one("#transcript", Vertical).mount(
             UserPrompt(text, self._clock(created_at))
         )
+
+    async def _add_steer_prompt(self, text: str) -> None:
+        """Mount a steered prompt before the in-progress answer widget."""
+        widget = UserPrompt(text, self._clock(None))
+        transcript = self._notebook.query_one("#transcript", Vertical)
+        answer = self._active_answer
+        if isinstance(answer, Widget) and answer.parent is not None:
+            await transcript.mount(widget, before=answer)
+        else:
+            await transcript.mount(widget)
 
     async def _show_turn_error(
         self,
@@ -1274,7 +1288,10 @@ class AriaTUI(App[None]):
         if not text:
             return
         if self._turn_active:
-            self._set_status("A turn is running. Your draft is kept.")
+            if text.startswith("/"):
+                self._set_status("A turn is running. Commands are available after it.")
+                return
+            await self._steer(text)
             return
         self._notebook.query_one("#prompt", PromptArea).clear()
         if text.startswith("/"):
@@ -1282,6 +1299,16 @@ class AriaTUI(App[None]):
             return
 
         await self._start_turn(text)
+
+    async def _steer(self, text: str) -> None:
+        """Send a mid-turn message to the running agent."""
+        if not self.engine.steer(self.conversation.id, text):
+            self._set_status("A turn is running. Your draft is kept.")
+            return
+        self._notebook.query_one("#prompt", PromptArea).clear()
+        self._locally_steered.append(text)
+        await self._add_steer_prompt(text)
+        self._set_status("Sent to Aria · steering the current turn")
 
     async def _start_turn(self, text: str, command: str | None = None) -> None:
         await self._notebook.query("#welcome").remove()
@@ -1465,6 +1492,7 @@ class AriaTUI(App[None]):
         finally:
             self._active_answer = None
             self._turn_task = None
+            self._locally_steered.clear()
             if self.screen_stack:
                 try:
                     if self._ui_state == "busy":
@@ -1511,6 +1539,12 @@ class AriaTUI(App[None]):
             self._set_status("Working · Ctrl+C to cancel")
         elif isinstance(event, ArtifactCreated):
             answer.artifacts.append(event.artifact)
+        elif isinstance(event, Steered):
+            if event.text in self._locally_steered:
+                self._locally_steered.remove(event.text)
+            else:
+                await self._add_steer_prompt(event.text)
+            self._set_status("Steering received · Ctrl+C to cancel")
         elif isinstance(event, ThreadRenamed):
             if event.thread_id == self.conversation.id:
                 self.conversation = replace(self.conversation, title=event.title)

@@ -14,9 +14,7 @@ from llama_index.core.agent.workflow import (
 )
 from llama_index.core.tools.types import ToolOutput
 
-from aria.core.events import ToolCallStarted
 from aria.core.streaming import (
-    RepeatedToolCallError,
     StreamAccumulator,
     ToolFailureBudgetError,
     _record_usage,
@@ -163,55 +161,6 @@ async def test_stream_keeps_the_last_reported_usage():
     assert events and accumulator.prompt_tokens == 6100
 
 
-async def test_repeated_identical_tool_calls_stop_the_turn():
-    class Handler:
-        async def stream_events(self):
-            for index in range(4):
-                yield ToolCall(
-                    tool_name="shell",
-                    tool_kwargs={"commands": "curl https://bad.invalid"},
-                    tool_id=f"t{index}",
-                )
-
-        def __await__(self):
-            async def done():
-                return SimpleNamespace(response=SimpleNamespace(content=""))
-
-            return done().__await__()
-
-    accumulator = StreamAccumulator()
-    started = []
-
-    with pytest.raises(RepeatedToolCallError, match="repeated the same tool call 4"):
-        async for event in stream_agent_response(Handler(), accumulator):
-            started.append(event)
-
-    assert len(started) == 3
-    assert accumulator.tools_called == ["shell", "shell", "shell", "shell"]
-
-
-async def test_different_tool_arguments_are_not_repeats():
-    class Handler:
-        async def stream_events(self):
-            for index in range(5):
-                yield ToolCall(
-                    tool_name="shell",
-                    tool_kwargs={"commands": f"echo {index}"},
-                    tool_id=f"t{index}",
-                )
-
-        def __await__(self):
-            async def done():
-                return SimpleNamespace(response=SimpleNamespace(content="done"))
-
-            return done().__await__()
-
-    accumulator = StreamAccumulator()
-    events = [event async for event in stream_agent_response(Handler(), accumulator)]
-
-    assert len([event for event in events if isinstance(event, ToolCallStarted)]) == 5
-
-
 def _tool_result(
     tool: str,
     kwargs: dict[str, Any],
@@ -294,48 +243,96 @@ async def test_a_success_resets_the_failure_streak():
     assert events
 
 
-async def test_non_recoverable_failure_blocks_an_identical_retry():
-    """The tool's recoverable=false verdict is enforced, not just suggested."""
+async def test_answer_continued_after_steering_is_separated():
+    """A second LLM step after a final answer (steering) starts a new paragraph."""
+    from llama_index.core.agent.workflow import AgentInput, AgentOutput
+    from llama_index.core.base.llms.types import ChatMessage, MessageRole
+
+    user_msg = ChatMessage(role=MessageRole.USER, content="go")
 
     class Handler:
         async def stream_events(self):
-            kwargs = {"reason": "fetch", "url": "https://bad.invalid/x"}
-            yield ToolCall(tool_name="ax", tool_kwargs=kwargs, tool_id="t1")
-            yield _tool_result("ax", kwargs, error=True, recoverable=False)
-            yield ToolCall(tool_name="ax", tool_kwargs=kwargs, tool_id="t2")
+            yield AgentInput(input=[user_msg], current_agent_name="Aria")
+            yield AgentStream(
+                delta="first", response="first", current_agent_name="Aria"
+            )
+            yield AgentOutput(
+                response=ChatMessage(role=MessageRole.ASSISTANT, content="first"),
+                current_agent_name="Aria",
+                tool_calls=[],
+            )
+            yield AgentInput(input=[user_msg], current_agent_name="Aria")
+            yield AgentStream(
+                delta="second", response="second", current_agent_name="Aria"
+            )
+            yield AgentOutput(
+                response=ChatMessage(role=MessageRole.ASSISTANT, content="second"),
+                current_agent_name="Aria",
+                tool_calls=[],
+            )
 
         def __await__(self):
             async def done():
-                return SimpleNamespace(response=SimpleNamespace(content=""))
-
-            return done().__await__()
-
-    with pytest.raises(RepeatedToolCallError, match="non-recoverable"):
-        async for _ in stream_agent_response(Handler(), StreamAccumulator()):
-            pass
-
-
-async def test_reason_wording_does_not_hide_a_repeat():
-    """The model may rephrase `reason`; it is not part of the call identity."""
-
-    class Handler:
-        async def stream_events(self):
-            for index in range(4):
-                yield ToolCall(
-                    tool_name="shell",
-                    tool_kwargs={
-                        "reason": f"attempt number {index}",
-                        "commands": "curl https://bad.invalid",
-                    },
-                    tool_id=f"t{index}",
+                return AgentOutput(
+                    response=ChatMessage(role=MessageRole.ASSISTANT, content="second"),
+                    current_agent_name="Aria",
+                    tool_calls=[],
                 )
 
+            return done().__await__()
+
+    accumulator = StreamAccumulator()
+    events = [event async for event in stream_agent_response(Handler(), accumulator)]
+    assert accumulator.answer_text == "first\n\nsecond"
+    assert any(getattr(e, "text", "") == "\n\n" for e in events)
+
+
+async def test_answer_with_tool_step_has_no_separator():
+    """Ordinary tool-call steps after text do not insert a separator."""
+    from llama_index.core.agent.workflow import AgentInput, AgentOutput
+    from llama_index.core.base.llms.types import ChatMessage, MessageRole
+    from llama_index.core.llms.llm import ToolSelection
+
+    user_msg = ChatMessage(role=MessageRole.USER, content="go")
+
+    class Handler:
+        async def stream_events(self):
+            yield AgentInput(input=[user_msg], current_agent_name="Aria")
+            yield AgentStream(
+                delta="let me check", response="let me check", current_agent_name="Aria"
+            )
+            yield AgentOutput(
+                response=ChatMessage(
+                    role=MessageRole.ASSISTANT, content="let me check"
+                ),
+                current_agent_name="Aria",
+                tool_calls=[
+                    ToolSelection(tool_id="t1", tool_name="ax", tool_kwargs={})
+                ],
+            )
+            yield AgentInput(input=[user_msg], current_agent_name="Aria")
+            yield AgentStream(
+                delta="it is 42", response="it is 42", current_agent_name="Aria"
+            )
+            yield AgentOutput(
+                response=ChatMessage(role=MessageRole.ASSISTANT, content="it is 42"),
+                current_agent_name="Aria",
+                tool_calls=[],
+            )
+
         def __await__(self):
             async def done():
-                return SimpleNamespace(response=SimpleNamespace(content=""))
+                return AgentOutput(
+                    response=ChatMessage(
+                        role=MessageRole.ASSISTANT, content="it is 42"
+                    ),
+                    current_agent_name="Aria",
+                    tool_calls=[],
+                )
 
             return done().__await__()
 
-    with pytest.raises(RepeatedToolCallError):
-        async for _ in stream_agent_response(Handler(), StreamAccumulator()):
-            pass
+    accumulator = StreamAccumulator()
+    events = [event async for event in stream_agent_response(Handler(), accumulator)]
+    assert accumulator.answer_text == "let me checkit is 42"
+    assert not any(getattr(e, "text", "") == "\n\n" for e in events)

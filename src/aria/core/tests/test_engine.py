@@ -639,3 +639,51 @@ async def test_turn_timeout_yields_turn_failed(
     messages = store.get_messages(thread_id)
     assert messages[1].metadata["error"] == "timeout"
     await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_steer_during_turn_emits_event_and_persists_user_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aria.core.events import Steered
+    from aria.core.steering import active_inbox
+
+    store, user_id, thread_id = _make_store()
+
+    class SteeringHandler:
+        async def stream_events(self):
+            yield AgentStream(delta="par", response="par", current_agent_name="Aria")
+            inbox = active_inbox(thread_id)
+            assert inbox is not None
+            inbox.push("actually check the docs")
+            inbox.drain()  # what the workflow does before the next LLM step
+            yield AgentStream(
+                delta="tial", response="partial", current_agent_name="Aria"
+            )
+
+        def __await__(self):
+            async def done() -> AgentOutput:
+                return AgentOutput(
+                    response=ChatMessage(role=MessageRole.ASSISTANT, content="partial"),
+                    current_agent_name="Aria",
+                )
+
+            return done().__await__()
+
+    _patch_turn_common(monkeypatch, FakeWorkflow(SteeringHandler()))
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    steered = [event for event in events if isinstance(event, Steered)]
+    assert [event.text for event in steered] == ["actually check the docs"]
+    messages = store.get_messages(thread_id)
+    roles = [m.role for m in messages]
+    assert roles == ["user", "user", "assistant"]
+    assert messages[1].metadata.get("steered") is True
+    assert messages[1].content == "actually check the docs"
+    await engine.close()

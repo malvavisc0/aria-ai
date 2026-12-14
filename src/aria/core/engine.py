@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import AsyncGenerator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 
 from loguru import logger
@@ -19,6 +19,7 @@ from aria.config.models import Chat as ChatConfig
 from aria.core.events import (
     AnswerDelta,
     ArtifactCreated,
+    Steered,
     ThinkingDelta,
     ThreadRenamed,
     ToolCallFinished,
@@ -50,6 +51,15 @@ from aria.core.render import (
     strip_model_sources,
 )
 from aria.core.state import AppStateNotInitializedError, _state
+from aria.core.steering import (
+    SteeringInbox,
+    active_inbox,
+    register_active_inbox,
+    reset_current_inbox,
+    set_current_inbox,
+    steer_turn,
+    unregister_active_inbox,
+)
 from aria.core.store.store import ConversationStore
 from aria.core.streaming import (
     StreamAccumulator,
@@ -99,6 +109,14 @@ class ConversationEngine:
         # older extraction is cancelled so it cannot queue behind the next
         # user turn on a single-stream local model.
         self._memory_task: asyncio.Task[int] | None = None
+
+    def steer(self, thread_id: str, text: str) -> bool:
+        """Queue a mid-turn user message for the running turn on *thread_id*.
+
+        Returns ``True`` when a turn is active and the message was queued,
+        ``False`` when no turn is running for that thread.
+        """
+        return steer_turn(thread_id, text)
 
     async def _mcp(self) -> McpRegistry | None:
         """Return the shared MCP registry, connecting servers once per engine."""
@@ -170,13 +188,19 @@ class ConversationEngine:
         """Execute one turn, yielding events and persisting the result.
 
         The requesting user is entered for the whole turn so user-scoped
-        tools (memory) isolate their state per account.
+        tools (memory) isolate their state per account. A steering inbox is
+        installed for the turn so frontends can queue mid-turn messages.
         """
         user_token = set_current_user(request.user_id)
+        inbox = SteeringInbox()
+        register_active_inbox(request.thread_id, inbox)
+        inbox_token = set_current_inbox(inbox)
         try:
             async for event in self._run_turn(request):
                 yield event
         finally:
+            reset_current_inbox(inbox_token)
+            unregister_active_inbox(request.thread_id, inbox)
             reset_current_user(user_token)
 
     async def _run_turn(self, request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
@@ -212,6 +236,12 @@ class ConversationEngine:
             old_memory = self._memories.pop(request.thread_id, None)
             await drain_memory(old_memory)
 
+        existing_messages = await asyncio.to_thread(
+            store.get_messages, request.thread_id
+        )
+        if not request.is_first_message and not existing_messages:
+            request = replace(request, is_first_message=True)
+
         user_message = await asyncio.to_thread(
             store.append_message,
             request.thread_id,
@@ -234,7 +264,37 @@ class ConversationEngine:
         # Fail fast only when the probe proved the endpoint unusable: a
         # refused connection or rejected credentials. Inconclusive probes
         # (timeout, malformed URL) must not block a turn that might succeed.
-        endpoint = await self._endpoint_gate()
+        # The probe runs concurrently with prompt construction so a cold
+        # start never serializes the TCP/TLS round trip in front of it.
+        mcp_token = set_current_registry(await self._mcp())
+        endpoint_task = asyncio.create_task(self._endpoint_gate())
+        try:
+            prompt, prompt_meta = await handle_request(request)
+        except Exception as exc:
+            endpoint_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await endpoint_task
+            logger.bind(thread_id=request.thread_id).exception(
+                "Prompt construction failed"
+            )
+            await self._fail(assistant_message.id, "", str(exc))
+            yield TurnFailed(
+                thread_id=request.thread_id,
+                user_message=request.text,
+                error=str(exc),
+            )
+            return
+        except BaseException:
+            # Cancellation while building the prompt: do not leave the probe
+            # task running unsupervised.
+            endpoint_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await endpoint_task
+            raise
+        finally:
+            reset_current_registry(mcp_token)
+
+        endpoint = await endpoint_task
         error = ""
         if endpoint.reachable is False:
             error = (
@@ -255,23 +315,6 @@ class ConversationEngine:
                 error=error,
             )
             return
-
-        mcp_token = set_current_registry(await self._mcp())
-        try:
-            prompt, prompt_meta = await handle_request(request)
-        except Exception as exc:
-            logger.bind(thread_id=request.thread_id).exception(
-                "Prompt construction failed"
-            )
-            await self._fail(assistant_message.id, "", str(exc))
-            yield TurnFailed(
-                thread_id=request.thread_id,
-                user_message=request.text,
-                error=str(exc),
-            )
-            return
-        finally:
-            reset_current_registry(mcp_token)
 
         try:
             if request.is_edit and request.edit_message_id:
@@ -306,6 +349,35 @@ class ConversationEngine:
         generation_started = monotonic()
         generation_finished: float | None = None
         handler = None
+        inbox = active_inbox(request.thread_id)
+        steered_emitted = 0
+
+        def _close_inbox() -> None:
+            if inbox is not None:
+                inbox.close()
+
+        async def _flush_steered() -> list[Steered]:
+            """Persist steered user messages drained by the workflow so far."""
+            nonlocal steered_emitted
+            if inbox is None or len(inbox.drained) <= steered_emitted:
+                return []
+            events: list[Steered] = []
+            for text in inbox.drained[steered_emitted:]:
+                record = await asyncio.to_thread(
+                    store.append_message,
+                    request.thread_id,
+                    "user",
+                    text,
+                    metadata={"steered": True},
+                )
+                events.append(
+                    Steered(
+                        thread_id=request.thread_id, text=text, message_id=record.id
+                    )
+                )
+            steered_emitted = len(inbox.drained)
+            return events
+
         try:
             with trace_session(request.thread_id, request.user_id):
                 handler = workflow.run(
@@ -342,9 +414,17 @@ class ConversationEngine:
                             generation_started = monotonic()
                             generation_finished = None
                         yield event
+                        for steered_event in await _flush_steered():
+                            yield steered_event
+            # The workflow run has ended: stop accepting steering before
+            # any further awaiting so no message is queued into a finished turn.
+            _close_inbox()
         except GeneratorExit:
             # The consumer abandoned the stream (aclose): persist the partial
             # answer best-effort. Never yield here; GeneratorExit propagates.
+            _close_inbox()
+            with contextlib.suppress(Exception):
+                await asyncio.shield(_flush_steered())
             with contextlib.suppress(Exception):
                 await asyncio.shield(
                     self._fail(
@@ -355,6 +435,7 @@ class ConversationEngine:
                 )
             raise
         except asyncio.CancelledError:
+            _close_inbox()
             logger.bind(thread_id=request.thread_id).info("Turn cancelled")
             # The shield keeps the partial-answer persist running even under a
             # repeated cancellation; suppress absorbs that extra cancel so the
@@ -368,6 +449,13 @@ class ConversationEngine:
                         cancelled=True,
                     )
                 )
+            for steered_event in await _flush_steered():
+                yield steered_event
+            if steered_emitted:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(
+                        store.move_message_to_end, assistant_message.id
+                    )
             yield TurnFailed(
                 thread_id=request.thread_id,
                 user_message=request.text,
@@ -376,13 +464,21 @@ class ConversationEngine:
             )
             raise
         except TimeoutError:
+            _close_inbox()
             logger.bind(thread_id=request.thread_id).warning(
                 f"Turn timed out after {ChatConfig.turn_timeout}s"
             )
             if handler is not None:
                 with contextlib.suppress(Exception):
                     await handler.cancel_run(timeout=1.0)
+            for steered_event in await _flush_steered():
+                yield steered_event
             await self._fail(assistant_message.id, accumulator.answer_text, "timeout")
+            if steered_emitted:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(
+                        store.move_message_to_end, assistant_message.id
+                    )
             yield TurnFailed(
                 thread_id=request.thread_id,
                 user_message=request.text,
@@ -390,6 +486,7 @@ class ConversationEngine:
             )
             return
         except Exception as exc:
+            _close_inbox()
             error = str(exc)
             # The workflow task outlives the abandoned event stream; cancel
             # it so it cannot keep running tools after the turn ended.
@@ -418,7 +515,14 @@ class ConversationEngine:
                     f"Model endpoint not reachable: "
                     f"{display_url(ChatConfig.api_url)} ({error})"
                 )
+            for steered_event in await _flush_steered():
+                yield steered_event
             await self._fail(assistant_message.id, accumulator.answer_text, error)
+            if steered_emitted:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(
+                        store.move_message_to_end, assistant_message.id
+                    )
             yield TurnFailed(
                 thread_id=request.thread_id,
                 user_message=request.text,
@@ -427,6 +531,10 @@ class ConversationEngine:
             return
         finally:
             reset_current_registry(mcp_token)
+
+        # Flush any steering drained right at the end of the workflow before
+        # persisting the final answer so no message is lost.
+        leftover_steered = await _flush_steered()
 
         clean_text = strip_model_sources(accumulator.answer_text)
         paths, refs = extract_renderable_items(clean_text)
@@ -477,6 +585,14 @@ class ConversationEngine:
             content=final_text,
             metadata=metadata,
         )
+        if inbox is not None and inbox.drained:
+            # The steered user rows were appended after the assistant
+            # placeholder was created; bump the assistant row to the end so
+            # transcript order stays user → steered user → assistant.
+            await asyncio.to_thread(store.move_message_to_end, assistant_message.id)
+
+        for steered_event in leftover_steered:
+            yield steered_event
 
         for artifact in artifacts:
             yield ArtifactCreated(artifact)

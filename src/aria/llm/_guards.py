@@ -1,0 +1,144 @@
+"""Tool-call guard helpers shared by the workflow and the event stream.
+
+Both :class:`aria.llm._state.StatefulAgentWorkflow` (which sees every tool
+call before it runs) and :mod:`aria.core.streaming` (which sees every
+streamed tool event) need to fingerprint calls, recognise structured error
+envelopes, and shrink oversized outputs. Keeping those pure functions in
+one leaf module avoids an ``aria.core`` <-> ``aria.llm`` import cycle.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+# The model can get stuck retrying failing tools (for example fetching URLs
+# that do not resolve). These caps are enforced in code, so termination does
+# not depend on the model following its instructions.
+MAX_IDENTICAL_TOOL_CALLS = 3
+MAX_CONSECUTIVE_TOOL_FAILURES = 5
+
+# Outputs above this many characters are persisted to a file and replaced by
+# a head/tail preview in the model-visible result.
+MAX_INLINE_TOOL_OUTPUT = 12_000
+PREVIEW_CHARS = 600
+
+
+def call_signature(tool_name: str | None, tool_kwargs: dict | None) -> str:
+    """Stable fingerprint of a tool call's name and arguments.
+
+    ``reason`` is free-form narration the model may rephrase between
+    retries; it is not part of the call's behavior, so it is excluded or
+    the same failing call would look different every time.
+    """
+    kwargs = dict(tool_kwargs or {})
+    kwargs.pop("reason", None)
+    payload = json.dumps(
+        {"name": tool_name or "", "kwargs": kwargs},
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def parse_envelope(output: str | dict[str, Any]) -> dict[str, Any] | None:
+    """Best-effort JSON decoding of a tool output into its envelope dict."""
+    if isinstance(output, dict):
+        return output
+    if not isinstance(output, str):
+        return None
+    try:
+        parsed = json.loads(output)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def output_is_error(output: str | dict[str, Any]) -> bool:
+    """Detect a structured error envelope returned as a normal tool result.
+
+    Most Aria tools signal expected failures by returning
+    ``{"status": "error", ...}`` instead of raising, so
+    ``ToolOutput.is_error`` stays False even though the call failed. Older
+    envelopes may put the error at the top level instead of under
+    ``data.error``; both shapes count.
+    """
+    envelope = parse_envelope(output)
+    if envelope is None:
+        return False
+    if envelope.get("status") == "error":
+        return True
+    return isinstance(envelope.get("error"), dict)
+
+
+def error_is_recoverable(output: str | dict[str, Any]) -> bool:
+    """Whether a tool-error envelope tells the caller retrying can help.
+
+    Unknown shapes default to recoverable so a formatting change can never
+    poison a call that might still succeed.
+    """
+    envelope = parse_envelope(output)
+    if envelope is None:
+        return True
+    data = envelope.get("data")
+    error = data.get("error") if isinstance(data, dict) else None
+    if not isinstance(error, dict):
+        error = envelope.get("error")
+    if not isinstance(error, dict):
+        return True
+    return error.get("recoverable") is not False
+
+
+def _preview(text: str) -> str:
+    head = text[:PREVIEW_CHARS]
+    tail = text[-PREVIEW_CHARS:]
+    omitted = len(text) - PREVIEW_CHARS * 2
+    if omitted <= 0:
+        return text
+    return f"{head}\n...[{omitted} chars omitted]...\n{tail}"
+
+
+def compact_argument_error(content: str) -> str:
+    """Turn a Python binding TypeError into a short, actionable message.
+
+    LlamaIndex wraps a tool call that raised ``TypeError`` (for example
+    ``shell() missing 1 required positional argument: 'commands'``) as a
+    raw error string. The model retries better when told which argument
+    is missing and that the call expects a JSON object of named fields.
+    """
+    if "required positional argument" not in content:
+        return content
+    missing = content.rsplit(":", 1)[-1].strip().strip("'\"")
+    name = content.split("(", 1)[0].strip() or "tool"
+    return (
+        f"Invalid arguments for {name}: missing '{missing}'. "
+        f"Call {name} with a JSON object that includes its required "
+        "argument names (check the tool schema)."
+    )
+
+
+def shrink_tool_output(output: str, tool_name: str) -> tuple[str, str | None]:
+    """Persist an oversized tool output and return ``(inline, path)``.
+
+    Tool results the model reads every turn must stay small; the full text
+    is written through :mod:`aria.tools._output` so the agent can page it
+    with ``read_file`` instead of blowing the context window. Returns the
+    input unchanged with ``None`` when it fits inline.
+    """
+    if len(output) <= MAX_INLINE_TOOL_OUTPUT:
+        return output, None
+    try:
+        # Lazy: aria.tools imports aria.llm, so a top-level import here
+        # would create a cycle.
+        from aria.tools._output import write_tool_output
+
+        path = write_tool_output(tool_name or "tool", "result", output)
+    except Exception:
+        return _preview(output), None
+    envelope_note = (
+        f"[Tool output truncated: {len(output)} chars. Full output saved to "
+        f"{path}; read it with read_file (offset/length) if needed.]\n"
+        f"{_preview(output)}"
+    )
+    return envelope_note, path

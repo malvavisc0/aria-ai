@@ -122,10 +122,32 @@ async def remember_turn(agent_id: str, user_text: str, assistant_text: str) -> i
     return len(memories)
 
 
+def _overlap_score(entry: dict[str, Any], terms: list[str]) -> int:
+    """Count query terms matched by a word (or its prefix) in the entry.
+
+    Word-prefix matching rather than raw substring matching: "citation"
+    matches "citations" but "the" does not match "other".
+    """
+    haystack = f"{entry.get('key', '')} {entry.get('value', '')}".lower()
+    words = re.findall(r"[a-z0-9][a-z0-9_-]{2,}", haystack)
+    return sum(1 for term in terms if any(word.startswith(term) for word in words))
+
+
 def relevant_memories(
-    agent_id: str, prompt: str, max_results: int | None = None
+    agent_id: str,
+    prompt: str,
+    max_results: int | None = None,
+    *,
+    require_overlap: bool = False,
 ) -> list[dict[str, Any]]:
-    """Find memory entries whose keys/values overlap with *prompt*."""
+    """Find memory entries whose keys/values overlap with *prompt*.
+
+    Entries are ranked by query-term overlap, then recency. When nothing
+    overlaps directly, a single recent auto-captured fact may still be
+    injected so durable preferences surface for differently-worded
+    requests; with *require_overlap* (first message of a new thread) that
+    fallback is skipped.
+    """
     terms = list(
         dict.fromkeys(
             token
@@ -136,20 +158,21 @@ def relevant_memories(
     if not terms:
         return []
     limit = max_results or MemoryConfig.inject_top_k
+    if limit <= 0:
+        return []
     try:
         db = get_database()
-        matches = db.search_terms(agent_id, terms, limit)
-        # Query overlap is narrow; pair it with recent auto-captured facts so
-        # durable preferences that do not share vocabulary still surface.
-        if len(matches) < limit:
-            seen = {entry["id"] for entry in matches}
-            for entry in db.list_entries(agent_id, tags=["auto"], max_results=limit):
-                if entry["id"] not in seen:
-                    matches.append(entry)
-                    seen.add(entry["id"])
-                if len(matches) >= limit:
-                    break
-        return matches
+        # Fetch a slightly wider set so scoring can re-rank by overlap.
+        matches = db.search_terms(agent_id, terms, limit * 3)
+        scored: list[tuple[int, int, dict[str, Any]]] = []
+        for index, entry in enumerate(matches):
+            scored.append((_overlap_score(entry, terms), -index, entry))
+        scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        ranked = [entry for score, _, entry in scored if score > 0][:limit]
+        if not ranked and not require_overlap:
+            recent = db.list_entries(agent_id, tags=["auto"], max_results=1)
+            ranked = recent[:1]
+        return ranked
     except Exception as exc:
         logger.debug(f"memory injection search failed: {exc}")
         return []

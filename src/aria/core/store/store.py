@@ -556,6 +556,25 @@ class ConversationStore:
             session.commit()
             return True
 
+    def move_message_to_end(self, message_id: str) -> bool:
+        """Give *message_id* a fresh timestamp so it sorts after later rows.
+
+        Used when a user steers a running turn: the steered user message is
+        appended while the assistant row already exists, so the completed
+        assistant row is bumped to the end to keep transcript order
+        ``user → steered user → assistant``.
+
+        Returns:
+            True if the message existed, else False.
+        """
+        with Session(self.engine) as session:
+            msg = session.get(Message, message_id)
+            if msg is None:
+                return False
+            msg.created_at = _utcnow()
+            session.commit()
+            return True
+
     def get_messages(self, conversation_id: str) -> list[MessageRecord]:
         """Return a conversation's messages, oldest first."""
         with Session(self.engine) as session:

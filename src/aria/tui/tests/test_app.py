@@ -497,6 +497,42 @@ async def test_cancel_keeps_partial_answer_and_draft(
         assert app.check_action("retry_turn", ()) is False
 
 
+async def test_submit_during_turn_steers_running_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aria.core.steering import (
+        SteeringInbox,
+        register_active_inbox,
+        unregister_active_inbox,
+    )
+
+    store, user, conversation, engine = _fixtures()
+    streaming = asyncio.Event()
+
+    async def fake_turn(_: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        yield AnswerDelta("Partial answer")
+        streaming.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    inbox = SteeringInbox()
+    register_active_inbox(conversation.id, inbox)
+    try:
+        app = AriaTUI(engine, store, user, conversation)
+        async with app.run_test() as pilot:
+            prompt = app.query_one("#prompt", PromptArea)
+            prompt.value = "Start"
+            await pilot.press("enter")
+            await asyncio.wait_for(streaming.wait(), timeout=3)
+            prompt.value = "Also check the logs"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert prompt.value == ""
+            assert inbox.drain() == ["Also check the logs"]
+    finally:
+        unregister_active_inbox(conversation.id, inbox)
+
+
 async def test_turn_failed_event_renders_error_notice_and_keeps_partial_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

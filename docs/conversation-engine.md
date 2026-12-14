@@ -16,6 +16,7 @@ TurnRequest
   ├─ workflow.run(user_msg, memory, max_iterations)
   │    ├─ ThinkingDelta
   │    ├─ ToolCallStarted / ToolCallFinished
+  │    ├─ Steered (mid-turn user message drained into the next step)
   │    └─ AnswerDelta
   ├─ extract artifacts + fetch citations
   ├─ persist assistant message, tool runs, artifacts
@@ -28,6 +29,25 @@ combined), attachment paths, and image data. The engine
 persists the user message before the turn and the assistant message after it;
 partial answers are preserved on failure or cancellation.
 
+## Steering
+
+While a turn is running, a frontend can queue a mid-turn user message with
+`engine.steer(thread_id, text)` (TUI: just type and submit; REPL: type at the
+prompt; API: `POST /v1/threads/{id}/messages` with `steer: true`, which
+returns `202`). The inbox is registered per thread, and the workflow drains
+it before each LLM step so the agent sees the new message and can change
+course without cancelling the turn. Steered user messages are persisted after
+the turn's first user message and surfaced as `Steered` events.
+
+## Tool guards
+
+Identical tool calls and repeats of a non-recoverable error are stopped at
+the workflow level: the model receives a structured error result
+(`repeated_tool_call` / `non_recoverable_repeat`) as tool feedback instead of
+the whole turn failing. Five consecutive failed tool calls still stop the
+turn deterministically, and outputs larger than 12 000 characters are
+persisted to a file with a short preview inline.
+
 ## Events
 
 Events live in `aria/core/events.py`:
@@ -36,6 +56,7 @@ Events live in `aria/core/events.py`:
 - `ThinkingDelta`
 - `AnswerDelta`
 - `ToolCallStarted` / `ToolCallFinished`
+- `Steered`
 - `ArtifactCreated`
 - `ThreadRenamed`
 - `TurnFinished` / `TurnFailed`

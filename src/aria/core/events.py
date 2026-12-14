@@ -44,6 +44,7 @@ class TurnRequest:
     image_data: tuple[ImageInput, ...] = ()
     is_edit: bool = False
     edit_message_id: str | None = None
+    is_first_message: bool = False
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,15 @@ class ArtifactCreated:
 
 
 @dataclass(frozen=True)
+class Steered:
+    """A user message was accepted into a running turn."""
+
+    thread_id: str
+    text: str
+    message_id: str = ""
+
+
+@dataclass(frozen=True)
 class ThreadRenamed:
     thread_id: str
     title: str
@@ -113,6 +123,7 @@ TurnEvent = (
     | AnswerDelta
     | ToolCallStarted
     | ToolCallFinished
+    | Steered
     | ArtifactCreated
     | ThreadRenamed
     | TurnFinished

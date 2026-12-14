@@ -319,3 +319,43 @@ def test_threads_are_isolated_per_user_header(
             f"/v1/threads/{thread_id}", headers={**_auth(), "x-aria-user": "bob"}
         )
         assert forbidden.status_code == 404
+
+
+def test_steer_queues_into_active_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    from aria.core.steering import (
+        SteeringInbox,
+        register_active_inbox,
+        unregister_active_inbox,
+    )
+
+    monkeypatch.setattr(get_state(), "agents_workflow", object())
+    with _client(monkeypatch) as client:
+        thread_id = _make_thread(client)
+        inbox = SteeringInbox()
+        register_active_inbox(thread_id, inbox)
+        try:
+            response = client.post(
+                f"/v1/threads/{thread_id}/messages",
+                json={"text": "change course", "steer": True},
+                headers=_auth(),
+            )
+        finally:
+            unregister_active_inbox(thread_id, inbox)
+
+    assert response.status_code == 202
+    assert response.json() == {"steered": True}
+    assert inbox.drain() == ["change course"]
+
+
+def test_steer_without_active_turn_returns_409(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_state(), "agents_workflow", object())
+    with _client(monkeypatch) as client:
+        thread_id = _make_thread(client)
+        response = client.post(
+            f"/v1/threads/{thread_id}/messages",
+            json={"text": "change course", "steer": True},
+            headers=_auth(),
+        )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "no_active_turn"

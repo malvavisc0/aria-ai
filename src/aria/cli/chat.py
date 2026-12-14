@@ -16,6 +16,7 @@ from typing import Any
 import typer
 from prompt_toolkit import PromptSession
 from prompt_toolkit.history import FileHistory
+from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.table import Table
@@ -379,18 +380,40 @@ async def _chat_loop(
             try:
                 # Ctrl+C at the prompt cancels a running turn (or interrupts
                 # the wait); a second consecutive Ctrl+C exits the REPL.
-                line = await session.prompt_async("you> ")
+                # patch_stdout keeps streamed output on a running turn from
+                # corrupting the active prompt line.
+                with patch_stdout():
+                    line = await session.prompt_async("you> ")
             except EOFError:
                 break
             except KeyboardInterrupt:
                 if turn_task is not None and not turn_task.done():
                     turn_task.cancel()
+                    # The done callback reports real failures; here only
+                    # wait for shutdown.
+                    await asyncio.gather(turn_task, return_exceptions=True)
                     status_console.print("[dim]turn cancelled[/dim]")
                     continue
                 break
             text = line.strip()
             if not text:
                 continue
+
+            if turn_task is not None and not turn_task.done():
+                if text.startswith("/"):
+                    status_console.print(
+                        "[dim]A turn is running; wait for it or press Ctrl+C. "
+                        "Type a message to steer it.[/dim]"
+                    )
+                    continue
+                if engine.steer(conversation.id, text):
+                    status_console.print("[dim]sent · steering the current turn[/dim]")
+                else:
+                    status_console.print("[red]could not steer the running turn[/red]")
+                continue
+
+            if turn_task is not None and turn_task.done():
+                turn_task = None
 
             if text.startswith("/"):
                 command, _, arg = text.partition(" ")
@@ -488,20 +511,22 @@ async def _chat_loop(
             attachments.clear()
             renderer = _Renderer(show_thinking=show_thinking)
             turn_task = asyncio.ensure_future(_run_engine(engine, request, renderer))
-            try:
-                await turn_task
-            except asyncio.CancelledError:
-                status_console.print("[dim]turn cancelled[/dim]")
-            except KeyboardInterrupt:
-                turn_task.cancel()
-                status_console.print("[dim]turn cancelled[/dim]")
-            finally:
-                turn_task = None
+            turn_task.add_done_callback(_report_turn_failure)
     finally:
         if turn_task is not None and not turn_task.done():
             turn_task.cancel()
+            await asyncio.gather(turn_task, return_exceptions=True)
         await engine.close()
         await shutdown()
+
+
+def _report_turn_failure(task: asyncio.Task[None]) -> None:
+    """Surface a background REPL turn failure without crashing the prompt."""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        status_console.print(f"[red]turn failed: {exc}[/red]")
 
 
 async def _tui_loop(

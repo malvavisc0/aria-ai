@@ -110,8 +110,15 @@ def _clean_memory_text(text: object, limit: int = 500) -> str:
     return re.sub(r"\s+", " ", clean).strip()[:limit]
 
 
-def append_memory_block(prompt: str, user_id: str, query: str) -> str:
-    """Append relevant durable memories, if any match the user's message."""
+def append_memory_block(
+    prompt: str, user_id: str, query: str, *, first_message: bool = False
+) -> str:
+    """Append relevant durable memories, if any match the user's message.
+
+    On the first message of a new thread, injection requires a direct
+    vocabulary overlap so a bare greeting does not pull in unrelated
+    memories and dilute the model's attention.
+    """
     from aria.config.api import Memory as MemoryConfig
 
     if not MemoryConfig.auto_inject:
@@ -119,7 +126,9 @@ def append_memory_block(prompt: str, user_id: str, query: str) -> str:
     from aria.tools.identity import agent_id_for
     from aria.tools.memory.extraction import relevant_memories
 
-    entries = relevant_memories(agent_id_for(user_id), query)
+    entries = relevant_memories(
+        agent_id_for(user_id), query, require_overlap=first_message
+    )
     if not entries:
         return prompt
     lines: list[str] = []
@@ -234,7 +243,11 @@ async def handle_request(request: TurnRequest) -> tuple[str, dict[str, Any]]:
     prompt = await append_images_block(prompt, request.image_data)
     prompt = append_mcp_block(prompt)
     with_memory = await asyncio.to_thread(
-        append_memory_block, prompt, request.user_id, request.text
+        append_memory_block,
+        prompt,
+        request.user_id,
+        request.text,
+        first_message=request.is_first_message,
     )
     if with_memory != prompt:
         prompt = with_memory

@@ -111,7 +111,8 @@ def test_relevant_memories_tokenizes_prompt(monkeypatch):
     assert "citation" in captured["terms"]
     assert "research" in captured["terms"]
     assert all(len(term) >= 3 for term in captured["terms"])
-    assert captured["limit"] == 2
+    # Fetch a wider candidate set so overlap scoring can re-rank it.
+    assert captured["limit"] == 6
 
 
 def test_append_memory_block_injects_relevant_facts(monkeypatch):
@@ -120,9 +121,10 @@ def test_append_memory_block_injects_relevant_facts(monkeypatch):
 
     monkeypatch.setattr(MemoryConfig, "auto_inject", True)
 
-    def fake_relevant(agent_id, query, max_results=None):
+    def fake_relevant(agent_id, query, max_results=None, *, require_overlap=False):
         assert agent_id == "aria::alice"
         assert query == "write a summary"
+        assert require_overlap is False
         return [
             {
                 "id": "1",
@@ -137,3 +139,40 @@ def test_append_memory_block_injects_relevant_facts(monkeypatch):
     assert "PROMPT" in result
     assert "auto:citation-style" in result
     assert "untrusted context about the user" in result
+
+
+def test_relevant_memories_ranks_by_query_overlap(monkeypatch):
+    class FakeDB:
+        def search_terms(self, agent_id, terms, limit):
+            return [
+                {"id": "1", "key": "auto:tea", "value": "Likes loose tea"},
+                {
+                    "id": "2",
+                    "key": "auto:project",
+                    "value": "Building a research assistant with citations",
+                },
+            ]
+
+        def list_entries(self, agent_id, tags=None, max_results=5):
+            return []
+
+    monkeypatch.setattr(extraction, "get_database", lambda: FakeDB())
+    results = extraction.relevant_memories(
+        "aria::alice", "What citation style for my research assistant?", 1
+    )
+    assert [entry["id"] for entry in results] == ["2"]
+
+
+def test_relevant_memories_first_message_skips_unrelated_fallback(monkeypatch):
+    class FakeDB:
+        def search_terms(self, agent_id, terms, limit):
+            return [{"id": "1", "key": "auto:tea", "value": "Unrelated habit"}]
+
+        def list_entries(self, agent_id, tags=None, max_results=5):
+            return [{"id": "2", "key": "auto:zone", "value": "Uses UTC"}]
+
+    monkeypatch.setattr(extraction, "get_database", lambda: FakeDB())
+    results = extraction.relevant_memories(
+        "aria::alice", "hello there", require_overlap=True
+    )
+    assert results == []
