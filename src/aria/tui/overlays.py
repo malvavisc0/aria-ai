@@ -127,6 +127,7 @@ class HelpScreen(ModalScreen[None]):
                 ("^E", "Enhance the prompt draft"),
                 ("^O", "Expand tool steps"),
                 ("^R", "Rename the current thread"),
+                ("r", "Retry the failed turn"),
                 ("^W", "Show background jobs"),
                 ("F2", "Open capabilities"),
                 ("F3", "Manage knowledge documents"),

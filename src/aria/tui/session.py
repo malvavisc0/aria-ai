@@ -179,7 +179,7 @@ def context_meter(
         (_k(window), "$text-muted"),
         "  ",
         *cells,
-        (f" {round(ratio * 100)}%", tone),
+        (f"\u200c {round(ratio * 100)}%", tone),
     )
 
 
@@ -190,11 +190,23 @@ class SessionPanel(Vertical):
     the full inventory.
     """
 
+    _jobs_signature: tuple[tuple[str, ...], ...] | None = None
+
     def compose(self) -> ComposeResult:
         yield Label("SESSION", classes="section")
-        yield Label("", id="session-endpoint", classes="session-row -off")
+        yield Label(
+            Content.assemble(
+                ("◌ ", "$text-muted"), ("checking endpoint…", "$text-muted")
+            ),
+            id="session-endpoint",
+            classes="session-row -off",
+        )
         yield Label("", id="session-speed", classes="session-row -off")
-        yield Label("", id="session-context", classes="session-row -off")
+        yield Label(
+            Content.assemble(("◈ ", "$text-muted"), ("—", "$text-muted")),
+            id="session-context",
+            classes="session-row -off",
+        )
         yield Vertical(id="session-tools")
         with Vertical(id="session-jobs-section"):
             yield Label("BACKGROUND", classes="section")
@@ -283,7 +295,7 @@ class SessionPanel(Vertical):
             Content.assemble(
                 ("◷ ", "$text-muted"),
                 (value, "$foreground"),
-                (" tok/s", "$text-muted"),
+                ("\u200c tok/s", "$text-muted"),
             )
         )
         detail = "Approximate decode speed for the last turn"
@@ -303,7 +315,15 @@ class SessionPanel(Vertical):
 
     async def show_jobs(self, rows: list[Row]) -> None:
         """Show only the background jobs that the registry reports."""
-        self.query_one("#session-jobs-section").display = bool(rows)
+        signature = tuple(
+            (row.glyph, row.name, row.state, row.tone, row.detail) for row in rows
+        )
+        section = self.query_one("#session-jobs-section")
+        visible = bool(rows)
+        if signature == self._jobs_signature and section.display == visible:
+            return
+        self._jobs_signature = signature
+        section.display = visible
         await self._fill(self.query_one("#session-jobs", Vertical), rows)
 
     @staticmethod

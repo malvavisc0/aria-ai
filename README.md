@@ -323,10 +323,14 @@ for a new thread, `Ctrl+O` for activity, and `Ctrl+J` to inspect an answer's
 sources and files. The composer is multiline: `Enter` sends, while
 `Shift+Enter` or `Alt+Enter` adds a line. The **Enhance** button (hidden on
 narrow terminals) or `Ctrl+E` rewrites the draft in place with the prompt
-enhancer, and `/enhance` toggles enhancement for the next send. `Ctrl+T` previews the Aria Ink, Paper, Sage, and Mono
+enhancer, and `/enhance` toggles enhancement for the next send. Armed
+knowledge or enhancement modes stay visible as **◆ Knowledge** / **✦ Enhance**
+chips above the composer until the turn starts. `Ctrl+T` previews the Aria Ink, Paper, Sage, and Mono
 themes, including system light/dark detection; `^R` renames the current
 thread. Press `?` or `F1` for the full keyboard reference. While a turn runs, the primary button becomes **Stop**
-(`Ctrl+C` also cancels). The session panel shows chat endpoint health
+(`Ctrl+C` also cancels). A failed turn keeps its partial answer and offers
+**Retry** (or press `r`). Long threads open on the latest page; **Load earlier
+messages** at the top fetches the previous page. The session panel shows chat endpoint health
 (`✓ endpoint host`, `! endpoint host` when the server rejects the API key,
 or `? endpoint host` when a probe is inconclusive), context as a charge gauge
 (`◈ 18k/128k  █▏░░░░░░░░ 14%`), and the last turn's approximate decode

@@ -266,6 +266,20 @@ Screen.-narrow #main { padding: 0 2; }
 }
 /* min-height keeps a short thread at the top while the scroll anchor follows replies. */
 #transcript { height: auto; min-height: 100%; padding-bottom: 1; }
+#load-earlier {
+    width: 100%;
+    height: 1;
+    margin-bottom: 1;
+    border: none;
+    color: $primary;
+    background: $panel;
+    text-align: center;
+    content-align: center middle;
+}
+#load-earlier:hover, #load-earlier:focus {
+    color: $foreground;
+    background: $surface;
+}
 .message { height: auto; }
 .turn-heading { height: 1; }
 .role { width: 1fr; color: $foreground; text-style: bold; }
@@ -382,6 +396,7 @@ Screen.-compact #close-threads { display: block; }
     color: $foreground;
 }
 .thread-name { width: 1fr; height: auto; max-height: 2; text-wrap: wrap; text-overflow: clip; overflow: hidden; }
+#threads > ListItem.-current .thread-name { max-height: 3; }
 .thread-marker { width: 2; color: $primary; }
 #thread-note { display: none; color: $warning; height: 2; }
 
@@ -399,8 +414,22 @@ Screen.-compact #close-threads { display: block; }
 #composer { height: auto; margin: 0 1 0 0; border-top: solid $border-blurred; }
 Screen.-narrow #composer { border-top: none; }
 #new-reply { display: none; margin: 0 0 0 2; color: $primary; text-style: bold; }
-.writing-cursor { height: 1; color: $primary; text-style: blink; }
 #turn-status { height: 1; padding: 0 2; }
+#mode-chips { height: 1; padding: 0 2; display: none; }
+#mode-chips .mode-chip {
+    width: auto;
+    height: 1;
+    margin-right: 2;
+    padding: 0 1;
+    color: $primary;
+    background: $panel;
+    border: none;
+}
+#mode-chips .mode-chip:hover, #mode-chips .mode-chip:focus {
+    color: $foreground;
+    background: $surface;
+}
+Screen.-narrow #mode-chips { padding: 0 1; }
 #activity-pulse { width: 1; height: 1; margin-right: 1; color: $primary; }
 #status { width: 1fr; height: 1; color: $text-muted; }
 #status.-error { color: $error; }
@@ -450,6 +479,7 @@ Screen.-narrow #enhance { display: none; }
 #enhance { margin: 1 0; color: $text-muted; }
 #enhance:hover { color: $primary; }
 #send { margin: 1 1; color: $primary; text-style: bold; }
+#send:disabled { color: $text-disabled; text-style: none; }
 #welcome { height: auto; padding: 1 2 0 2; }
 Screen.-narrow #welcome { padding: 1 1 0 1; }
 Screen.-narrow .starter { margin-bottom: 0; }
@@ -466,6 +496,9 @@ Screen.-compact .starter-group > .starter { width: 100%; margin: 0 0 1 0; }
 Screen.-narrow .starter-group > .starter { margin: 0; }
 .event { height: auto; color: $text-muted; }
 .event.error { color: $error; }
+.turn-error-row { height: auto; }
+.turn-error-row .event { width: 1fr; }
+.retry-button { margin-left: 2; color: $primary; }
 
 .activity {
     background: transparent;

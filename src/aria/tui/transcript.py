@@ -19,6 +19,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.content import Content
 from textual.screen import ModalScreen
+from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Button, Collapsible, Label, Markdown, OptionList, Static
 
@@ -40,7 +41,8 @@ _UNITS = re.compile(
     r"(Wh/kg|kWh|MWh|GWh|Wh|kg|kW|MW|GW|mm|cm|km|GB|TB|MB|ms|min|°C|°F|%)"
     r"(?![A-Za-z])"
 )
-_NUMERIC = re.compile(r"^\s*[<>≈~±+\-–—$€£]?\s*\d")
+_NUMERIC = re.compile(r"^\s*(?:[A-Z]{3}\s*)?[<>≈~±+\-–—$€£]?\s*\d")
+_TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
 
 
 def _numeric_columns(rows: list[list[Content]]) -> list[bool]:
@@ -55,6 +57,99 @@ def _numeric_columns(rows: list[list[Content]]) -> list[bool]:
         ]
         aligned.append(bool(values) and all(_NUMERIC.match(value) for value in values))
     return aligned
+
+
+class _MarkdownStream:
+    """Line filter that holds an open table until the whole block arrives.
+
+    A Textual ``MarkdownTable`` re-sizes and re-aligns every cell on each
+    append, so streaming one row per token freezes the UI for hundreds of
+    milliseconds per row. This filter passes prose through immediately while
+    buffering a table, then releases it in one append when the block ends.
+    Fenced code blocks are passed through untouched.
+    """
+
+    def __init__(self) -> None:
+        self._line = ""
+        self._held = ""
+        self._table: list[str] = []
+        self._fence: str | None = None
+
+    @property
+    def in_table(self) -> bool:
+        return bool(self._table)
+
+    def feed(self, text: str) -> str:
+        """Consume *text* and return markdown safe to render now."""
+        data = self._line + text
+        lines = data.splitlines(keepends=True)
+        out: list[str] = []
+        tail: str | None = None
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            tail = lines.pop()
+        self._line = ""
+        for line in lines:
+            out.extend(self._consume(line))
+        if tail is not None:
+            # Decide after the complete lines are consumed: the last of them
+            # may have opened a hold (a pipe header, table, or fence) that the
+            # partial tail must not overtake.
+            if self._held or self._table or self._fence is not None or "|" in tail:
+                self._line = tail
+            else:
+                # Ordinary prose should appear immediately, not wait for a
+                # line break from a slow model.
+                out.append(tail)
+        return "".join(out)
+
+    def flush(self) -> str:
+        """Release held lines and any still-open table at end of turn."""
+        out: list[str] = []
+        if self._held:
+            out.append(self._held)
+            self._held = ""
+        if self._line:
+            if self._table:
+                self._table.append(self._line)
+            else:
+                out.append(self._line)
+            self._line = ""
+        if self._table:
+            out.append("".join(self._table))
+            self._table.clear()
+        return "".join(out)
+
+    def _consume(self, line: str) -> list[str]:
+        stripped = line.lstrip()
+        if self._fence is not None:
+            if stripped.startswith(self._fence):
+                self._fence = None
+            return [line]
+        if stripped.startswith(("```", "~~~")):
+            self._fence = stripped[:3]
+            if self._held:
+                held, self._held = self._held, ""
+                return [held, line]
+            return [line]
+        if self._table:
+            if stripped and "|" in line:
+                self._table.append(line)
+                return []
+            table = "".join(self._table)
+            self._table.clear()
+            return [table, *self._consume(line)]
+        if self._held:
+            if _TABLE_SEPARATOR.match(line):
+                self._table = [self._held, line]
+                self._held = ""
+                return []
+            held, self._held = self._held, ""
+            return [held, *self._consume(line)]
+        if "|" in line:
+            # Might be a table header; wait one line for the separator.
+            self._held = line
+            return []
+        return [line]
 
 
 _PREVIEW_SUFFIXES = {
@@ -204,6 +299,7 @@ class TurnAnswer(Vertical):
         self._failed_steps = 0
         self._thought = False
         self.finished = False
+        self.started_writing = False
         self.artifacts: list[Evidence] = []
         self.activity = Collapsible(
             self._steps,
@@ -214,23 +310,65 @@ class TurnAnswer(Vertical):
         )
         self.activity.display = False
         self.answer = NotebookMarkdown(parser_factory=self._parser, open_links=False)
-        # A quiet block cursor while words are still arriving.
-        self._cursor = Static("▍", classes="writing-cursor")
-        self._cursor.display = False
+        self._stream = _MarkdownStream()
+        self._stream_pending: list[str] = []
+        self._flush_timer: Timer | None = None
+        self._flush_lock = asyncio.Lock()
         self._evidence = Button(classes="quiet-button evidence-button")
         self._evidence.display = False
 
     def compose(self) -> ComposeResult:
         yield self._heading
         yield self.answer
-        yield self._cursor
         yield self.activity
         yield self._evidence
 
+    @property
+    def streaming_table(self) -> bool:
+        """True while an unfinished markdown table is being buffered."""
+        return self._stream.in_table
+
+    def buffer(self, text: str) -> None:
+        """Queue streamed text; tables are held until their block is complete."""
+        safe = self._stream.feed(text)
+        if safe:
+            self._stream_pending.append(safe)
+        if self._flush_timer is None:
+            self._flush_timer = self.set_timer(0.08, self._flush_on_timer)
+
+    async def _flush_on_timer(self) -> None:
+        self._flush_timer = None
+        await self.flush()
+
+    async def flush(self) -> None:
+        """Append buffered markdown in one batch."""
+        if self._flush_timer is not None:
+            self._flush_timer.stop()
+            self._flush_timer = None
+        if not self._stream_pending:
+            return
+        text = "".join(self._stream_pending)
+        self._stream_pending.clear()
+        async with self._flush_lock:
+            await self.answer.append(text)
+
+    async def flush_all(self) -> None:
+        """Flush pending text and release any still-open table block."""
+        await self.flush()
+        tail = self._stream.flush()
+        if tail:
+            async with self._flush_lock:
+                await self.answer.append(tail)
+
     async def write(self, text: str) -> None:
-        """Append streamed answer text and show the writing cursor."""
-        self._cursor.display = True
-        await self.answer.append(text)
+        """Append streamed answer text immediately (test/one-shot helper)."""
+        self.buffer(text)
+        await self.flush()
+
+    def on_unmount(self) -> None:
+        if self._flush_timer is not None:
+            self._flush_timer.stop()
+            self._flush_timer = None
 
     async def think(self) -> None:
         """Reveal the activity area with a reasoning marker, at most once.
@@ -327,11 +465,14 @@ class TurnAnswer(Vertical):
                 finished, for cancelled or failed turns.
         """
         self._end_activity(interrupted=interrupted)
-        self._cursor.display = False
+        await self.flush_all()
         sources = self.sources
         if sources:
             text = text.removesuffix(sources_footer([item.name for item in sources]))
-        await self.answer.update(text)
+        # The streamed source is already rendered; only re-parse when the
+        # final text actually differs (footer stripped or citations added).
+        if sources or text != self.answer.source:
+            await self.answer.update(text)
         if self.artifacts:
             files = [item.name for item in self.artifacts if item.kind != "citation"]
             parts = []
@@ -350,7 +491,6 @@ class TurnAnswer(Vertical):
         parser = MarkdownIt("gfm-like", {"html": False})
 
         def keep_post_emphasis_space(state: StateCore) -> None:
-            # Textual trims a leading space at a style boundary; keep it as NBSP.
             after = {"strong_close", "em_close", "s_close"}
             for block in state.tokens:
                 if not block.children:
@@ -363,7 +503,10 @@ class TurnAnswer(Vertical):
                             token.content,
                         )
                         if previous in after and token.content.startswith(" "):
-                            token.content = "\u00a0" + token.content[1:]
+                            # Textual trims a leading space at a style boundary.
+                            # A zero-width non-joiner makes the run start with a
+                            # non-space so the gap survives Content assembly.
+                            token.content = "\u200c" + token.content
                     previous = token.type
 
         parser.core.ruler.after(

@@ -14,7 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from textual.color import Color
 from textual.command import CommandPalette
-from textual.containers import VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.theme import Theme
 from textual.widgets import (
     Button,
@@ -51,7 +51,13 @@ from aria.core.store.store import (
     UserRecord,
 )
 from aria.llm.health import EndpointStatus
-from aria.tui.app import ActivityPulse, AriaTUI, PromptArea, _ensure_utf8_rendering
+from aria.tui.app import (
+    ActivityPulse,
+    AriaTUI,
+    PromptArea,
+    RetryButton,
+    _ensure_utf8_rendering,
+)
 from aria.tui.capabilities import CapabilitiesScreen
 from aria.tui.overlays import HelpScreen, ThemePicker
 from aria.tui.theme import (
@@ -430,6 +436,7 @@ async def test_turn_finishes_while_inspecting_an_earlier_answer(
         await pilot.click("#send")
         await asyncio.wait_for(streaming.wait(), timeout=3)
         answer = list(app.query(TurnAnswer))[-1]
+        await answer.flush()
         assert answer.answer.source == "Partial answer"
         assert not answer.activity.collapsed
         assert answer.activity.title.startswith("Working")
@@ -595,7 +602,7 @@ async def test_turn_finish_shows_decode_speed() -> None:
 
         speed = app.query_one("#session-speed", Label)
         assert speed.display
-        assert "40 tok/s" in str(speed.content)
+        assert "40 tok/s" in str(speed.content).replace("\u200c", "")
         assert "80 tokens over 2.0s" in str(speed.tooltip)
 
 
@@ -618,7 +625,7 @@ async def test_resumed_thread_shows_saved_decode_speed() -> None:
         await pilot.pause()
         speed = app.query_one("#session-speed", Label)
         assert speed.display
-        assert "25 tok/s" in str(speed.content)
+        assert "25 tok/s" in str(speed.content).replace("\u200c", "")
 
 
 async def test_tool_rendering_error_is_contained_and_shown(
@@ -771,9 +778,9 @@ async def test_short_thread_reads_from_the_top_with_a_comfortable_measure(
         # Prose wraps at a readable width even on a wide terminal.
         paragraph = answer.answer.query_one("MarkdownParagraph")
         assert paragraph.region.width <= 80
-        # Idle again: no status text, no writing cursor.
+        # Idle again: no status text and the finished answer stays readable.
         assert not str(app.query_one("#status", Static).content)
-        assert not answer.query_one(".writing-cursor").display
+        assert _LONG_ANSWER in answer.answer.source
 
 
 async def test_opening_a_thread_starts_at_the_latest_message() -> None:
@@ -837,7 +844,7 @@ async def test_session_panel_shows_model_context_tools_and_attention(
         await pilot.pause()
         rows = [str(label.content) for label in app.query(Label).filter(".session-row")]
         text = "\n".join(rows)
-        assert "◈ 64k/128k  █████░░░░░ 50%" in text
+        assert "◈ 64k/128k  █████░░░░░ 50%" in text.replace("\u200c", "")
         assert "▲ Browser" in text and "not running" in text
         assert "Web search" not in text
         assert not list(app.query(".session-more"))
@@ -871,7 +878,7 @@ async def test_session_panel_prefers_served_context_window(
         await pilot.pause()
         rows = [str(label.content) for label in app.query(Label).filter(".session-row")]
         text = "\n".join(rows)
-        assert "◈ 16k/32k  █████░░░░░ 50%" in text
+        assert "◈ 16k/32k  █████░░░░░ 50%" in text.replace("\u200c", "")
 
 
 async def test_finished_background_job_is_announced_once(
@@ -940,7 +947,7 @@ async def test_new_reply_cue_appears_only_when_scrolled_away(
         await asyncio.wait_for(streaming.wait(), timeout=3)
         cue = app.query_one("#new-reply", Button)
         assert not cue.display
-        assert app.query(TurnAnswer).last().query_one(".writing-cursor").display
+        assert app.query(TurnAnswer).last().started_writing
         chat = app.query_one("#chat", VerticalScroll)
         chat.release_anchor()
         chat.scroll_home(animate=False)
@@ -953,7 +960,7 @@ async def test_new_reply_cue_appears_only_when_scrolled_away(
                 break
             await pilot.pause()
         # Scrolled away mid-answer, the cue is offered — while still streaming.
-        assert app.query(TurnAnswer).last().query_one(".writing-cursor").display
+        assert app.query(TurnAnswer).last().started_writing
         assert cue.display
         observed.set()
         await asyncio.wait_for(task, timeout=3)
@@ -1088,7 +1095,7 @@ async def test_prompt_focuses_with_placeholder() -> None:
         assert prompt.has_focus
         assert prompt.text == ""
         assert prompt.placeholder
-        assert prompt.show_cursor is False
+        assert prompt.has_class("-empty")
 
 
 @pytest.mark.parametrize("animation_level", ["full", "none"])
@@ -1321,7 +1328,7 @@ def test_markdown_keeps_the_space_after_bold_text() -> None:
     texts = [
         token.content for token in (tokens[1].children or []) if token.type == "text"
     ]
-    assert any(content.startswith("\u00a0pilot") for content in texts)
+    assert any(content.startswith("\u200c pilot") for content in texts)
 
 
 def test_citation_marker_uses_a_no_break_space() -> None:
@@ -1903,3 +1910,346 @@ async def test_completed_turn_clears_a_stale_endpoint_failure(
 
         assert "✓" in str(row.content)
         assert not app.query_one("#status", Static).has_class("-error")
+
+
+async def test_empty_prompt_disables_actions_and_hides_the_cursor() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        prompt = app.query_one("#prompt", PromptArea)
+        send = app.query_one("#send", Button)
+        enhance = app.query_one("#enhance", Button)
+
+        assert prompt.has_class("-empty")
+        assert send.disabled
+        assert enhance.disabled
+
+        prompt.value = "A real question"
+        await pilot.pause()
+        assert not prompt.has_class("-empty")
+        assert not send.disabled
+        assert not enhance.disabled
+
+        prompt.clear()
+        await pilot.pause()
+        assert prompt.has_class("-empty")
+        assert send.disabled
+
+
+async def test_ctrl_c_when_idle_explains_how_to_quit() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("ctrl+c")
+        assert "Nothing is running" in str(app.query_one("#status", Static).content)
+        assert "Ctrl+Q" in str(app.query_one("#status", Static).content)
+
+
+async def test_failed_turn_offers_retry_and_reruns_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    calls = 0
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            yield AnswerDelta("Partial answer")
+            yield TurnFailed(request.thread_id, request.text, "model overloaded")
+            return
+        yield TurnFinished(request.thread_id, "m", "Recovered answer")
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.query_one("#prompt", PromptArea).value = "Try once"
+        await pilot.press("enter")
+        for _ in range(50):
+            if app.query(".retry-button"):
+                break
+            await pilot.pause()
+
+        retry = app.query_one(".retry-button", Button)
+        assert retry.display
+        retry.press()
+        for _ in range(100):
+            if calls == 2 and not app._turn_active:
+                break
+            await pilot.pause()
+
+        assert calls == 2
+        assert app._last_failed is None
+        assert len(app.query(".user-message")) == 2
+
+
+async def test_each_retry_button_reruns_its_own_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    seen: list[str] = []
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        seen.append(request.text)
+        yield TurnFailed(request.thread_id, request.text, "model overloaded")
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.query_one("#prompt", PromptArea).value = "First question"
+        await pilot.press("enter")
+        for _ in range(50):
+            if app.query(".retry-button"):
+                break
+            await pilot.pause()
+        app.query_one("#prompt", PromptArea).value = "Second question"
+        await pilot.press("enter")
+        for _ in range(50):
+            if len(app.query(".retry-button")) == 2:
+                break
+            await pilot.pause()
+
+        buttons = list(app.query(RetryButton))
+        assert len(buttons) == 2
+        buttons[0].press()
+        for _ in range(50):
+            if len(seen) == 3:
+                break
+            await pilot.pause()
+
+        assert seen == ["First question", "Second question", "First question"]
+
+
+async def test_retry_keeps_the_armed_turn_modes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    commands: list[str | None] = []
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        commands.append(request.command)
+        if len(commands) == 1:
+            yield TurnFailed(request.thread_id, request.text, "model overloaded")
+            return
+        yield TurnFinished(request.thread_id, "m", "Recovered")
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.action_toggle_knowledge()
+        app.query_one("#prompt", PromptArea).value = "Ground this"
+        await pilot.press("enter")
+        for _ in range(50):
+            if app.query(".retry-button"):
+                break
+            await pilot.pause()
+        assert commands == ["knowledge"]
+
+        app.query_one(".retry-button", RetryButton).press()
+        for _ in range(50):
+            if len(commands) == 2 and not app._turn_active:
+                break
+            await pilot.pause()
+        assert commands == ["knowledge", "knowledge"]
+        assert app._last_failed is None
+
+
+async def test_resumed_thread_falls_back_to_older_speed_metadata() -> None:
+    store, user, conversation, engine = _fixtures()
+    store.append_message(conversation.id, "user", "hello")
+    store.append_message(
+        conversation.id,
+        "assistant",
+        "Done.",
+        metadata={
+            "prompt_tokens": 1200,
+            "completion_tokens": 100,
+            "generation_seconds": 4.0,
+        },
+    )
+    store.append_message(conversation.id, "user", "again")
+    store.append_message(
+        conversation.id,
+        "assistant",
+        "Sorry, the turn failed.",
+        metadata={"error": "model overloaded", "prompt_tokens": 50},
+    )
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        speed = app.query_one("#session-speed", Label)
+        assert speed.display
+        assert "25 tok/s" in str(speed.content).replace("\u200c", "")
+
+
+async def test_mode_chips_stay_visible_while_armed() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        row = app.query_one("#mode-chips", Horizontal)
+        assert not row.display
+
+        app.action_toggle_knowledge()
+        await pilot.pause()
+        assert row.display
+        assert app.query_one("#chip-knowledge", Button).display
+        assert not app.query_one("#chip-enhance", Button).display
+
+        app.action_toggle_enhance()
+        await pilot.pause()
+        assert app.query_one("#chip-enhance", Button).display
+
+        app.action_toggle_knowledge()
+        await pilot.pause()
+        assert row.display
+        assert not app.query_one("#chip-knowledge", Button).display
+
+        app.action_toggle_enhance()
+        await pilot.pause()
+        assert not row.display
+
+
+async def test_history_starts_on_the_latest_page_and_loads_earlier() -> None:
+    store, user, conversation, engine = _fixtures()
+    for index in range(10):
+        store.append_message(conversation.id, "user", f"Question {index}")
+        store.append_message(conversation.id, "assistant", f"Answer {index}.")
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        chat = app.query_one("#chat", VerticalScroll)
+        await pilot.pause()
+
+        # 20 messages, page size 8: the latest four turns are rendered.
+        assert len(app.query(TurnAnswer)) == 4
+        button = app.query_one("#load-earlier", Button)
+        assert "12 earlier messages" in str(button.label)
+
+        chat.scroll_home(animate=False)
+        await pilot.pause()
+        await pilot.click("#load-earlier")
+        await pilot.pause()
+
+        assert len(app.query(TurnAnswer)) == 8
+        assert "4 earlier messages" in str(app.query_one("#load-earlier", Button).label)
+
+
+async def test_streamed_table_is_buffered_then_rendered_once() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+    body = "| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter the table."
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        transcript = app.query_one("#transcript", Vertical)
+        answer = TurnAnswer(AriaTUI._turn_heading(), live=True)
+        await transcript.mount(answer)
+
+        for index in range(0, len(body), 4):
+            answer.buffer(body[index : index + 4])
+        # The table block is held until its blank-line terminator arrives.
+        assert answer.answer.source == ""
+        await answer.flush_all()
+        await pilot.pause()
+
+        assert answer.answer.source == body
+        assert answer.answer.query("MarkdownTable")
+
+
+async def test_streamed_deltas_are_appended_in_one_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        transcript = app.query_one("#transcript", Vertical)
+        answer = TurnAnswer(AriaTUI._turn_heading(), live=True)
+        await transcript.mount(answer)
+        appends: list[str] = []
+        original = answer.answer.append
+
+        async def counted(markdown: str) -> None:
+            appends.append(markdown)
+            await original(markdown)
+
+        monkeypatch.setattr(answer.answer, "append", counted)
+        for _ in range(100):
+            answer.buffer("token ")
+        await answer.flush()
+        await pilot.pause()
+
+        assert len(appends) == 1
+        assert answer.answer.source.count("token") == 100
+
+
+async def test_finish_answer_skips_an_identical_streamed_render(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        transcript = app.query_one("#transcript", Vertical)
+        answer = TurnAnswer(AriaTUI._turn_heading(), live=True)
+        await transcript.mount(answer)
+        answer.buffer("Hello")
+        answer.buffer(" world")
+        await answer.flush_all()
+
+        updates = 0
+        original = answer.answer.update
+
+        async def counted(markdown: str) -> None:
+            nonlocal updates
+            updates += 1
+            await original(markdown)
+
+        monkeypatch.setattr(answer.answer, "update", counted)
+        await answer.finish_answer("Hello world")
+        await pilot.pause()
+
+        assert updates == 0
+        assert answer.answer.source == "Hello world"
+
+
+async def test_model_tooltip_names_the_model_at_any_width() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+
+    async with app.run_test(size=(52, 20)):
+        button = app.query_one("#model", Button)
+        assert button.tooltip is not None
+        tooltip = str(button.tooltip)
+        assert "qwen-test" in tooltip
+        assert "Remote" in tooltip
+
+
+async def test_turn_streams_a_table_without_per_row_renders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, user, conversation, engine = _fixtures()
+    table = "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n\nDone."
+
+    async def fake_turn(request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
+        for index in range(0, len(table), 4):
+            yield AnswerDelta(table[index : index + 4])
+        yield TurnFinished(request.thread_id, "m", table)
+
+    monkeypatch.setattr(engine, "run_turn", fake_turn)
+    app = AriaTUI(engine, store, user, conversation)
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.query_one("#prompt", PromptArea).value = "Show a table"
+        await pilot.press("enter")
+        for _ in range(100):
+            if not app._turn_active and app.query(TurnAnswer):
+                break
+            await pilot.pause()
+
+        answer = app.query(TurnAnswer).last()
+        assert answer.answer.source == table
+        assert answer.answer.query("MarkdownTable")
+        assert not str(app.query_one("#status", Static).content)

@@ -90,6 +90,9 @@ _STARTERS = (
 )
 _COMPACT_WIDTH = 110
 _NARROW_WIDTH = 72
+# Render a bounded history page: every message is a full Markdown widget, so
+# loading a long thread eagerly blocks the first paint for seconds.
+_HISTORY_PAGE = 8
 _IDLE_PLACEHOLDER = "Ask anything…   @path attaches a file"
 _NARROW_PLACEHOLDER = "Ask anything…"
 
@@ -117,20 +120,30 @@ class PromptArea(TextArea):
     @value.setter
     def value(self, value: str) -> None:
         self.load_text(value)
-        self.show_cursor = bool(value)
 
     def load_text(self, text: str) -> None:
         """Load text and keep the block cursor off an empty placeholder."""
         super().load_text(text)
-        self.show_cursor = bool(text)
+        self._sync_empty()
 
     def on_mount(self) -> None:
         """Keep the block cursor off the empty placeholder."""
-        self.show_cursor = bool(self.text)
+        self._sync_empty()
 
     def on_text_area_changed(self) -> None:
         """Hide the cursor while the placeholder is the only visible text."""
-        self.show_cursor = bool(self.text)
+        self._sync_empty()
+
+    def _sync_empty(self) -> None:
+        # Textual's ``show_cursor`` only applies to read-only areas, so an
+        # empty editable prompt would paint a block over the placeholder.
+        self.set_class(not self.text, "-empty")
+
+    @property
+    def _draw_cursor(self) -> bool:
+        # Skip the cursor entirely while the placeholder is the only text;
+        # otherwise it replaces the first placeholder character.
+        return bool(self.text) and super()._draw_cursor
 
     @property
     def cursor_position(self) -> int:
@@ -162,6 +175,23 @@ class PromptArea(TextArea):
             self.insert("\n")
             return
         await super()._on_key(event)
+
+
+class RetryButton(Button):
+    """Re-runs the exact prompt of the turn it hangs under.
+
+    The payload rides on the button so an older failure still retries its
+    own prompt even after a later turn failed with different text.
+    """
+
+    def __init__(self, text: str, command: str | None) -> None:
+        super().__init__(
+            "↻ Retry",
+            classes="quiet-button retry-button",
+            tooltip="Re-run this prompt · R",
+        )
+        self.retry_text = text
+        self.retry_command = command
 
 
 class ActivityPulse(Static):
@@ -223,6 +253,7 @@ class AriaTUI(App[None]):
         Binding("ctrl+n", "new_thread", "New", key_display="^N"),
         Binding("ctrl+t", "choose_theme", "Theme", key_display="^T"),
         Binding("ctrl+r", "rename_thread", "Rename thread", show=False),
+        Binding("r", "retry_turn", "Retry", show=False),
         Binding("f1", "help", "Help", key_display="?"),
         Binding("f2", "capabilities", "Capabilities", show=False),
         Binding("f3", "knowledge", "Knowledge", key_display="F3"),
@@ -286,11 +317,19 @@ class AriaTUI(App[None]):
         # failure. The epoch discards probes that resolve after a success.
         self._endpoint_status: EndpointStatus | None = None
         self._endpoint_epoch = 0
+        self._history_messages: list[MessageRecord] = []
+        self._history_cursor = 0
+        self._last_failed: tuple[str, str | None] | None = None
+        self._table_status = False
 
     @property
     def _notebook(self) -> Screen:
-        # Stream events can arrive while a modal is the active screen.
-        return self.screen_stack[0]
+        # Stream events can arrive while a modal is the active screen, and a
+        # teardown cancel can land after the screen stack is gone.
+        try:
+            return self.screen_stack[0]
+        except IndexError:
+            raise NoMatches("notebook screen is gone") from None
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="masthead"):
@@ -309,7 +348,7 @@ class AriaTUI(App[None]):
                 self._model_label(),
                 id="model",
                 classes="quiet-button",
-                tooltip="Capabilities · what's loaded and what needs fixing",
+                tooltip=self._model_tooltip(),
             )
         # Nested `with` blocks are the widget tree — the sidebar is a sibling
         # of main, not a child, so these cannot be combined.
@@ -327,6 +366,19 @@ class AriaTUI(App[None]):
                         with Horizontal(id="turn-status"):
                             yield ActivityPulse(id="activity-pulse", markup=False)
                             yield Static("", id="status", markup=False)
+                        with Horizontal(id="mode-chips"):
+                            yield Button(
+                                "◆ Knowledge",
+                                id="chip-knowledge",
+                                classes="quiet-button mode-chip",
+                                tooltip="Grounded in indexed documents for the next turn · click to turn off",
+                            )
+                            yield Button(
+                                "✦ Enhance",
+                                id="chip-enhance",
+                                classes="quiet-button mode-chip",
+                                tooltip="Rewrite the next prompt · click to turn off",
+                            )
                         with Horizontal(id="prompt-frame"):
                             yield Label("›", id="prompt-mark")
                             yield PromptArea(
@@ -359,6 +411,8 @@ class AriaTUI(App[None]):
         await self._load_transcript()
         await self._refresh_jobs()
         self._update_send_button()
+        self._update_enhance_button()
+        self._update_mode_chips()
         self._update_hints()
         self.call_after_refresh(self._update_hints)
         self.run_worker(self._refresh_capabilities(), exclusive=True, group="session")
@@ -487,9 +541,10 @@ class AriaTUI(App[None]):
         prompt.focus()
         prompt.cursor_position = len(text)
 
-    def _read_history(
-        self, thread_id: str
+    def _hydrate_history(
+        self, messages: list[MessageRecord]
     ) -> list[tuple[MessageRecord, list[ToolRunRecord], list[ArtifactRecord]]]:
+        """Fetch tool runs and artifacts for a bounded slice of messages."""
         return [
             (
                 message,
@@ -500,21 +555,53 @@ class AriaTUI(App[None]):
                 if message.role == "assistant"
                 else [],
             )
-            for message in self.store.get_messages(thread_id)
+            for message in messages
         ]
 
-    async def _add_history(self) -> bool:
+    def _apply_latest_metadata(self, messages: list[MessageRecord]) -> None:
+        """Use the newest assistant data for the context and speed rows.
+
+        A newer message without tokens or speed metadata must not hide the
+        values recorded by an earlier turn, so keep scanning until both rows
+        have found their newest valid value.
+        """
+        tokens_found = False
+        speed_found = False
+        for message in reversed(messages):
+            if message.role != "assistant":
+                continue
+            if not tokens_found:
+                tokens = message.metadata.get("prompt_tokens")
+                if isinstance(tokens, int):
+                    self._prompt_tokens = tokens
+                    tokens_found = True
+            if not speed_found:
+                speed_found = self._record_speed(message.metadata)
+            if tokens_found and speed_found:
+                break
+
+    async def _render_history(
+        self,
+        records: list[tuple[MessageRecord, list[ToolRunRecord], list[ArtifactRecord]]],
+        *,
+        before: Widget | None = None,
+    ) -> MessageRecord | None:
+        """Mount a history slice; return the last message that rendered."""
         transcript = self._notebook.query_one("#transcript", Vertical)
-        history = await asyncio.to_thread(self._read_history, self.conversation.id)
         follows_prompt = False
+        last: MessageRecord | None = None
         with self.batch_update():
-            for message, steps, artifacts in history:
+            for message, steps, artifacts in records:
                 error = message.metadata.get("error")
                 if not (message.content or error or steps or artifacts):
                     continue
                 if message.role == "user":
-                    await self._add_prompt(message.content, message.created_at)
+                    prompt = UserPrompt(
+                        message.content, self._clock(message.created_at)
+                    )
+                    await transcript.mount(prompt, before=before)
                     follows_prompt = True
+                    last = message
                     continue
                 answer = TurnAnswer(
                     self._turn_heading(
@@ -523,11 +610,8 @@ class AriaTUI(App[None]):
                 )
                 answer.set_class(not follows_prompt, "-standalone")
                 follows_prompt = False
-                tokens = message.metadata.get("prompt_tokens")
-                if isinstance(tokens, int):
-                    self._prompt_tokens = tokens
-                self._record_speed(message.metadata)
-                await transcript.mount(answer)
+                await transcript.mount(answer, before=before)
+                last = message
                 if steps and message.metadata.get("has_thinking"):
                     await answer.think()
                 for step in steps:
@@ -544,7 +628,70 @@ class AriaTUI(App[None]):
                     )
                 else:
                     await answer.finish_answer(message.content)
+        return last
+
+    async def _sync_history_controls(self) -> None:
+        """Keep the load-earlier button in step with the history cursor."""
+        transcript = self._notebook.query_one("#transcript", Vertical)
+        try:
+            button = transcript.query_one("#load-earlier", Button)
+        except NoMatches:
+            button = None
+        if self._history_cursor <= 0:
+            if button is not None:
+                await button.remove()
+            return
+        remaining = self._history_cursor
+        noun = "message" if remaining == 1 else "messages"
+        label = f"↑  Load {remaining} earlier {noun}"
+        if button is None:
+            first = transcript.children[0] if transcript.children else None
+            await transcript.mount(
+                Button(label, id="load-earlier", classes="quiet-button load-earlier"),
+                before=first,
+            )
+        else:
+            button.label = label
+
+    async def _add_history(self) -> bool:
+        transcript = self._notebook.query_one("#transcript", Vertical)
+        messages = await asyncio.to_thread(
+            self.store.get_messages, self.conversation.id
+        )
+        self._history_messages = messages
+        self._history_cursor = max(0, len(messages) - _HISTORY_PAGE)
+        self._apply_latest_metadata(messages)
+        if messages:
+            records = await asyncio.to_thread(
+                self._hydrate_history, messages[self._history_cursor :]
+            )
+            await self._render_history(records)
+            await self._sync_history_controls()
         return bool(transcript.children)
+
+    @on(Button.Pressed, "#load-earlier")
+    async def _load_earlier(self) -> None:
+        if self._history_cursor <= 0:
+            return
+        start = max(0, self._history_cursor - _HISTORY_PAGE)
+        records = await asyncio.to_thread(
+            self._hydrate_history, self._history_messages[start : self._history_cursor]
+        )
+        transcript = self._notebook.query_one("#transcript", Vertical)
+        before = next(
+            (child for child in transcript.children if child.id != "load-earlier"),
+            None,
+        )
+        rendered = await self._render_history(records, before=before)
+        if (
+            isinstance(before, TurnAnswer)
+            and rendered is not None
+            and rendered.role == "user"
+        ):
+            before.remove_class("-standalone")
+        self._history_cursor = start
+        await self._sync_history_controls()
+        self._notebook.query_one("#chat", VerticalScroll).scroll_home(animate=False)
 
     async def _load_transcript(self) -> None:
         try:
@@ -608,15 +755,20 @@ class AriaTUI(App[None]):
             UserPrompt(text, self._clock(created_at))
         )
 
-    @staticmethod
     async def _show_turn_error(
+        self,
         answer: TurnAnswer,
         error: str,
         *,
         cancelled: bool = False,
         partial: str | None = None,
+        retryable: bool = False,
     ) -> None:
         """Best-effort error rendering; an unmounted turn must not crash the app."""
+        try:
+            await answer.flush_all()
+        except Exception:
+            logger.opt(exception=True).warning("could not flush partial answer")
         try:
             source = answer.answer.source
         except Exception:
@@ -632,9 +784,12 @@ class AriaTUI(App[None]):
         if source:
             text += " · Partial answer kept"
         try:
-            await answer.mount(
+            children: list[Widget] = [
                 Static(f"✗  {text}", classes="event error", markup=False)
-            )
+            ]
+            if retryable and not cancelled and self._last_failed is not None:
+                children.append(RetryButton(*self._last_failed))
+            await answer.mount(Horizontal(*children, classes="turn-error-row"))
         except Exception:
             logger.opt(exception=True).warning("could not mount turn error")
 
@@ -667,11 +822,49 @@ class AriaTUI(App[None]):
         """Keep the primary action honest: send when idle, stop while running."""
         try:
             button = self._notebook.query_one("#send", Button)
+            prompt = self._notebook.query_one("#prompt", PromptArea)
         except NoMatches:
             return
         active = self._can_cancel()
+        has_text = bool(prompt.text.strip())
         button.label = "■  Stop" if active else "↵ Send"
-        button.tooltip = "Stop the current turn · Ctrl+C" if active else "Send · Enter"
+        button.disabled = not active and not has_text
+        if active:
+            button.tooltip = "Stop the current turn · Ctrl+C"
+        elif has_text:
+            button.tooltip = "Send · Enter"
+        else:
+            button.tooltip = "Type a prompt to send"
+
+    def _update_enhance_button(self) -> None:
+        """Disable the enhancer until there is a draft to rewrite."""
+        try:
+            button = self._notebook.query_one("#enhance", Button)
+            prompt = self._notebook.query_one("#prompt", PromptArea)
+        except NoMatches:
+            return
+        button.disabled = self._enhance_running or not prompt.text.strip()
+
+    def _update_mode_chips(self) -> None:
+        """Keep armed knowledge/enhance modes visible until the next turn."""
+        try:
+            row = self._notebook.query_one("#mode-chips", Horizontal)
+            knowledge = self._notebook.query_one("#chip-knowledge", Button)
+            enhance = self._notebook.query_one("#chip-enhance", Button)
+        except NoMatches:
+            return
+        knowledge.display = self._knowledge_next_turn
+        enhance.display = self._enhance_next_turn
+        row.display = self._knowledge_next_turn or self._enhance_next_turn
+
+    def _model_tooltip(self) -> str:
+        """Name the active model even when narrow chrome hides the label."""
+        return f"{self._model or 'no model'} · {self._mode} — capabilities"
+
+    @on(TextArea.Changed, "#prompt")
+    def _prompt_changed(self) -> None:
+        self._update_send_button()
+        self._update_enhance_button()
 
     def _thread_signals(self) -> tuple[bool, bool]:
         answers = list(self._notebook.query(TurnAnswer))
@@ -914,7 +1107,8 @@ class AriaTUI(App[None]):
         # width:auto measures once; keep the box in step with the label.
         button.styles.width = label.cell_length
 
-    def _record_speed(self, metadata: dict[str, object]) -> None:
+    def _record_speed(self, metadata: dict[str, object]) -> bool:
+        """Record decode speed from turn metadata; True when it was present."""
         tokens = metadata.get("completion_tokens")
         seconds = metadata.get("generation_seconds")
         if (
@@ -926,6 +1120,8 @@ class AriaTUI(App[None]):
             self._speed = tokens / seconds
             self._speed_tokens = tokens
             self._speed_seconds = float(seconds)
+            return True
+        return False
 
     async def _refresh_capabilities(self) -> None:
         try:
@@ -1049,6 +1245,10 @@ class AriaTUI(App[None]):
         self._speed = None
         self._speed_tokens = None
         self._speed_seconds = None
+        self._history_messages = []
+        self._history_cursor = 0
+        self._last_failed = None
+        self._table_status = False
         await self._load_transcript()
         await self._refresh_threads()
         await self._refresh_jobs()
@@ -1090,11 +1290,30 @@ class AriaTUI(App[None]):
         answer = TurnAnswer(self._turn_heading(show_timestamp=False), live=True)
         await self._notebook.query_one("#transcript", Vertical).mount(answer)
         self._active_answer = answer
+        self._last_failed = (text, command)
+        self._table_status = False
         self._turn_task = asyncio.create_task(self._run_turn(text, answer, command))
         self._set_status("Starting turn · Ctrl+C to cancel")
         self._update_send_button()
+        self._update_enhance_button()
+        self._update_mode_chips()
         self._update_hints()
         self.refresh_bindings()
+
+    @on(Button.Pressed, ".retry-button")
+    async def _retry_clicked(self, event: Button.Pressed) -> None:
+        if isinstance(event.button, RetryButton):
+            await self._retry(event.button.retry_text, event.button.retry_command)
+
+    async def action_retry_turn(self) -> None:
+        """Re-run the most recent failed or cancelled prompt (bound to ``r``)."""
+        if self._last_failed is not None:
+            await self._retry(*self._last_failed)
+
+    async def _retry(self, text: str, command: str | None) -> None:
+        if self.screen is not self._notebook or self._turn_active:
+            return
+        await self._start_turn(text, command)
 
     @on(Button.Pressed, "#enhance")
     async def _enhance_clicked(self) -> None:
@@ -1174,9 +1393,11 @@ class AriaTUI(App[None]):
             if argument in {"on", "use"}:
                 self._knowledge_next_turn = True
                 self._set_status("Knowledge grounding on for next turn")
+                self._update_mode_chips()
             elif argument == "off":
                 self._knowledge_next_turn = False
                 self._set_status("Knowledge grounding off")
+                self._update_mode_chips()
             else:
                 self.action_knowledge()
             return
@@ -1206,15 +1427,16 @@ class AriaTUI(App[None]):
             )
             # Compose turn modes: explicit command first, then the toggles
             # the user armed for this turn. Both toggles can apply at once.
-            modes: list[str] = []
-            if command:
-                modes.append(command)
+            modes: list[str] = [part for part in (command or "").split(",") if part]
             if self._knowledge_next_turn and "knowledge" not in modes:
                 modes.append("knowledge")
             if self._enhance_next_turn and "enhance" not in modes:
                 modes.append("enhance")
             self._enhance_next_turn = False
             self._knowledge_next_turn = False
+            self._update_mode_chips()
+            # Retry must re-run the composed modes, not just the raw command.
+            self._last_failed = (text, ",".join(modes) or None)
             request = TurnRequest(
                 thread_id=thread_id,
                 user_id=self.user.identifier,
@@ -1236,23 +1458,24 @@ class AriaTUI(App[None]):
             logger.bind(thread_id=thread_id).opt(exception=True).error("turn failed")
             self._active_answer = None
             self._set_status("Turn failed", error=True)
-            await self._show_turn_error(answer, str(exc))
+            await self._show_turn_error(answer, str(exc), retryable=True)
         finally:
             self._active_answer = None
             self._turn_task = None
-            try:
-                if self._ui_state == "busy":
-                    self._set_status()
-                self.refresh_bindings()
-                self._update_send_button()
-                self._update_hints()
-                self._notebook.query_one("#new-reply", Button).display = False
-                await self._refresh_jobs()
-                self.run_worker(
-                    self._refresh_capabilities(), exclusive=True, group="session"
-                )
-            except Exception:
-                logger.opt(exception=True).warning("turn cleanup failed")
+            if self.screen_stack:
+                try:
+                    if self._ui_state == "busy":
+                        self._set_status()
+                    self.refresh_bindings()
+                    self._update_send_button()
+                    self._update_hints()
+                    self._notebook.query_one("#new-reply", Button).display = False
+                    await self._refresh_jobs()
+                    self.run_worker(
+                        self._refresh_capabilities(), exclusive=True, group="session"
+                    )
+                except Exception:
+                    logger.opt(exception=True).warning("turn cleanup failed")
 
     async def _handle_event(self, event: TurnEvent, answer: TurnAnswer) -> None:
         activity_was_visible = answer.activity.display
@@ -1260,14 +1483,25 @@ class AriaTUI(App[None]):
             self._set_status("Thinking · Ctrl+C to cancel")
             await answer.think()
         elif isinstance(event, AnswerDelta):
-            self._set_status("Writing · Ctrl+C to cancel")
-            await answer.write(event.text)
+            if not answer.started_writing:
+                answer.started_writing = True
+                self._set_status("Writing · Ctrl+C to cancel")
+            answer.buffer(event.text)
+            if answer.streaming_table != self._table_status:
+                self._table_status = answer.streaming_table
+                self._set_status(
+                    "Writing table · Ctrl+C to cancel"
+                    if self._table_status
+                    else "Writing · Ctrl+C to cancel"
+                )
             self._show_new_reply_cue()
         elif isinstance(event, ToolCallStarted):
+            await answer.flush()
             label = event.label or event.name
             self._set_status(label)
             await answer.start_step(event.tool_id, label)
         elif isinstance(event, ToolCallFinished):
+            await answer.flush()
             await answer.finish_step(
                 event.tool_id, event.tool_id or "Tool", error=event.is_error
             )
@@ -1282,6 +1516,7 @@ class AriaTUI(App[None]):
         elif isinstance(event, TurnFinished):
             await answer.finish_answer(event.answer_text)
             self._active_answer = None
+            self._last_failed = None
             tokens = event.metadata.get("prompt_tokens")
             if isinstance(tokens, int):
                 self._prompt_tokens = tokens
@@ -1296,7 +1531,12 @@ class AriaTUI(App[None]):
             self._set_status(
                 "Turn cancelled" if event.cancelled else "Turn failed", error=True
             )
-            await self._show_turn_error(answer, event.error, cancelled=event.cancelled)
+            await self._show_turn_error(
+                answer,
+                event.error,
+                cancelled=event.cancelled,
+                retryable=not event.cancelled,
+            )
             # A failed turn is the right moment to refresh endpoint health,
             # but a user cancel says nothing about it.
             if not event.cancelled:
@@ -1349,11 +1589,16 @@ class AriaTUI(App[None]):
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Enable key bindings from live UI state.
 
-        Cancel needs a running turn, delete needs the thread list focused,
-        and closing the sidebar needs the drawer open or the list focused.
+        Cancel stays available so it can explain when nothing is running;
+        delete needs the thread list focused, closing the sidebar needs the
+        drawer open or the list focused, and retry needs a failed turn.
         """
-        if action == "cancel_turn":
-            return self._can_cancel()
+        if action == "retry_turn":
+            return (
+                self.screen is self._notebook
+                and self._last_failed is not None
+                and not self._turn_active
+            )
         if action == "delete_thread":
             return self.focused is not None and self.focused.id == "threads"
         if action == "close_threads":
@@ -1365,8 +1610,13 @@ class AriaTUI(App[None]):
 
     def action_cancel_turn(self) -> None:
         """Cancel the in-flight turn task, keeping any partial answer shown."""
+        if self.screen is not self._notebook and not self._can_cancel():
+            return
         task = self._turn_task
-        if not self._can_cancel() or task is None or task.cancelling():
+        if not self._can_cancel() or task is None:
+            self._set_status("Nothing is running · Ctrl+Q quits")
+            return
+        if task.cancelling():
             return
         task.cancel()
         self._set_status("Cancelling…")
@@ -1426,11 +1676,21 @@ class AriaTUI(App[None]):
         self._knowledge_next_turn = not self._knowledge_next_turn
         state = "on" if self._knowledge_next_turn else "off"
         self._set_status(f"Knowledge grounding {state} for next turn")
+        self._update_mode_chips()
 
     def action_toggle_enhance(self) -> None:
         self._enhance_next_turn = not self._enhance_next_turn
         state = "on" if self._enhance_next_turn else "off"
         self._set_status(f"Prompt enhancement {state} for next turn")
+        self._update_mode_chips()
+
+    @on(Button.Pressed, "#chip-knowledge")
+    def _knowledge_chip_clicked(self) -> None:
+        self.action_toggle_knowledge()
+
+    @on(Button.Pressed, "#chip-enhance")
+    def _enhance_chip_clicked(self) -> None:
+        self.action_toggle_enhance()
 
     async def action_enhance_prompt(self) -> None:
         """Rewrite the current draft in place with the prompt enhancer."""
