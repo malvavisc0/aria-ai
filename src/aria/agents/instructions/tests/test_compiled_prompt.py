@@ -274,7 +274,9 @@ class TestAriaBehaviorContracts:
 class TestStaticPrefixBudget:
     """The whole static prefix — prompt, extras, tools — stays under budget."""
 
-    MAX_STATIC_CHARS = 11_500  # ~2,900 tokens at ~3.9 chars/token
+    # ~3,000 tokens at ~3.9 chars/token. Raised from 11,500 for the host
+    # conventions line (units/temperature/clock) and its one-line use rule.
+    MAX_STATIC_CHARS = 11_750
 
     def test_static_prefix_bounded(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import json

@@ -66,7 +66,7 @@ graph TD
 |------|-------------|--------|
 | **Incoming User Request** | Entry point. Every interaction starts here. | — |
 | **Assess Scope & One-Line Plan** | Classify the request first: this machine, files, current information, a command, or a factual claim → call the matching tool before answering. Only pure reasoning or work over already-verified inputs may skip tools. For work spanning more than three steps or files, state a one-line plan first. If the user says a tool exists or asks whether you searched, call it now. | `aria.md` — Workflow 1 (Classify) + Tools |
-| **Answerable from verified session evidence or Runtime Context alone?** | The first branch. Date, OS, shell, workspace, GPU, vision, and browser availability answer directly from the Runtime Context section — no tool calls. Everything else needs this-session evidence: system state, files, and web content route to tools, and general knowledge is verified with a search before it is stated. "I don't have visibility" is never the answer when a command exists. | `aria.md` — Workflow 3 (Verify) |
+| **Answerable from verified session evidence or Runtime Context alone?** | The first branch. Date, OS, shell, workspace, GPU, vision, and browser availability answer directly from the Runtime Context section — no tool calls. Unit conventions (metric/imperial, °C/°F, 24/12-hour) are derived there from the host timezone. Everything else needs this-session evidence: system state, files, and web content route to tools, and general knowledge is verified with a search before it is stated. "I don't have visibility" is never the answer when a command exists. | `aria.md` — Workflow 3 (Verify) |
 
 ### 2. Direct Answer Path
 
