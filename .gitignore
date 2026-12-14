@@ -50,3 +50,6 @@ htmlcov/
 
 # Textual key-capture debug output
 keys.log
+
+# Landing-page screenshot intermediates
+page/_shots/
