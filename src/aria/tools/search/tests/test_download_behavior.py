@@ -219,6 +219,24 @@ class TestEdgeCases:
         payload = json.loads(result_json)
         assert payload["data"]["error"]["code"] == "url_not_public"
 
+    def test_unresolvable_url_reports_its_own_code(self, monkeypatch):
+        """A missing host is distinct from an SSRF-blocked address."""
+        from aria.tools._network_guard import URLUnresolvableError
+
+        def _unresolvable(url: str) -> str:
+            raise URLUnresolvableError("Could not resolve host 'bad.invalid'")
+
+        monkeypatch.setattr(
+            "aria.tools.search._download_internals.validate_public_url",
+            _unresolvable,
+        )
+        result_json = download("Test", "https://bad.invalid/file")
+        payload = json.loads(result_json)
+        error = payload["data"]["error"]
+        assert error["code"] == "url_unresolvable"
+        assert error["recoverable"] is False
+        assert "instead of retrying" in error["how_to_fix"]
+
     @patch("aria.tools.search._download_internals.httpx.Client")
     def test_get_file_with_http_error(self, mock_client_class):
         """Test that a non-retryable HTTP status surfaces its code."""

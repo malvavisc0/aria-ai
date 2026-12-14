@@ -366,6 +366,39 @@ async def test_workflow_exception_yields_turn_failed_and_persists_partial(
 
 
 @pytest.mark.asyncio
+async def test_max_iterations_error_is_humanized(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The raw llama-index limit message is replaced with actionable text."""
+
+    class IterationHandler:
+        async def stream_events(self):
+            for _ in ():
+                yield
+            raise RuntimeError(
+                "Max iterations of 50 reached! Either something went wrong, "
+                "or you can increase the max iterations with "
+                "`.run(.., max_iterations=...)`."
+            )
+
+    store, user_id, thread_id = _make_store()
+    _patch_turn_common(monkeypatch, FakeWorkflow(IterationHandler()))
+
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    failed = next(event for event in events if isinstance(event, TurnFailed))
+    assert "tool-call limit" in failed.error
+    assert "increase the max iterations" not in failed.error
+    await engine.close()
+
+
+@pytest.mark.asyncio
 async def test_run_turn_fails_fast_when_endpoint_unreachable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

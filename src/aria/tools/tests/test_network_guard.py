@@ -7,6 +7,7 @@ import pytest
 
 from aria.tools._network_guard import (
     URLNotPublicError,
+    URLUnresolvableError,
     redirect_request,
     validate_public_url,
 )
@@ -74,8 +75,26 @@ def test_unresolvable_host_is_rejected():
         "aria.tools._network_guard.socket.getaddrinfo",
         side_effect=socket.gaierror("name not known"),
     ):
-        with pytest.raises(URLNotPublicError):
+        with pytest.raises(URLUnresolvableError) as exc_info:
             validate_public_url("https://does-not-exist.invalid/")
+
+    assert exc_info.value.code == "url_unresolvable"
+    assert exc_info.value.recoverable is False
+    assert "does-not-exist.invalid" in str(exc_info.value)
+    assert "instead of retrying" in exc_info.value.how_to_fix
+
+
+def test_temporary_dns_failure_is_recoverable():
+    """EAI_AGAIN can succeed later, unlike a nonexistent host."""
+    with patch(
+        "aria.tools._network_guard.socket.getaddrinfo",
+        side_effect=socket.gaierror(socket.EAI_AGAIN, "temporary failure"),
+    ):
+        with pytest.raises(URLUnresolvableError) as exc_info:
+            validate_public_url("https://example.com/")
+
+    assert exc_info.value.recoverable is True
+    assert "Retry once later" in exc_info.value.how_to_fix
 
 
 class TestRedirectMethod:

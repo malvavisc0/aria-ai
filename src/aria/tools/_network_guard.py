@@ -32,6 +32,21 @@ class URLNotPublicError(ToolError):
     )
 
 
+class URLUnresolvableError(URLNotPublicError):
+    """Raised when DNS cannot resolve the URL's host at all.
+
+    A missing host is usually a typo or a stale API URL, not an SSRF
+    attempt. Tell the model not to retry it, because repeating the same
+    lookup cannot change the result.
+    """
+
+    code = "url_unresolvable"
+    how_to_fix = (
+        "The host does not exist or DNS failed. Check the URL for typos; "
+        "search for the correct page instead of retrying this URL."
+    )
+
+
 def _default_port(scheme: str) -> int | None:
     return {"http": 80, "https": 443}.get(scheme)
 
@@ -128,8 +143,9 @@ def validate_public_url(url: str) -> str:
         The original URL when it is safe to fetch.
 
     Raises:
-        URLNotPublicError: For non-http(s) URLs, unresolvable hosts, or any
-            resolved address that is not globally routable.
+        URLUnresolvableError: When the host cannot be resolved via DNS.
+        URLNotPublicError: For non-http(s) URLs or any resolved address
+            that is not globally routable.
     """
     try:
         parts = urlsplit(url)
@@ -141,10 +157,20 @@ def validate_public_url(url: str) -> str:
     try:
         port = parts.port
         infos = socket.getaddrinfo(parts.hostname, port)
-    except (socket.gaierror, ValueError) as exc:
-        raise URLNotPublicError(
+    except socket.gaierror as exc:
+        error = URLUnresolvableError(
             f"Could not resolve host {parts.hostname!r}: {exc}"
-        ) from exc
+        )
+        if exc.errno == getattr(socket, "EAI_AGAIN", None):
+            # Temporary resolver failure, not a nonexistent host.
+            error.recoverable = True
+            error.how_to_fix = (
+                "Temporary DNS failure. Retry once later; if it persists, "
+                "check the network."
+            )
+        raise error from exc
+    except ValueError as exc:
+        raise URLNotPublicError(f"Malformed URL: {url}") from exc
 
     addresses = {str(info[4][0]) for info in infos}
     try:

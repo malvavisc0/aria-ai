@@ -11,6 +11,8 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from aria.tools.errors import ToolError
+
 logger = logging.getLogger(__name__)
 
 
@@ -154,7 +156,9 @@ def tool_error_response(
     if context:
         response["context"] = context
 
-    # Structured error logging for observability
+    # Structured error logging for observability. Expected ToolError
+    # subclasses are normal outcomes (bad input, blocked URL); only log a
+    # traceback for unexpected failures.
     logger.error(
         "Tool error occurred",
         extra={
@@ -164,7 +168,7 @@ def tool_error_response(
             "recoverable": recoverable,
             "error_type": type(exc).__name__,
         },
-        exc_info=True,
+        exc_info=not isinstance(exc, ToolError),
     )
 
     return safe_json(response)

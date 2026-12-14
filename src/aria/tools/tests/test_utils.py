@@ -179,3 +179,29 @@ class TestSafeJson:
         result = safe_json({"price": float("inf")})
         parsed = json.loads(result)
         assert parsed["error"] == "Serialization failed"
+
+
+class TestToolErrorLogging:
+    """Expected tool errors must not dump tracebacks over the terminal."""
+
+    def test_expected_tool_error_logs_without_traceback(self, caplog):
+        from aria.tools._network_guard import URLNotPublicError
+
+        with caplog.at_level("ERROR", logger="aria.tools.utils"):
+            tool_error_response(
+                tool="download",
+                reason="fetch",
+                exc=URLNotPublicError("blocked"),
+            )
+
+        assert not caplog.records[-1].exc_info
+
+    def test_unexpected_error_keeps_traceback(self, caplog):
+        with caplog.at_level("ERROR", logger="aria.tools.utils"):
+            tool_error_response(
+                tool="download",
+                reason="fetch",
+                exc=RuntimeError("boom"),
+            )
+
+        assert caplog.records[-1].exc_info is not None

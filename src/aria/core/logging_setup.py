@@ -30,6 +30,27 @@ class _HealthCheckFilter(logging.Filter):
         return not any(endpoint in msg for endpoint in _HEALTH_ENDPOINTS)
 
 
+def _silence_stdlib_console() -> None:
+    """Keep stdlib log records (including tracebacks) off the terminal.
+
+    The TUI owns stdout/stderr; a library calling ``logging.error`` with
+    ``exc_info=True`` would otherwise print a traceback over the screen.
+    Tool errors are still captured by the loguru file sinks and the tool
+    call log.
+    """
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        stream = getattr(handler, "stream", None)
+        if isinstance(handler, logging.StreamHandler) and stream in (
+            sys.stdout,
+            sys.stderr,
+        ):
+            root.removeHandler(handler)
+    if not root.handlers:
+        # Without any handler, logging falls back to lastResort (stderr).
+        root.addHandler(logging.NullHandler())
+
+
 def _init_logging(*, console: bool = False) -> None:
     """Configure loguru file sinks and optional console output."""
     from aria.config import DEBUG
@@ -56,6 +77,8 @@ def _init_logging(*, console: bool = False) -> None:
             format="{time:HH:mm:ss} | {level: <7} | {message}",
             colorize=sys.stderr.isatty(),
         )
+    else:
+        _silence_stdlib_console()
 
     logging.getLogger("uvicorn.access").addFilter(_HealthCheckFilter())
     for name in (

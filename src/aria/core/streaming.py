@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -39,6 +40,73 @@ class StreamAccumulator:
     has_thinking: bool = False
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+
+
+# The model can get stuck retrying failing tools (for example fetching URLs
+# that do not resolve). These caps are enforced in code, so termination does
+# not depend on the model following its instructions.
+_MAX_IDENTICAL_TOOL_CALLS = 3
+_MAX_CONSECUTIVE_TOOL_FAILURES = 5
+
+
+class ToolBudgetError(RuntimeError):
+    """Base class for deterministic end-of-turn tool budget errors."""
+
+
+class RepeatedToolCallError(ToolBudgetError):
+    """The model requested an identical tool call too many times in one turn."""
+
+
+class ToolFailureBudgetError(ToolBudgetError):
+    """Too many tool calls failed in a row."""
+
+
+def _call_signature(tool_name: str | None, tool_kwargs: dict | None) -> str:
+    """Stable fingerprint of a tool call's name and arguments.
+
+    ``reason`` is free-form narration the model may rephrase between
+    retries; it is not part of the call's behavior, so it is excluded or
+    the same failing call would look different every time.
+    """
+    kwargs = dict(tool_kwargs or {})
+    kwargs.pop("reason", None)
+    payload = json.dumps(
+        {"name": tool_name or "", "kwargs": kwargs},
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _tool_signature(event: ToolCall) -> str:
+    return _call_signature(event.tool_name, event.tool_kwargs)
+
+
+def _output_is_error(output: str | dict[str, Any]) -> bool:
+    """Detect a structured error envelope returned as a normal tool result.
+
+    Most Aria tools signal expected failures by returning
+    ``{"status": "error", ...}`` instead of raising, so
+    ``ToolOutput.is_error`` stays False even though the call failed.
+    """
+    return isinstance(output, dict) and output.get("status") == "error"
+
+
+def _error_is_recoverable(output: str | dict[str, Any]) -> bool:
+    """Whether a tool-error envelope tells the caller retrying can help.
+
+    Unknown shapes default to recoverable so a formatting change can never
+    poison a call that might still succeed.
+    """
+    if not isinstance(output, dict):
+        return True
+    data = output.get("data")
+    if not isinstance(data, dict):
+        return True
+    error = data.get("error")
+    if not isinstance(error, dict):
+        return True
+    return error.get("recoverable") is not False
 
 
 def _record_usage(accumulator: StreamAccumulator, raw: Any) -> None:
@@ -188,11 +256,31 @@ async def stream_agent_response(
     answer_parts: list[str] = []
     thinking_parts: list[str] = []
     content_emitted = False
+    call_counts: dict[str, int] = {}
+    blocked_calls: set[str] = set()
+    consecutive_failures = 0
 
     try:
         async for event in handler.stream_events():
             if isinstance(event, ToolCall):
+                signature = _tool_signature(event)
+                if signature in blocked_calls:
+                    raise RepeatedToolCallError(
+                        "Stopped because this exact tool call already failed "
+                        f"with a non-recoverable error: {_step_label(event)}. "
+                        "Retrying it cannot succeed; try a different approach "
+                        "or ask the user."
+                    )
+                count = call_counts.get(signature, 0) + 1
+                call_counts[signature] = count
                 accumulator.tools_called.append(event.tool_name or "unknown")
+                if count > _MAX_IDENTICAL_TOOL_CALLS:
+                    raise RepeatedToolCallError(
+                        f"Stopped after the model repeated the same tool call "
+                        f"{count} times: {_step_label(event)}. The result is "
+                        "not changing, so retrying the same call cannot help. "
+                        "Try a different approach or ask the user."
+                    )
                 yield ToolCallStarted(
                     tool_id=event.tool_id or "",
                     name=event.tool_name or "tool",
@@ -202,11 +290,27 @@ async def stream_agent_response(
                 continue
 
             if isinstance(event, ToolCallResult):
+                output = _tool_output(event.tool_output)
+                is_error = _tool_is_error(event.tool_output) or _output_is_error(output)
                 yield ToolCallFinished(
                     tool_id=event.tool_id or "",
-                    output=_tool_output(event.tool_output),
-                    is_error=_tool_is_error(event.tool_output),
+                    output=output,
+                    is_error=is_error,
                 )
+                if is_error:
+                    if not _error_is_recoverable(output):
+                        blocked_calls.add(
+                            _call_signature(event.tool_name, event.tool_kwargs)
+                        )
+                    consecutive_failures += 1
+                    if consecutive_failures >= _MAX_CONSECUTIVE_TOOL_FAILURES:
+                        raise ToolFailureBudgetError(
+                            f"Stopped after {consecutive_failures} consecutive "
+                            "tool failures. The tools kept returning errors; "
+                            "try a simpler request or check the failing input."
+                        )
+                else:
+                    consecutive_failures = 0
                 continue
 
             if isinstance(event, AgentStream):

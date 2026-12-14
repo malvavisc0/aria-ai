@@ -51,7 +51,11 @@ from aria.core.render import (
 )
 from aria.core.state import AppStateNotInitializedError, _state
 from aria.core.store.store import ConversationStore
-from aria.core.streaming import StreamAccumulator, stream_agent_response
+from aria.core.streaming import (
+    StreamAccumulator,
+    ToolBudgetError,
+    stream_agent_response,
+)
 from aria.core.title import maybe_title_thread
 from aria.core.tracing import trace_session
 from aria.llm.health import (
@@ -301,6 +305,7 @@ class ConversationEngine:
         mcp_token = set_current_registry(await self._mcp())
         generation_started = monotonic()
         generation_finished: float | None = None
+        handler = None
         try:
             with trace_session(request.thread_id, request.user_id):
                 handler = workflow.run(
@@ -382,8 +387,27 @@ class ConversationEngine:
             )
             return
         except Exception as exc:
-            logger.bind(thread_id=request.thread_id).exception("Turn failed")
             error = str(exc)
+            if isinstance(exc, ToolBudgetError):
+                logger.bind(thread_id=request.thread_id).warning(
+                    f"Turn stopped: {error}"
+                )
+                # The workflow task outlives the abandoned event stream;
+                # cancel it so it cannot keep running the same tool.
+                if handler is not None:
+                    with contextlib.suppress(Exception):
+                        await handler.cancel_run(timeout=1.0)
+            elif "Max iterations of" in error:
+                logger.bind(thread_id=request.thread_id).warning(
+                    f"Turn reached the tool-call limit: {error}"
+                )
+                error = (
+                    "Aria stopped after reaching the tool-call limit because "
+                    "the same steps kept failing. Try a simpler request or "
+                    "rephrase what you need."
+                )
+            else:
+                logger.bind(thread_id=request.thread_id).exception("Turn failed")
             if is_transport_failure(exc):
                 # The cached "healthy" verdict is no longer trustworthy.
                 clear_endpoint_cache()
