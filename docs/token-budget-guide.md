@@ -155,6 +155,11 @@ goes to raw recent text vs. the vector block.
 
 ## VRAM Scenarios
 
+> The models and context sizes below are **illustrative** — the budgets show
+> how the ratios behave at each scale. The shipped per-VRAM defaults live in
+> `docs/env/.env.*gb.example` (`Qwen3.8-4B-Distill` up to 16 GB,
+> `Qwen3.6-35B-A3B` at 24–32 GB); `aria init` installs one of those.
+
 ### Understanding VRAM Usage
 
 ```
@@ -182,7 +187,7 @@ For Qwen3.5-9B (GPTQ 4-bit):
 
 ### Scenario 1: 16 GB VRAM
 
-**Recommended model:** Qwen3.5-9B (GPTQ 4-bit)
+**Example model:** Qwen3.5-9B (GPTQ 4-bit)
 
 | Parameter | Value | Notes |
 |---|---|---|
@@ -232,7 +237,7 @@ For Qwen3.5-9B (GPTQ 4-bit):
 
 ### Scenario 2: 24 GB VRAM
 
-**Recommended model:** Qwen3.5-9B (GPTQ 4-bit) with extended context
+**Example model:** Qwen3.5-9B (GPTQ 4-bit) with extended context
 
 | Parameter | Value | Notes |
 |---|---|---|
@@ -274,7 +279,7 @@ better reasoning at the cost of shorter conversations.
 
 ### Scenario 3: 32 GB VRAM
 
-**Recommended model:** Qwen3.5-14B (GPTQ 4-bit) with extended context
+**Example model:** Qwen3.5-14B (GPTQ 4-bit) with extended context
 
 | Parameter | Value | Notes |
 |---|---|---|

@@ -77,7 +77,10 @@ The service listens on `http://localhost:9876` by default:
 | `DELETE /v1/threads/{id}` | Delete a thread |
 | `POST /v1/threads/{id}/messages` | Stream a turn as Server-Sent Events |
 
-Set `ARIA_API_TOKEN` to require `Authorization: Bearer <token>`. The API
+The API always requires `Authorization: Bearer <token>` — the expected
+token is `ARIA_API_TOKEN` when set, else the `ARIA_AUTH_SECRET` that
+`aria init` generates; with neither configured, protected endpoints fail
+closed with `503`. `/health` is the only unauthenticated endpoint. The API
 streams the same typed events the TUI consumes.
 
 Threads are scoped to the requesting user. Send an `x-aria-user` header
@@ -111,6 +114,7 @@ removes log sinks. The CLI and API both call these functions.
 ├── logs/           runtime logs
 ├── models/         model files
 ├── db/             aria.db + chromadb
+├── knowledge/      knowledge-hub documents
 ├── storage/        tool file storage
 └── processes.json  background jobs started with ax processes
 ```

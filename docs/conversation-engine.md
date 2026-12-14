@@ -23,7 +23,8 @@ TurnRequest
 ```
 
 `TurnRequest` carries `thread_id`, `user_id`, `text`, an optional command
-(`enhance` or `knowledge`), attachment paths, and image data. The engine
+(modes like `enhance`, `knowledge`, or `research`; comma-composed when
+combined), attachment paths, and image data. The engine
 persists the user message before the turn and the assistant message after it;
 partial answers are preserved on failure or cancellation.
 

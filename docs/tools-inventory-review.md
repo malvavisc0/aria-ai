@@ -10,6 +10,11 @@
 > `base/core.md` below are historical; the live prompt is `aria.md` and the
 > live API-level inventory is `docs/tools-inventory.md`.
 
+> **Update (14 December 2026):** the `check` CLIs below ("`aria check extras` /
+> `ax check extras`") are gone with the family — the diagnostics now live at
+> `ax doctor preflight|instructions|extras`. The live `ax` inventory is
+> 10 families / 37 commands (`docs/tools-inventory.md` §11).
+
 ## 0. Implementation record (9 December 2026)
 
 All recommendations below were implemented on 9 December 2026. Final measured state:

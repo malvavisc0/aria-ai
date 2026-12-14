@@ -59,15 +59,16 @@ Aria uses per-model context sizes configured via environment variables:
 
 | Model    | Env Variable              | Default  |
 |----------|---------------------------|----------|
-| Chat     | `CHAT_CONTEXT_SIZE`       | 32768    |
+| Chat     | `CHAT_CONTEXT_SIZE`       | 65536    |
 | Embed    | `EMBEDDINGS_CONTEXT_SIZE` | 8192     |
 
 ### Rationale
 
-**Chat model (32768 tokens):**
+**Chat model (65536 tokens):**
 - Balances conversation length with VRAM usage
-- 32K context with a GPTQ-INT4 8B model fits comfortably on 8 GB VRAM
-- Can be increased to 49152+ on 12 GB+ GPUs
+- 64K context with a small quantized chat model fits on 8 GB VRAM
+- The `docs/env` presets raise it per tier (up to 256K at 16–32 GB); Aria
+  clamps `max_model_len` at launch when the GPU cannot hold it
 
 **Embeddings model (8192 tokens):**
 - Loaded in-process via FastEmbed ONNX int8 by default (not vLLM); set
@@ -77,20 +78,24 @@ Aria uses per-model context sizes configured via environment variables:
 
 ## vLLM Quantization
 
-vLLM supports several quantization methods. Aria defaults to `gptq_marlin` for optimal performance on consumer GPUs:
+vLLM supports several quantization methods via `ARIA_VLLM_QUANT` (passed to
+the engine as `--quantization`). The setting is **blank by default**: the
+shipped presets use quantized checkpoints (e.g. W4A16-AutoRound, AWQ-4bit)
+that embed their own quantization config and are auto-detected.
 
 | Quantization | Method | Quality | VRAM (8B) | Best For |
 |-------------|--------|---------|-----------|----------|
-| `gptq_marlin` | GPTQ INT4 | Excellent | ~5 GB | 8 GB VRAM (default) |
-| `awq` | AWQ INT4 | Excellent | ~5 GB | Alternative to GPTQ |
-| *(none)* | FP16 | Best | ~16 GB | 16+ GB VRAM |
+| *(blank)* | Checkpoint-embedded | Varies | ~5 GB | Shipped presets (auto-detected) |
+| `gptq_marlin` | GPTQ INT4 | Excellent | ~5 GB | GPTQ checkpoints on ≤8 GB GPUs |
+| `awq` | AWQ INT4 | Excellent | ~5 GB | AWQ checkpoints that need the flag |
+| *(none)* | FP16 | Best | ~16 GB | Unquantized weights on 16+ GB VRAM |
 
 Configure in `.env`:
 
 ```bash
-ARIA_VLLM_QUANT = gptq_marlin    # Recommended for 8 GB GPUs
-# ARIA_VLLM_QUANT = awq          # Alternative
-# ARIA_VLLM_QUANT =              # Leave empty for FP16 (requires 16+ GB)
+ARIA_VLLM_QUANT =                # blank: quantized checkpoints embed their own config
+# ARIA_VLLM_QUANT = gptq_marlin  # GPTQ checkpoints on ≤8 GB GPUs
+# ARIA_VLLM_QUANT = awq          # AWQ checkpoints that need the flag
 ```
 
 ## KV Cache Data Type
@@ -120,7 +125,7 @@ a dev machine (2026-12-02):
 **Quant-reduction playbook** (largest first):
 
 1. **FP8 KV cache (default now)** — saves ~1.5 GB VRAM at 32K context. Nothing to do unless you overrode `ARIA_VLLM_KV_CACHE_DTYPE` before; delete the override to inherit `fp8`.
-2. **Smaller chat quant** — a 14B NVFP4 model carries ~8 GB of weights; a 9B GPTQ-INT4 carries ~5 GB. Swapping saves 2–3 GB VRAM and the same again in transient host RAM during model load. See `docs/env/.env.12gb.example` for a ready config.
+2. **Smaller chat quant** — a 14B 4-bit model carries ~8 GB of weights; a 9B 4-bit carries ~5 GB, and the 4B W4A16 distill shipped in `docs/env/.env.12gb.example` carries ~3 GB. Swapping saves 2–3 GB VRAM and the same again in transient host RAM during model load.
 3. **Embeddings model** — defaults to `bge-small-en-v1.5` ONNX int8 (~33 MB); torch rollback is still available with `ARIA_EMBEDDINGS_BACKEND=torch`.
 4. **Lower `CHAT_CONTEXT_SIZE`** — KV cache scales linearly; 32K → 16K halves it (~1.5 GB at fp8 for an 8B model) at the cost of conversation/memory budget.
 5. **Don't stack processes** — the test suite, basedpyright, and the running stack are each fine alone; overlapping them is what drops a machine to a few GB available.
