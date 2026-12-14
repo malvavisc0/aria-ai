@@ -61,7 +61,7 @@ class TestProcessAttachments:
         processed, _ = process_attachments([str(src)], "t")
 
         assert processed == []
-        assert 100 < _MAX_ATTACHMENT_BYTES  # guard against editing the wrong cap
+        assert _MAX_ATTACHMENT_BYTES > 100  # guard against editing the wrong cap
 
     def test_image_is_encoded_for_vision(self, workspace: Path, tmp_path: Path) -> None:
         src = tmp_path / "photo.png"

@@ -122,9 +122,7 @@ def _require_auth(request: Request) -> None:
     supplied = request.headers.get("authorization", "")
     # Encode both sides: compare_digest raises TypeError on non-ASCII str,
     # which would turn a hostile header into a 500 instead of a clean 401.
-    if not hmac.compare_digest(
-        supplied.encode("utf-8"), f"Bearer {token}".encode("utf-8")
-    ):
+    if not hmac.compare_digest(supplied.encode("utf-8"), f"Bearer {token}".encode()):
         raise ApiError(
             status_code=401,
             code="unauthorized",

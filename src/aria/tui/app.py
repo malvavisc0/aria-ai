@@ -1306,7 +1306,7 @@ class AriaTUI(App[None]):
             await self._retry(event.button.retry_text, event.button.retry_command)
 
     async def action_retry_turn(self) -> None:
-        """Re-run the most recent failed or cancelled prompt (bound to ``r``)."""
+        """Re-run the most recent failed prompt (bound to ``r``)."""
         if self._last_failed is not None:
             await self._retry(*self._last_failed)
 
@@ -1452,6 +1452,9 @@ class AriaTUI(App[None]):
             if not answer.finished:
                 self._active_answer = None
                 self._set_status("Turn cancelled")
+                # A cancelled turn's error notice is not retryable, so a stale
+                # prompt/command pair must not stay armed for the `r` binding.
+                self._last_failed = None
                 await self._show_turn_error(answer, "cancelled", cancelled=True)
             raise
         except Exception as exc:

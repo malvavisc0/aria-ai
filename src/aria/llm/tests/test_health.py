@@ -173,9 +173,17 @@ class TestIsTransportFailure:
         assert is_transport_failure(httpx.ConnectError("refused")) is True
 
     def test_walks_openai_cause_chain(self) -> None:
-        request = httpx.Request("GET", "http://host/v1/models")
+        # openai's SDK expects its own httpx2 request object (a transitive
+        # dependency, not declared here). The test only needs any cause on
+        # the SDK's APIConnectionError, so a minimal request stand-in is
+        # enough; omit the argument check to avoid pinning that type.
+        class _Request:
+            headers: dict[str, str] = {}
+            url = "http://host/v1/models"
+            method = "GET"
+
         wrapper = RuntimeError("workflow failed")
-        wrapper.__cause__ = openai.APIConnectionError(request=request)
+        wrapper.__cause__ = openai.APIConnectionError(request=_Request())  # type: ignore[arg-type]
 
         assert is_transport_failure(wrapper) is True
 

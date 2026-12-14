@@ -176,14 +176,27 @@ class TestTimeLimit:
             with _time_limit(0.05):
                 time.sleep(0.2)
 
-    def test_time_limit_in_worker_thread(self):
-        """Test timeout in worker thread"""
+    def test_time_limit_in_worker_thread_reports_overrun_after_return(self):
+        """SIGALRM only reaches the main thread, so a worker thread cannot be
+        interrupted mid-scope; it raises TimeoutError once the block returns."""
         import time
 
         def worker():
             with pytest.raises(TimeoutError):
                 with _time_limit(0.05):
                     time.sleep(0.2)
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+
+    def test_time_limit_in_worker_thread_allows_quick_work(self):
+        """A block that finishes within the limit must not raise."""
+
+        def worker():
+            with _time_limit(1.0):
+                pass
 
         thread = threading.Thread(target=worker)
         thread.start()

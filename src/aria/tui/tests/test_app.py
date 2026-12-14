@@ -492,6 +492,9 @@ async def test_cancel_keeps_partial_answer_and_draft(
         assert app.query_one(Markdown).source == "Partial answer"
         assert "Turn cancelled" in str(app.query_one(".event", Static).content)
         assert prompt.value == "Follow-up draft"
+        # The cancelled notice offers no retry button, and `r` must agree.
+        assert app._last_failed is None
+        assert app.check_action("retry_turn", ()) is False
 
 
 async def test_turn_failed_event_renders_error_notice_and_keeps_partial_answer(

@@ -254,12 +254,14 @@ def ask(
         processed, images = await asyncio.to_thread(
             process_attachments, tuple(file), conversation.id
         )
-        command = "knowledge" if knowledge else "enhance" if enhance else None
+        modes = [
+            mode for mode, on in (("knowledge", knowledge), ("enhance", enhance)) if on
+        ]
         request = TurnRequest(
             thread_id=conversation.id,
             user_id=user_record.identifier,
             text=question,
-            command=command,
+            command=",".join(modes) or None,
             attachment_paths=tuple(processed),
             image_data=tuple(images),
         )

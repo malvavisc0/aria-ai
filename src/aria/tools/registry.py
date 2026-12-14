@@ -31,7 +31,8 @@ ALL_CATEGORIES = [
 DESCRIPTIONS = {
     "shell": (
         "Run shell commands; returns exit code, stdout, stderr. Use for CLI "
-        "tools, git, and system checks. Writes only in the workspace. Use "
+        "tools, git, and system checks. Runs in the workspace by default; "
+        "writing outside it needs the user's approval. Use "
         "`ax python run` for Python and `ax processes start` for background "
         "jobs; never use `&` or `nohup` here."
     ),

@@ -379,6 +379,9 @@ class ConversationEngine:
             logger.bind(thread_id=request.thread_id).warning(
                 f"Turn timed out after {ChatConfig.turn_timeout}s"
             )
+            if handler is not None:
+                with contextlib.suppress(Exception):
+                    await handler.cancel_run(timeout=1.0)
             await self._fail(assistant_message.id, accumulator.answer_text, "timeout")
             yield TurnFailed(
                 thread_id=request.thread_id,
@@ -388,15 +391,15 @@ class ConversationEngine:
             return
         except Exception as exc:
             error = str(exc)
+            # The workflow task outlives the abandoned event stream; cancel
+            # it so it cannot keep running tools after the turn ended.
+            if handler is not None:
+                with contextlib.suppress(Exception):
+                    await handler.cancel_run(timeout=1.0)
             if isinstance(exc, ToolBudgetError):
                 logger.bind(thread_id=request.thread_id).warning(
                     f"Turn stopped: {error}"
                 )
-                # The workflow task outlives the abandoned event stream;
-                # cancel it so it cannot keep running the same tool.
-                if handler is not None:
-                    with contextlib.suppress(Exception):
-                        await handler.cancel_run(timeout=1.0)
             elif "Max iterations of" in error:
                 logger.bind(thread_id=request.thread_id).warning(
                     f"Turn reached the tool-call limit: {error}"

@@ -192,7 +192,7 @@ def test_non_ascii_authorization_header_returns_401_not_500(
     # httpx refuses non-ASCII str header values, so send the raw bytes a
     # hostile client would put on the wire; Starlette decodes them latin-1
     # into a non-ASCII str on the server side.
-    non_ascii_header = [(b"authorization", "Bearer tökent".encode("utf-8"))]
+    non_ascii_header = [(b"authorization", "Bearer tökent".encode())]
     with _client(monkeypatch) as client:
         response = client.get("/v1/threads", headers=non_ascii_header)
 

@@ -36,7 +36,7 @@ class User(Base):
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     metadata_: Mapped[str] = mapped_column("metadata", Text, default="{}")
 
-    conversations: Mapped[list["Conversation"]] = relationship(
+    conversations: Mapped[list[Conversation]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
 
@@ -55,8 +55,8 @@ class Conversation(Base):
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
     metadata_: Mapped[str] = mapped_column("metadata", Text, default="{}")
 
-    user: Mapped["User | None"] = relationship(back_populates="conversations")
-    messages: Mapped[list["Message"]] = relationship(
+    user: Mapped[User | None] = relationship(back_populates="conversations")
+    messages: Mapped[list[Message]] = relationship(
         back_populates="conversation",
         cascade="all, delete-orphan",
         passive_deletes=True,
@@ -84,13 +84,13 @@ class Message(Base):
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     metadata_: Mapped[str] = mapped_column("metadata", Text, default="{}")
 
-    conversation: Mapped["Conversation"] = relationship(back_populates="messages")
-    tool_runs: Mapped[list["ToolRun"]] = relationship(
+    conversation: Mapped[Conversation] = relationship(back_populates="messages")
+    tool_runs: Mapped[list[ToolRun]] = relationship(
         back_populates="message",
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
-    artifacts: Mapped[list["Artifact"]] = relationship(
+    artifacts: Mapped[list[Artifact]] = relationship(
         back_populates="message",
         cascade="all, delete-orphan",
         passive_deletes=True,
@@ -116,7 +116,7 @@ class ToolRun(Base):
     is_error: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
 
-    message: Mapped["Message"] = relationship(back_populates="tool_runs")
+    message: Mapped[Message] = relationship(back_populates="tool_runs")
 
     __table_args__ = (Index("ix_tool_runs_message_id", "message_id"),)
 
@@ -138,6 +138,6 @@ class Artifact(Base):
     size: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
 
-    message: Mapped["Message"] = relationship(back_populates="artifacts")
+    message: Mapped[Message] = relationship(back_populates="artifacts")
 
     __table_args__ = (Index("ix_artifacts_message_id", "message_id"),)

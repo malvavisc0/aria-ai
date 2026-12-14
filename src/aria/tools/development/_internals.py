@@ -112,9 +112,9 @@ def _time_limit(seconds: float):
         TimeoutError: If execution exceeds time limit
 
     Note:
-        Uses threading-based timeout for compatibility with
-        multi-threaded environments. Signal-based timeout only
-        works in the main thread.
+        Signal-based interruption only works in the main thread. In a worker
+        thread (where the dispatcher runs sync tools) execution cannot be cut
+        short; the timeout is reported after the code returns instead.
     """
     import threading
 
@@ -135,32 +135,20 @@ def _time_limit(seconds: float):
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, old_handler)
     else:
-        # Use threading-based timeout in worker threads
-        logger.debug("Using thread-based timeout (not in main thread)")
-
-        # Create a flag to track if execution completed
-        execution_complete = threading.Event()
-        timeout_occurred = [False]
-
-        def timeout_handler():
-            if not execution_complete.is_set():
-                timeout_occurred[0] = True
-
-        # Start timeout timer
-        timer = threading.Timer(seconds, timeout_handler)
+        # Worker threads cannot receive SIGALRM and a Python thread cannot be
+        # interrupted while running Python code, so the timeout cannot cut
+        # execution short here. Keep running the code, but raise once it
+        # returns if it overran the limit (mirrors the main-thread contract).
+        expired = threading.Event()
+        timer = threading.Timer(seconds, expired.set)
         timer.daemon = True
         timer.start()
-
         try:
             yield
-            execution_complete.set()
-
-            # Check if timeout occurred during execution
-            if timeout_occurred[0]:
-                raise TimeoutError(f"Execution exceeded {seconds} second(s)")
         finally:
-            execution_complete.set()
             timer.cancel()
+        if expired.is_set():
+            raise TimeoutError(f"Execution exceeded {seconds} second(s)")
 
 
 def _capture_execution_output(

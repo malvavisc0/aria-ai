@@ -91,9 +91,9 @@ def _trim_history(
 
     while messages:
         last = messages[-1]
-        if _message_tool_call_count(last) > 0:
-            messages.pop()
-        elif drop_trailing_user and last.role == MessageRole.USER:
+        if _message_tool_call_count(last) > 0 or (
+            drop_trailing_user and last.role == MessageRole.USER
+        ):
             messages.pop()
         else:
             break
