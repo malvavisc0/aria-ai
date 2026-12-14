@@ -22,8 +22,11 @@ from pathlib import Path
 from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
+from textual.widgets import Label
 
+import aria.tui.app as app_module
 from aria.config.api import Vllm
+from aria.core.capabilities import Capability, Status
 from aria.core.engine import ConversationEngine
 from aria.core.render import sources_footer
 from aria.core.store.store import (
@@ -31,6 +34,7 @@ from aria.core.store.store import (
     ConversationStore,
     UserRecord,
 )
+from aria.llm.health import EndpointStatus
 from aria.tui.app import AriaTUI
 from aria.tui.transcript import EvidenceScreen, TurnAnswer
 
@@ -41,6 +45,45 @@ SHOTS = PAGE / "_shots"
 # scene at the same 2x scale as the other shots (829x878 px).
 SESSION_CROP_CELLS = (116, 3, 34, 18)
 SESSION_GRID = (150, 50)  # cells, matching the session scene size
+
+
+def _fake_healthy_runtime() -> None:
+    """Make the session panel show a healthy machine.
+
+    The headless run has no live vLLM endpoint and no tool services, so the
+    real probes would paint error chrome (red endpoint, "tools not loaded").
+    Patch the two probes at their app-module names: the UI code stays real.
+    """
+
+    async def snapshot(engine: object) -> dict[str, list[Capability]]:
+        return {
+            "Direct tools": [
+                Capability("Direct tools", Status.LOADED, "Registered in the registry.")
+            ],
+            "Research tools": [
+                Capability("Web search", Status.AVAILABLE, "Search providers ready."),
+                Capability("Browser", Status.AVAILABLE, "Obscura is installed."),
+                Capability(
+                    "PDF conversion", Status.AVAILABLE, "MarkItDown is installed."
+                ),
+                Capability("Image OCR", Status.AVAILABLE, "Granite-Docling is ready."),
+                Capability("Knowledge hub", Status.AVAILABLE, "12 documents indexed."),
+                Capability("Vision", Status.ENABLED, "Image input is enabled."),
+            ],
+            "MCP integrations": [],
+        }
+
+    async def probe(api_base: str | None = None, **_: object) -> EndpointStatus:
+        return EndpointStatus(
+            url="http://localhost:9090/v1",
+            reachable=True,
+            detail="server is up",
+            authorized=True,
+        )
+
+    app_module.snapshot_capabilities = snapshot
+    app_module.check_endpoint = probe
+
 
 ANSWER = (
     "## Solid-state battery roadmap\n\n"
@@ -156,7 +199,11 @@ async def _shoot(name: str, size: tuple[int, int], theme: str, scene: str) -> No
     )
     app.animation_level = "none"
     async with app.run_test(size=size) as pilot:
-        await pilot.pause()
+        for _ in range(50):
+            endpoint = app.query_one("#session-endpoint", Label)
+            if "endpoint localhost" in str(endpoint.content):
+                break
+            await pilot.pause()
         await pilot.pause()
         if scene == "evidence":
             answer = list(app.query(TurnAnswer))[-1]
@@ -170,6 +217,7 @@ async def _shoot(name: str, size: tuple[int, int], theme: str, scene: str) -> No
 
 async def _main() -> None:
     SHOTS.mkdir(exist_ok=True)
+    _fake_healthy_runtime()
     scenes: list[tuple[str, tuple[int, int], str, str]] = [
         ("tui-notebook", (128, 46), "aria-ink", "notebook"),
         ("tui-notebook", (128, 46), "aria-paper", "notebook"),
