@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from aria.core.budget import scaled_chars, scaled_items
+
 
 def _build_directory_tree(
     path: Path, current_depth: int, max_depth: int
@@ -45,19 +47,29 @@ def _build_directory_tree(
         }
 
 
+# Upper bounds for a 64K-token served window (scaled by aria.core.budget).
+_MAX_PREVIEW_CHILDREN = 20
+_MAX_PREVIEW_CHARS = 2_500
+
+
 def _preview_tree(
     tree: dict[str, Any],
     max_depth: int = 2,
-    max_children: int = 20,
-    max_chars: int = 2_500,
+    max_children: int | None = None,
+    max_chars: int | None = None,
 ) -> dict[str, Any]:
     """Return a bounded preview of a tree for the model's context.
 
     Both the node shape (depth/children per directory) and the serialized
     size are bounded: many long file names can blow the size budget even
-    after depth/children pruning. The full tree remains available in the
+    after depth/children pruning. The char and child budgets scale with
+    the served context window. The full tree remains available in the
     persisted output file.
     """
+    if max_children is None:
+        max_children = scaled_items(_MAX_PREVIEW_CHILDREN)
+    if max_chars is None:
+        max_chars = scaled_chars(_MAX_PREVIEW_CHARS)
 
     def prune(node: dict[str, Any], depth: int) -> dict[str, Any]:
         preview = {key: value for key, value in node.items() if key != "children"}

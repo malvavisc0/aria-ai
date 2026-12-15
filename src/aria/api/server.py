@@ -24,7 +24,11 @@ from pydantic import BaseModel, Field
 
 from aria import __version__
 from aria.config.folders import Workspace
-from aria.core.engine import ConversationEngine
+from aria.core.engine import (
+    ConversationEngine,
+    TurnInProgressError,
+    is_turn_active,
+)
 from aria.core.events import TurnEvent, TurnRequest
 from aria.core.lifecycle import shutdown, startup
 from aria.core.state import get_state
@@ -394,6 +398,16 @@ async def post_message(
                 how_to_fix="Wait for the turn to finish, then send without steer=true.",
             )
         return JSONResponse(status_code=202, content={"steered": True})
+    if is_turn_active(thread_id):
+        raise ApiError(
+            status_code=409,
+            code="turn_in_progress",
+            message="A turn is already running for this thread.",
+            how_to_fix=(
+                "Wait for it to finish, or send the message with steer=true "
+                "to steer the running turn."
+            ),
+        )
     # Attachment validation touches the filesystem, so keep it off the loop.
     attachments = await asyncio.to_thread(_safe_attachments, body.attachments)
     turn = TurnRequest(
@@ -412,6 +426,23 @@ async def post_message(
                     _event_payload(event), ensure_ascii=False, default=str
                 )
                 yield f"event: {type(event).__name__}\ndata: {payload}\n\n"
+        except TurnInProgressError:
+            # Lost a race between the endpoint's active-turn check and the
+            # stream start; report it in-band instead of a generic failure.
+            payload = json.dumps(
+                {
+                    "error": {
+                        "code": "turn_in_progress",
+                        "message": "A turn is already running for this thread.",
+                        "how_to_fix": (
+                            "Wait for it to finish, or send the message with "
+                            "steer=true to steer the running turn."
+                        ),
+                    }
+                },
+                ensure_ascii=False,
+            )
+            yield f"event: error\ndata: {payload}\n\n"
         except Exception:
             # Operators get the real traceback with thread context; the
             # client only sees the sanitized event below (§8) so internal

@@ -17,19 +17,23 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from aria.core.budget import scaled_chars, scaled_items
 from aria.tools.constants import BASE_DIR
 
 # Retention: files older than this are pruned on each write.
 _RETENTION_DAYS = 7
 
-# Responses above this size are persisted to a file and replaced by a
-# preview. Small responses stay inline so callers keep the full data.
-# Inline payloads must stay small for a local model: a few thousand chars,
-# never tens of thousands. Anything longer is read from the persisted file
-# with read_file.
+# Upper bounds for a 64K-token served context window. Responses above
+# PERSIST_THRESHOLD are persisted to a file and replaced by a preview.
+# Small responses stay inline so callers keep the full data. Inline
+# payloads must stay small for a local model: a few thousand chars, never
+# tens of thousands. On a smaller served window these budgets shrink with
+# it (see aria.core.budget); anything longer is read from the persisted
+# file with read_file.
 PERSIST_THRESHOLD = 4_000
 PREVIEW_ITEMS = 10
 PREVIEW_CHARS = 2_000
+WIDE_PREVIEW_CHARS = 4_000
 
 
 def write_tool_output(tool: str, suffix: str, content: str) -> str:
@@ -81,15 +85,20 @@ def _jsonl(items: Sequence[Any]) -> str:
 def preview_items(
     items: Sequence[Any],
     *,
-    max_chars: int = PREVIEW_CHARS,
-    max_items: int = PREVIEW_ITEMS,
+    max_chars: int | None = None,
+    max_items: int | None = None,
 ) -> tuple[list[Any], bool]:
     """Return a bounded preview of *items* and whether it was shortened.
 
+    Budgets default to the context-scaled ``PREVIEW_CHARS``/``PREVIEW_ITEMS``.
     The preview never exceeds *max_chars*: an item that alone is larger
     than the budget is not included (the preview may stay empty and the
     caller points at the persisted file instead).
     """
+    if max_chars is None:
+        max_chars = scaled_chars(PREVIEW_CHARS)
+    if max_items is None:
+        max_items = scaled_items(PREVIEW_ITEMS)
     preview: list[Any] = []
     used_chars = 0
     for item in items:
@@ -106,23 +115,30 @@ def persist_items(
     suffix: str,
     items: Sequence[Any],
     *,
-    preview_chars: int = PREVIEW_CHARS,
-    preview_max_items: int = PREVIEW_ITEMS,
+    preview_chars: int | None = None,
+    preview_max_items: int | None = None,
+    wide_preview: bool = False,
 ) -> tuple[list[Any], str | None, bool]:
     """Persist large item lists and return ``(preview, path, shortened)``.
 
     The full list is written as JSON Lines (one item per line), so the
     agent can navigate it with ``read_file(offset=..., length=...)``.
-    Lists at or below ``PERSIST_THRESHOLD`` are returned unchanged.
-    Callers whose items are individually meaningful (e.g. knowledge
-    chunks) can raise the preview budget to show a couple of items inline.
+    Lists at or below the context-scaled ``PERSIST_THRESHOLD`` are returned
+    unchanged. ``wide_preview`` raises the preview budget (still
+    context-scaled) for callers whose items are individually meaningful,
+    e.g. knowledge chunks.
     """
     content = _jsonl(items)
-    if len(content) <= PERSIST_THRESHOLD:
+    if len(content) <= scaled_chars(PERSIST_THRESHOLD):
         return list(items), None, False
     path = write_tool_output(tool, suffix, content)
+    base_preview = WIDE_PREVIEW_CHARS if wide_preview else PREVIEW_CHARS
     preview, shortened = preview_items(
-        items, max_chars=preview_chars, max_items=preview_max_items
+        items,
+        max_chars=preview_chars
+        if preview_chars is not None
+        else scaled_chars(base_preview),
+        max_items=preview_max_items,
     )
     return preview, path, shortened
 
@@ -130,6 +146,6 @@ def persist_items(
 def persist_payload(tool: str, suffix: str, payload: Any) -> tuple[str | None, bool]:
     """Persist a large JSON payload and report whether it was written."""
     content = json.dumps(payload, ensure_ascii=False, indent=2)
-    if len(content) <= PERSIST_THRESHOLD:
+    if len(content) <= scaled_chars(PERSIST_THRESHOLD):
         return None, False
     return write_tool_output(tool, suffix, content), True

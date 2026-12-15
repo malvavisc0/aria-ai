@@ -39,6 +39,11 @@ it before each LLM step so the agent sees the new message and can change
 course without cancelling the turn. Steered user messages are persisted after
 the turn's first user message and surfaced as `Steered` events.
 
+Only one turn runs per thread at a time (process-wide, like the steering
+registry). A concurrent `POST /v1/threads/{id}/messages` without
+`steer: true` returns `409 turn_in_progress`; `engine.run_turn` raises
+`TurnInProgressError` for any other caller.
+
 ## Tool guards
 
 Identical tool calls and repeats of a non-recoverable error are stopped at
@@ -49,8 +54,10 @@ turn deterministically. Each tool keeps its own inline budget (tool output
 above ~4 000 characters is persisted with a small preview; `read_file` chunks
 at 8 000 chars, max 2 000 per line), and the workflow has an 8 000-character
 backstop that persists any remaining oversized output to a file with a short
-head/tail preview. The context-pressure warning counts both history and the
-turn's tool scratchpad.
+head/tail preview. These budgets assume a 64K-token served window and scale
+down with the actual served context (floor 0.25x) so a GPU-clamped window
+keeps results proportionate. The context-pressure warning counts both history
+and the turn's tool scratchpad.
 
 ## Events
 

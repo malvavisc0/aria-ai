@@ -16,6 +16,8 @@ from typing import Any
 
 from loguru import logger
 
+from aria.core.budget import scaled_chars
+
 # The model can get stuck retrying failing tools (for example fetching URLs
 # that do not resolve). These caps are enforced in code, so termination does
 # not depend on the model following its instructions.
@@ -104,9 +106,10 @@ def error_is_recoverable(output: str | Mapping[str, Any]) -> bool:
 
 
 def _preview(text: str) -> str:
-    head = text[:PREVIEW_CHARS]
-    tail = text[-PREVIEW_CHARS:]
-    omitted = len(text) - PREVIEW_CHARS * 2
+    chars = scaled_chars(PREVIEW_CHARS)
+    head = text[:chars]
+    tail = text[-chars:]
+    omitted = len(text) - chars * 2
     if omitted <= 0:
         return text
     return f"{head}\n...[{omitted} chars omitted]...\n{tail}"
@@ -141,7 +144,9 @@ def shrink_tool_output(output: str, tool_name: str) -> tuple[str, str | None]:
     :data:`SELF_BUDGETED_TOOLS` and already returns chunks sized for the
     model.
     """
-    if tool_name in SELF_BUDGETED_TOOLS or len(output) <= MAX_INLINE_TOOL_OUTPUT:
+    if tool_name in SELF_BUDGETED_TOOLS or len(output) <= scaled_chars(
+        MAX_INLINE_TOOL_OUTPUT
+    ):
         return output, None
     try:
         # Lazy: aria.tools imports aria.llm, so a top-level import here

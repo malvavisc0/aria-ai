@@ -4,10 +4,12 @@ from pathlib import Path
 
 from loguru import logger
 
+from aria.core.budget import scaled_chars
 from aria.tools import Reason
 from aria.tools.decorators import tool_function
 from aria.tools.files._internals import _secure_resolve_path
 from aria.tools.files._responses import _err, _ok
+from aria.tools.files.constants import MAX_READ_LINE_CHARS, READ_CHUNK_CHARS
 from aria.tools.files.decorators import with_file_operation_error_handling
 from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 
@@ -16,27 +18,32 @@ def _read_lines_streaming(
     file_path: Path,
     offset: int,
     length: int,
-    max_chars: int = 8_000,
+    max_chars: int | None = None,
 ) -> list[str]:
     """Read lines from file using streaming.
 
-    Every call returns at most ``max_chars`` characters (default 8,000 —
-    a couple of thousand tokens — so a page needs only a few reads). A
-    line longer than ``MAX_READ_LINE_CHARS`` is truncated with a notice.
-    If a line would push the chunk past the budget it starts the next
-    chunk instead (a single line larger than the whole budget is cut).
-    The agent pages through the file with ``offset``/``length``.
+    Every call returns at most ``max_chars`` characters. The default
+    (``READ_CHUNK_CHARS``, 8,000 at a 64K-token window) scales down with a
+    smaller served context window so a page needs only a few small reads.
+    A line longer than ``MAX_READ_LINE_CHARS`` (also context-scaled) is
+    truncated with a notice. If a line would push the chunk past the
+    budget it starts the next chunk instead (a single line larger than the
+    whole budget is cut). The agent pages through the file with
+    ``offset``/``length``.
 
     Args:
         file_path: Path to the file
         offset: Starting line number (0-indexed)
         length: Number of lines to read (0 = read all remaining)
-        max_chars: Hard character budget for the returned lines
+        max_chars: Hard character budget for the returned lines. Defaults
+            to the context-scaled ``READ_CHUNK_CHARS``.
 
     Returns:
         List[str]: Lines read from file (without newline characters)
     """
-    from aria.tools.files.constants import MAX_READ_LINE_CHARS
+    if max_chars is None:
+        max_chars = scaled_chars(READ_CHUNK_CHARS)
+    line_cap = min(scaled_chars(MAX_READ_LINE_CHARS), max_chars)
 
     lines: list[str] = []
     used_chars = 0
@@ -48,10 +55,10 @@ def _read_lines_streaming(
                 if length > 0 and i >= offset + length:
                     break
                 text = line.rstrip("\n\r")
-                if len(text) > MAX_READ_LINE_CHARS:
+                if len(text) > line_cap:
                     text = (
-                        text[:MAX_READ_LINE_CHARS] + f"\n[...line {i} truncated — "
-                        f"{len(text) - MAX_READ_LINE_CHARS:,} chars omitted.]"
+                        text[:line_cap] + f"\n[...line {i} truncated — "
+                        f"{len(text) - line_cap:,} chars omitted.]"
                     )
                 remaining = max_chars - used_chars
                 if len(text) > remaining:

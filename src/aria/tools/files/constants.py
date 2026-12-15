@@ -13,6 +13,10 @@ MAX_CHUNK_SIZE = 10000
 # Maximum line length allowed (in characters)
 MAX_LINE_LENGTH = 10000
 
+# Upper bound for the read_file chunk budget (scaled down on smaller
+# served context windows; see aria.core.budget).
+READ_CHUNK_CHARS = 8000
+
 # Longest line returned by read_file before it is truncated with a notice
 # (read shares one small character budget, so a single line must not eat it).
 MAX_READ_LINE_CHARS = 2000

@@ -687,3 +687,54 @@ async def test_steer_during_turn_emits_event_and_persists_user_message(
     assert messages[1].metadata.get("steered") is True
     assert messages[1].content == "actually check the docs"
     await engine.close()
+
+
+async def test_concurrent_turn_on_same_thread_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aria.core.engine import TurnInProgressError, is_turn_active
+
+    store, user_id, thread_id = _make_store()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class BlockingHandler:
+        async def stream_events(self):
+            started.set()
+            await release.wait()
+            yield AgentStream(delta="ok", response="ok", current_agent_name="Aria")
+
+        def __await__(self):
+            async def done() -> AgentOutput:
+                return AgentOutput(
+                    response=ChatMessage(role=MessageRole.ASSISTANT, content="ok"),
+                    current_agent_name="Aria",
+                )
+
+            return done().__await__()
+
+    _patch_turn_common(monkeypatch, FakeWorkflow(BlockingHandler()))
+    engine = ConversationEngine(store)
+    first_events: list[Any] = []
+
+    async def consume_first() -> None:
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="first")
+        ):
+            first_events.append(event)
+
+    first_task = asyncio.create_task(consume_first())
+    await asyncio.wait_for(started.wait(), timeout=2)
+    assert is_turn_active(thread_id)
+
+    with pytest.raises(TurnInProgressError):
+        async for _ in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="second")
+        ):
+            pass
+
+    release.set()
+    await asyncio.wait_for(first_task, timeout=2)
+    assert not is_turn_active(thread_id)
+    assert any(isinstance(event, TurnFinished) for event in first_events)
+    await engine.close()

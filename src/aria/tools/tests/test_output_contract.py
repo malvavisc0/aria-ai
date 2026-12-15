@@ -315,3 +315,57 @@ def test_shell_response_previews_and_persists_large_output(output_dir: Path) -> 
     assert Path(data["stderr_file"]).read_text() == stderr
     assert len(data["stdout_head_tail"]) <= _HEAD_TAIL_PREVIEW * 2 + 100
     assert len(data["stderr_head_tail"]) <= _HEAD_TAIL_PREVIEW * 2 + 100
+
+
+def _set_scale(monkeypatch: pytest.MonkeyPatch, scale: float) -> None:
+    """Force the context-window scale used by aria.core.budget."""
+    monkeypatch.setattr("aria.core.budget.output_scale", lambda: scale)
+
+
+def test_read_file_budget_shrinks_for_small_served_window(
+    big_page: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a 16K-token window read_file chunks and line caps scale to 0.25x."""
+    _set_scale(monkeypatch, 0.25)
+    raw = read_file(reason="smoke", file_name=str(big_page))
+    payload = json.loads(raw)["data"]
+
+    assert payload["chars_returned"] <= 2_000
+    assert len(raw) < 4_000
+
+    long_line_raw = read_file(
+        reason="smoke", file_name=str(big_page), offset=120, length=1
+    )
+    line = json.loads(long_line_raw)["data"]["lines"][0]
+    assert "truncated" in line
+    assert len(line) < 1_000
+
+
+def test_persist_budget_shrinks_for_small_served_window(
+    output_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Persist threshold and preview scale with the served window."""
+    _set_scale(monkeypatch, 0.25)
+    items = [{"content": "c" * 150} for _ in range(10)]
+    preview, path, shortened = _output.persist_items("smoke", "small", items)
+    assert path is not None
+    assert shortened is True
+    assert len(json.dumps(preview)) <= 500
+
+    wide_preview, wide_path, _ = _output.persist_items(
+        "smoke", "wide", items, wide_preview=True
+    )
+    assert wide_path is not None
+    assert wide_preview
+    assert len(json.dumps(wide_preview)) <= 1_000
+
+
+def test_workflow_backstop_shrinks_for_small_served_window(
+    output_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The backstop threshold and preview follow the served window too."""
+    _set_scale(monkeypatch, 0.25)
+    inline, saved = shrink_tool_output("z" * 3_000, "shell")
+    assert saved is not None
+    assert "Tool output truncated" in inline
+    assert len(inline) < 1_000

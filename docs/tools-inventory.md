@@ -28,6 +28,11 @@ on disk is the complete artifact. As a last-resort backstop, the workflow
 persists any other tool output above 8,000 characters to a file with a short
 head/tail preview.
 
+All of these figures are upper bounds for a 64K-token served context window.
+They scale down with the actual served window (floor 0.25x) via
+`aria.core.budget` — for example on a GPU-clamped 16K window a `read_file`
+chunk is 2,000 chars and the persist threshold is 1,000 chars.
+
 ## Docstring Convention
 
 All tool function docstrings follow an LLM-friendly format designed to help the LLM make good tool-selection decisions. Each docstring includes:

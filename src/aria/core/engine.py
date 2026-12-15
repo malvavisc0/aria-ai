@@ -78,6 +78,27 @@ from aria.llm.health import (
 from aria.llm.memory import BackgroundFlushMemory
 from aria.tools.identity import reset_current_user, set_current_user
 
+# Threads with a turn running in this process. The engine instance is per
+# frontend (the API constructs one per request), so the guard must be
+# process-wide, like the steering inbox registry.
+_active_turns: set[str] = set()
+
+
+class TurnInProgressError(RuntimeError):
+    """Raised when a turn is requested for a thread that is already running."""
+
+    def __init__(self, thread_id: str) -> None:
+        self.thread_id = thread_id
+        super().__init__(
+            f"A turn is already running for thread {thread_id}; "
+            "wait for it to finish or steer it with a message."
+        )
+
+
+def is_turn_active(thread_id: str) -> bool:
+    """Return True while a turn is running for *thread_id* in this process."""
+    return thread_id in _active_turns
+
 
 def _log_memory_task(task: asyncio.Task[int]) -> None:
     """Surface auto-memory failures without failing the finished turn."""
@@ -190,18 +211,26 @@ class ConversationEngine:
         The requesting user is entered for the whole turn so user-scoped
         tools (memory) isolate their state per account. A steering inbox is
         installed for the turn so frontends can queue mid-turn messages.
+        Only one turn runs per thread at a time; a concurrent call raises
+        :class:`TurnInProgressError`.
         """
-        user_token = set_current_user(request.user_id)
-        inbox = SteeringInbox()
-        register_active_inbox(request.thread_id, inbox)
-        inbox_token = set_current_inbox(inbox)
+        if request.thread_id in _active_turns:
+            raise TurnInProgressError(request.thread_id)
+        _active_turns.add(request.thread_id)
         try:
-            async for event in self._run_turn(request):
-                yield event
+            user_token = set_current_user(request.user_id)
+            inbox = SteeringInbox()
+            register_active_inbox(request.thread_id, inbox)
+            inbox_token = set_current_inbox(inbox)
+            try:
+                async for event in self._run_turn(request):
+                    yield event
+            finally:
+                reset_current_inbox(inbox_token)
+                unregister_active_inbox(request.thread_id, inbox)
+                reset_current_user(user_token)
         finally:
-            reset_current_inbox(inbox_token)
-            unregister_active_inbox(request.thread_id, inbox)
-            reset_current_user(user_token)
+            _active_turns.discard(request.thread_id)
 
     async def _run_turn(self, request: TurnRequest) -> AsyncGenerator[TurnEvent, None]:
         # A new turn preempts any still-running extraction from the previous

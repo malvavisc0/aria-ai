@@ -10,6 +10,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+from aria.core.budget import scaled_chars
 from aria.server.process_utils import is_process_running
 from aria.tools import err, tool_response
 from aria.tools.process.state import _mutate_processes
@@ -242,9 +243,10 @@ def _read_log_tail(path: str) -> str:
         return ""
     try:
         size = log_file.stat().st_size
+        max_bytes = scaled_chars(_MAX_LOG_BYTES)
         with open(log_file, "rb") as f:
-            if size > _MAX_LOG_BYTES:
-                f.seek(size - _MAX_LOG_BYTES)
+            if size > max_bytes:
+                f.seek(size - max_bytes)
                 # Skip partial line
                 f.readline()
                 return f.read().decode("utf-8", errors="replace")

@@ -75,7 +75,7 @@ The service listens on `http://localhost:9876` by default:
 | `POST /v1/threads` | Create a thread |
 | `GET /v1/threads/{id}` | Fetch a thread with messages, tool runs, and artifacts |
 | `DELETE /v1/threads/{id}` | Delete a thread |
-| `POST /v1/threads/{id}/messages` | Stream a turn as Server-Sent Events |
+| `POST /v1/threads/{id}/messages` | Stream a turn as Server-Sent Events (`steer: true` injects into the running turn; `409` if a turn is already active) |
 
 The API always requires `Authorization: Bearer <token>` — the expected
 token is `ARIA_API_TOKEN` when set, else the `ARIA_AUTH_SECRET` that

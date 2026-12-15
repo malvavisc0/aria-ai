@@ -16,11 +16,12 @@ from typing import Any
 from mcp import ClientSession
 from mcp.types import CallToolResult, TextContent
 
+from aria.core.budget import scaled_chars
 from aria.core.mcp import current_registry, load_servers
 from aria.tools._output import write_tool_output
 from aria.tools.utils import tool_response
 
-_PERSIST_THRESHOLD = 2000  # chars
+_PERSIST_THRESHOLD = 2000  # chars (upper bound; context-scaled)
 
 
 def resolve_session(server: str) -> ClientSession | None:
@@ -155,7 +156,7 @@ async def list_tools(
         tool="ax", reason=reason, data={"server": server, "tools": tools}
     )
     # Full schemas can be large (a 30-tool server is several KB) -- persist.
-    if len(body) > _PERSIST_THRESHOLD:
+    if len(body) > scaled_chars(_PERSIST_THRESHOLD):
         path = write_tool_output(tool="mcp", suffix=f"list_{server}", content=body)
         return tool_response(
             tool="ax",
@@ -201,7 +202,7 @@ async def call_tool(
             },
         )
     text = _content_to_text(result)
-    if len(text) > _PERSIST_THRESHOLD:
+    if len(text) > scaled_chars(_PERSIST_THRESHOLD):
         path = write_tool_output(tool=f"mcp_{server}", suffix=name, content=text)
         return tool_response(
             tool="ax",

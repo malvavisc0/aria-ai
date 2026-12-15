@@ -185,7 +185,7 @@ def _action_search(
 
     results = db.search(agent_id, query, max_results)
     preview, results_file, shortened = persist_items(
-        _TOOL, "search", results, preview_chars=4_000
+        _TOOL, "search", results, wide_preview=True
     )
     data: dict[str, object] = {
         "action": "search",

@@ -359,3 +359,20 @@ def test_steer_without_active_turn_returns_409(monkeypatch: pytest.MonkeyPatch) 
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "no_active_turn"
+
+
+def test_message_while_turn_in_progress_returns_409(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(get_state(), "agents_workflow", object())
+    monkeypatch.setattr("aria.api.server.is_turn_active", lambda _thread_id: True)
+    with _client(monkeypatch) as client:
+        thread_id = _make_thread(client)
+        response = client.post(
+            f"/v1/threads/{thread_id}/messages",
+            json={"text": "second"},
+            headers=_auth(),
+        )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "turn_in_progress"
