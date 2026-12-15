@@ -223,6 +223,8 @@ def _fetch_file(
         headers.update(custom_headers)
 
     last_exc: Exception | None = None
+    retryable = True
+    attempts = 0
     # Headers travel per request, not on the client: each redirect hop
     # must be able to drop credentials for other origins.
     with httpx.Client(
@@ -231,6 +233,7 @@ def _fetch_file(
         verify=True,
     ) as client:
         for attempt in range(MAX_RETRIES):
+            attempts = attempt + 1
             try:
                 return _fetch_attempt(client, url, max_size, attempt, headers)
             except httpx.TimeoutException as exc:
@@ -241,8 +244,12 @@ def _fetch_file(
                 status = exc.response.status_code
                 last_error = f"HTTP error {status}"
                 if _is_retryable_http_status(status):
-                    time.sleep(2**attempt)
                     continue
+                # 4xx other than 429 is permanent: retrying the same URL
+                # cannot succeed and just burns attempts.
+                retryable = False
+                if status == 404:
+                    last_error = f"HTTP error 404 (page not found) for {url}"
                 break
             except (URLNotPublicError, URLDownloadError):
                 raise
@@ -252,9 +259,17 @@ def _fetch_file(
                 logger.warning(f"download: unexpected fetch error for {url}: {exc}")
                 break
 
-    raise URLDownloadError(
-        f"Failed to fetch file after {MAX_RETRIES} attempts: {last_error}"
-    ) from last_exc
+    error = URLDownloadError(
+        f"Failed to fetch file after {attempts} "
+        f"attempt{'s' if attempts != 1 else ''}: {last_error}"
+    )
+    if not retryable:
+        error.recoverable = False
+        error.how_to_fix = (
+            "Check the URL; a 404 means the page does not exist. Use web_search "
+            "to find the correct URL instead of guessing or retrying this one."
+        )
+    raise error from last_exc
 
 
 def _is_markitdown_supported(content_type: str) -> bool:

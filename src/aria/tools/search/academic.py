@@ -357,7 +357,7 @@ async def academic_search(
         data = await academic_results(client, query, sources, max_results)
     results = data.get("results", [])
     preview, results_file, shortened = persist_items(
-        "academic_search", "results", results
+        "academic_search", "results", results, preview_chars=4_000
     )
     data["results"] = preview
     data["total_count"] = len(results)

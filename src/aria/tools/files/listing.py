@@ -1,5 +1,6 @@
 """Directory tree building helpers shared by file tools."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -48,10 +49,14 @@ def _preview_tree(
     tree: dict[str, Any],
     max_depth: int = 2,
     max_children: int = 20,
+    max_chars: int = 2_500,
 ) -> dict[str, Any]:
     """Return a bounded preview of a tree for the model's context.
 
-    The full tree remains available in the persisted output file.
+    Both the node shape (depth/children per directory) and the serialized
+    size are bounded: many long file names can blow the size budget even
+    after depth/children pruning. The full tree remains available in the
+    persisted output file.
     """
 
     def prune(node: dict[str, Any], depth: int) -> dict[str, Any]:
@@ -69,7 +74,32 @@ def _preview_tree(
             preview["children_omitted"] = len(children) - max_children
         return preview
 
-    return prune(tree, 0)
+    preview = prune(tree, 0)
+
+    def deepest_with_children(
+        node: dict[str, Any], depth: int
+    ) -> tuple[int, dict[str, Any]] | None:
+        """Return ``(depth, node)`` for the deepest directory with children."""
+        best: tuple[int, dict[str, Any]] | None = None
+        children = node.get("children")
+        if isinstance(children, list) and children:
+            best = (depth, node)
+        for child in children if isinstance(children, list) else []:
+            if isinstance(child, dict):
+                candidate = deepest_with_children(child, depth + 1)
+                if candidate is not None and (best is None or candidate[0] > best[0]):
+                    best = candidate
+        return best
+
+    # Trim the deepest children first until the preview fits the char budget.
+    while len(json.dumps(preview, ensure_ascii=False)) > max_chars:
+        target = deepest_with_children(preview, 0)
+        if target is None:
+            break
+        _, node = target
+        node["children"].pop()
+        node["children_omitted"] = node.get("children_omitted", 0) + 1
+    return preview
 
 
 def _count_tree_items(tree: dict[str, Any]) -> tuple[int, int]:

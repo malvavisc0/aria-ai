@@ -1,5 +1,4 @@
-"""
-Constants for file operations security and configuration.
+"""Constants for file operations security and configuration.
 
 These constants define security limits, allowed file types, and system
 configuration parameters for file handling operations.
@@ -13,6 +12,10 @@ MAX_CHUNK_SIZE = 10000
 
 # Maximum line length allowed (in characters)
 MAX_LINE_LENGTH = 10000
+
+# Longest line returned by read_file before it is truncated with a notice
+# (read shares one small character budget, so a single line must not eat it).
+MAX_READ_LINE_CHARS = 2000
 
 # Blocked file extensions (binary/executable/media that shouldn't be read as text)
 BLOCKED_EXTENSIONS = {

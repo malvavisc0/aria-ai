@@ -16,28 +16,29 @@ def _read_lines_streaming(
     file_path: Path,
     offset: int,
     length: int,
-    max_chars: int = 24_000,
+    max_chars: int = 8_000,
 ) -> list[str]:
     """Read lines from file using streaming.
 
-    Lines exceeding ``MAX_LINE_LENGTH`` are truncated with a notice so the
-    agent knows to read the file with a smaller ``length`` or use other
-    tools for the full content. Reading also stops once ``max_chars`` of
-    content is collected so 200 wide lines cannot return a multi-hundred-
-    kilobyte payload to a small model.
+    Every call returns at most ``max_chars`` characters (default 8,000 —
+    a couple of thousand tokens — so a page needs only a few reads). A
+    line longer than ``MAX_READ_LINE_CHARS`` is truncated with a notice.
+    If a line would push the chunk past the budget it starts the next
+    chunk instead (a single line larger than the whole budget is cut).
+    The agent pages through the file with ``offset``/``length``.
 
     Args:
         file_path: Path to the file
         offset: Starting line number (0-indexed)
         length: Number of lines to read (0 = read all remaining)
-        max_chars: Soft character budget for the returned lines
+        max_chars: Hard character budget for the returned lines
 
     Returns:
         List[str]: Lines read from file (without newline characters)
     """
-    from aria.tools.files.constants import MAX_LINE_LENGTH
+    from aria.tools.files.constants import MAX_READ_LINE_CHARS
 
-    lines = []
+    lines: list[str] = []
     used_chars = 0
     try:
         with open(file_path, encoding="utf-8") as f:
@@ -47,16 +48,22 @@ def _read_lines_streaming(
                 if length > 0 and i >= offset + length:
                     break
                 text = line.rstrip("\n\r")
-                if len(text) > MAX_LINE_LENGTH:
+                if len(text) > MAX_READ_LINE_CHARS:
                     text = (
-                        text[:MAX_LINE_LENGTH] + f"\n[...line {i} truncated — "
-                        f"{len(text) - MAX_LINE_LENGTH:,} chars omitted. "
-                        f"Use a smaller length to read this file.]"
+                        text[:MAX_READ_LINE_CHARS] + f"\n[...line {i} truncated — "
+                        f"{len(text) - MAX_READ_LINE_CHARS:,} chars omitted.]"
                     )
-                if lines and used_chars + len(text) > max_chars:
-                    break
+                remaining = max_chars - used_chars
+                if len(text) > remaining:
+                    if lines:
+                        break
+                    # A single line larger than the whole budget: cut it so
+                    # one read cannot exceed max_chars.
+                    suffix = f"\n[...line {i} truncated to {max_chars:,} chars.]"
+                    cut = max(0, max_chars - len(suffix))
+                    text = text[:cut] + suffix
                 lines.append(text)
-                used_chars += len(text)
+                used_chars += len(text) + 1  # +1 for the newline between lines
         return lines
     except OSError as exc:
         raise FileOperationError(f"Failed to read file: {exc}") from exc

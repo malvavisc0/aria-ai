@@ -23,6 +23,7 @@ import json
 import subprocess
 import threading
 import time
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
@@ -269,6 +270,29 @@ def _search_success(
     return _findings_response(findings, reason, query, max_results)
 
 
+# Inline findings are pointers: title, URL, and a short snippet. The full
+# page comes from fetching/visiting the URL, so carrying Tavily's ~1-2k
+# content per result inline only wastes context and pushes the whole set
+# into a persisted file (forcing an extra read_file turn for every search).
+_FINDING_SNIPPET_CHARS = 320
+
+
+def _trim_finding_content(
+    findings: Sequence[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], bool]:
+    """Return findings with ``content`` capped to a short snippet."""
+    trimmed: list[dict[str, Any]] = []
+    truncated = False
+    for finding in findings:
+        item = dict(finding)
+        content = item.get("content")
+        if isinstance(content, str) and len(content) > _FINDING_SNIPPET_CHARS:
+            item["content"] = content[:_FINDING_SNIPPET_CHARS].rstrip() + "…"
+            truncated = True
+        trimmed.append(item)
+    return trimmed, truncated
+
+
 def _findings_response(
     findings: list[dict[str, Any]],
     reason: str,
@@ -278,15 +302,16 @@ def _findings_response(
     cached: bool = False,
 ) -> str:
     """Wrap search findings in the standard response, persisting large sets."""
+    trimmed, content_truncated = _trim_finding_content(findings)
     data: dict[str, Any] = {
-        "count": len(findings),
-        "findings": findings,
+        "count": len(trimmed),
+        "findings": trimmed,
         "params": {"query": query, "max_results": max_results},
     }
     if cached:
         data["cached"] = True
     preview, results_file, shortened = persist_items(
-        get_function_name(), "results", findings
+        get_function_name(), "results", trimmed
     )
     data["findings"] = preview
     data["preview_count"] = len(preview)
@@ -296,6 +321,11 @@ def _findings_response(
         data["hint"] = (
             "The full result set is in results_file (JSONL); read it with "
             "read_file (offset/length)."
+        )
+    elif content_truncated:
+        data["hint"] = (
+            "Content is capped at a short snippet; use ax web fetch or "
+            "browser visit on a result URL for the full page."
         )
     return tool_success_response(get_function_name(), reason, data)
 

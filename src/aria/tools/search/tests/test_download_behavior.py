@@ -262,7 +262,12 @@ class TestEdgeCases:
         payload = json.loads(result)
         assert payload["status"] == "error"
         assert payload["data"]["error"]["code"] == "url_download_failed"
-        assert "HTTP error 404" in payload["data"]["error"]["message"]
+        message = payload["data"]["error"]["message"]
+        assert "HTTP error 404" in message
+        # A 404 is permanent: no retries and no identical repeat.
+        assert "after 1 attempt" in message
+        assert "after 3 attempts" not in message
+        assert payload["data"]["error"]["recoverable"] is False
 
     @patch("aria.tools.search._download_internals.httpx.Client")
     def test_redirect_does_not_replay_authorization_header(self, mock_client_class):

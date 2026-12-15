@@ -129,7 +129,9 @@ async def knowledge_search(
             message="Knowledge retrieval timed out after 30s",
             how_to_fix="Retry, or run knowledge status to check the indexer.",
         )
-    preview, results_file, shortened = persist_items(_TOOL, "search", hits)
+    preview, results_file, shortened = persist_items(
+        _TOOL, "search", hits, preview_chars=4_000
+    )
     data: dict[str, object] = {
         "query": query,
         "count": len(hits),

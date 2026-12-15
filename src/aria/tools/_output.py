@@ -24,9 +24,12 @@ _RETENTION_DAYS = 7
 
 # Responses above this size are persisted to a file and replaced by a
 # preview. Small responses stay inline so callers keep the full data.
-PERSIST_THRESHOLD = 16_000
-PREVIEW_ITEMS = 20
-PREVIEW_CHARS = 8_000
+# Inline payloads must stay small for a local model: a few thousand chars,
+# never tens of thousands. Anything longer is read from the persisted file
+# with read_file.
+PERSIST_THRESHOLD = 4_000
+PREVIEW_ITEMS = 10
+PREVIEW_CHARS = 2_000
 
 
 def write_tool_output(tool: str, suffix: str, content: str) -> str:
@@ -75,15 +78,23 @@ def _jsonl(items: Sequence[Any]) -> str:
     return "\n".join(json.dumps(item, ensure_ascii=False) for item in items)
 
 
-def preview_items(items: Sequence[Any]) -> tuple[list[Any], bool]:
-    """Return a bounded preview of *items* and whether it was shortened."""
+def preview_items(
+    items: Sequence[Any],
+    *,
+    max_chars: int = PREVIEW_CHARS,
+    max_items: int = PREVIEW_ITEMS,
+) -> tuple[list[Any], bool]:
+    """Return a bounded preview of *items* and whether it was shortened.
+
+    The preview never exceeds *max_chars*: an item that alone is larger
+    than the budget is not included (the preview may stay empty and the
+    caller points at the persisted file instead).
+    """
     preview: list[Any] = []
     used_chars = 0
     for item in items:
         size = len(json.dumps(item, ensure_ascii=False))
-        if preview and (
-            len(preview) >= PREVIEW_ITEMS or used_chars + size > PREVIEW_CHARS
-        ):
+        if len(preview) >= max_items or used_chars + size > max_chars:
             break
         preview.append(item)
         used_chars += size
@@ -91,19 +102,28 @@ def preview_items(items: Sequence[Any]) -> tuple[list[Any], bool]:
 
 
 def persist_items(
-    tool: str, suffix: str, items: Sequence[Any]
+    tool: str,
+    suffix: str,
+    items: Sequence[Any],
+    *,
+    preview_chars: int = PREVIEW_CHARS,
+    preview_max_items: int = PREVIEW_ITEMS,
 ) -> tuple[list[Any], str | None, bool]:
     """Persist large item lists and return ``(preview, path, shortened)``.
 
     The full list is written as JSON Lines (one item per line), so the
     agent can navigate it with ``read_file(offset=..., length=...)``.
     Lists at or below ``PERSIST_THRESHOLD`` are returned unchanged.
+    Callers whose items are individually meaningful (e.g. knowledge
+    chunks) can raise the preview budget to show a couple of items inline.
     """
     content = _jsonl(items)
     if len(content) <= PERSIST_THRESHOLD:
         return list(items), None, False
     path = write_tool_output(tool, suffix, content)
-    preview, shortened = preview_items(items)
+    preview, shortened = preview_items(
+        items, max_chars=preview_chars, max_items=preview_max_items
+    )
     return preview, path, shortened
 
 

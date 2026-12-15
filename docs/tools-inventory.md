@@ -6,21 +6,27 @@ A comprehensive guide to all tools available in the `src/aria/tools` package. Ea
 
 ## Output Size and Persistence
 
-Tools never drop data to fit the model's context. Small results are returned
-inline. When a result set exceeds the inline threshold (~16 KB), the complete
-output is written to disk and the response carries:
+Tools never drop data to fit the model's context, and no single tool result
+returns tens of thousands of characters inline (a local 4B model may have a
+small window). Small results are returned inline; when a result set exceeds
+~4 KB, the complete output is written to disk and the response carries:
 
 - `results_file`/`tree_file`/`content_file`/`stdout_file` — path to the full output.
-- a bounded preview in the normal result field (`matches`, `findings`, `tree`, `entries`, …).
+- a bounded preview in the normal result field (`matches`, `findings`, `tree`, `entries`, …):
+  at most 2 KB / 10 items by default; knowledge, memory, and academic search
+  allow a 4 KB preview so 2–3 items are visible inline.
 - `preview_count`/`preview_truncated` (or `truncated` when the caller's own
   `max_results` limit stopped the search).
 - a `hint` telling the agent to continue with
   `read_file(offset=..., length=...)`.
 
 Large search results are persisted as JSON Lines (one item per line) so
-`read_file` can navigate them line by line. `read_file` itself is chunked and
-returns `has_more`, `next_offset`, and `chars_returned`; the file on disk is
-the complete artifact.
+`read_file` can navigate them line by line. `read_file` is chunked to at most
+8,000 characters per call (lines longer than 2,000 chars are truncated with a
+notice) and returns `has_more`, `next_offset`, and `chars_returned`; the file
+on disk is the complete artifact. As a last-resort backstop, the workflow
+persists any other tool output above 8,000 characters to a file with a short
+head/tail preview.
 
 ## Docstring Convention
 
@@ -288,10 +294,13 @@ Read file contents with optional chunking.
 | `length` | `int` | `0` | Lines to read (0 = all) |
 | `max_lines` | `int` | `200` | Max lines per read (capped at 200) |
 
-- `offset=0, length=0`: Full file (subject to `max_lines`)
+- `offset=0, length=0`: Full file (subject to `max_lines` and the 8,000-char
+  chunk budget)
 - Otherwise: Chunked read with `has_more`, `next_offset`
+- Lines longer than 2,000 chars are truncated with a notice
 
-**Returns:** JSON with `file_name`, `content`, `lines[]`, `total_lines`, `mode`.
+**Returns:** JSON with `file_name`, `lines[]`, `offset`, `lines_returned`,
+`chars_returned`, `total_lines`, `has_more`, `next_offset`, `mode`, `hint`.
 
 ### `search_files(reason, pattern="", mode="name", file_pattern="**/*", recursive=True, max_results=500, max_depth=3, context_lines=2, path=".")`
 
@@ -304,6 +313,12 @@ The full result set is never truncated. Large result sets are written to
 bounded `matches`/`tree` preview plus `preview_truncated` and a navigation
 hint. `truncated: true` means the caller's `max_results` limit stopped the
 search; raise it for a complete list.
+
+- `mode="content"` match snippets are a ~600-char window around the hit
+  (ellipses when cut) with context lines capped at 200 chars, so one
+  minified/generated line cannot blow the response.
+- `mode="tree"` previews are bounded by depth, children per directory, and a
+  2,500-char size budget.
 
 **Returns:** JSON with `matches[]`, `count`, or `tree`, plus totals, preview
 metadata, and the persisted file path when one was written.
@@ -501,8 +516,9 @@ The agent reports the job's name and ends its turn instead of polling. The TUI s
 
 > `action` is injected automatically by the `ax` dispatcher (do not pass it in `args`).
 >
-> `logs` returns bounded tails plus the full `stdout_file`/`stderr_file` paths;
-> read those with `read_file(offset=..., length=...)` for the complete log.
+> `logs` returns the last 2 KB of each stream plus the full
+> `stdout_file`/`stderr_file` paths; read those with
+> `read_file(offset=..., length=...)` for the complete log.
 
 **Security:** Blocklist includes `shutdown`, `reboot`, `halt`, `poweroff`, `mkfs`, `dd`, `shred`, `wipe` (matched by command name).
 
@@ -535,7 +551,7 @@ Searches the web using Tavily when `TAVILY_API_KEY` is set, falling back to webs
 | `query` | `str` | -- | Search query |
 | `max_results` | `int` | `20` | Max results (capped at 20) |
 
-**Returns:** `findings[]` with `url`, `title`, `content`, and `engine` per result. Large result sets add `results_file` (JSONL) and a preview count; read the file for the rest. Returns URLs, not page content -- use `visit_url` or `download` to fetch full pages.
+**Returns:** `findings[]` with `url`, `title`, `content` (a ~320-char snippet), and `engine` per result. Large result sets add `results_file` (JSONL) and a preview count; read the file for the rest. Returns URLs, not page content -- use `visit_url` or `download` to fetch full pages. A failed provider is skipped for a cooldown (60 s) and identical successful queries are cached (300 s).
 
 ### `download(reason, url, output="auto", custom_headers?, max_size?, convert_to_markdown=False)`
 

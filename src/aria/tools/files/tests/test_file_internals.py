@@ -662,7 +662,19 @@ class TestSearchParameters:
         assert max_depth == 0
         assert context_lines == 0
 
-    def test_match_line_preserves_long_lines(self):
-        hit = _match_line(["a" * 5000], re.compile("a"), 0, 0)
+    def test_match_line_bounds_long_lines(self):
+        """A minified/huge line must be a short window around the hit."""
+        line = "a" * 5000
+        hit = _match_line([line], re.compile("a"), 0, 0)
         assert hit is not None
-        assert len(hit["line_content"]) == 5000
+        assert len(hit["line_content"]) < 1000
+
+    def test_match_line_window_centers_on_hit(self):
+        """The snippet shows the match itself with ellipses on both sides."""
+        line = "x" * 2000 + "NEEDLE" + "y" * 2000
+        hit = _match_line([line], re.compile("NEEDLE"), 0, 0)
+        assert hit is not None
+        assert "NEEDLE" in hit["line_content"]
+        assert hit["line_content"].startswith("…")
+        assert hit["line_content"].endswith("…")
+        assert len(hit["line_content"]) < 1000

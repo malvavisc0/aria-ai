@@ -6,6 +6,7 @@ pure function, and :class:`StatefulAgentWorkflow` which wires them into
 the LlamaIndex :class:`AgentWorkflow` run-loop.
 """
 
+import asyncio
 import json
 import os
 from typing import Any, cast
@@ -142,29 +143,6 @@ class StatefulAgentWorkflow(AgentWorkflow):
         await ctx.store.set("state", reduced_state)
         return reduced_state
 
-    @staticmethod
-    def _approx_tokens(messages: list[ChatMessage]) -> int:
-        """Estimate token count from a chat-message list.
-
-        Counts characters across each message's ``blocks`` (the typed field)
-        rather than the ``content`` property, which only joins ``TextBlock``
-        text and ignores images, tool-call blocks, etc. Falls back to
-        ``str()`` only for non-text block shapes.
-        """
-
-        def block_chars(block: Any) -> int:
-            if block is None:
-                return 0
-            text = getattr(block, "text", None)
-            if isinstance(text, str):
-                return len(text)
-            return len(str(block))
-
-        total = 0
-        for m in messages:
-            total += sum(block_chars(b) for b in m.blocks)
-        return total // 4
-
     async def _take_steering(self) -> list[ChatMessage]:
         """Drain the steering inbox into user messages (non-blocking)."""
         inbox = current_inbox()
@@ -224,8 +202,37 @@ class StatefulAgentWorkflow(AgentWorkflow):
             ChatMessage(role=MessageRole.SYSTEM, content=line),
         ]
 
+    @staticmethod
+    def _approx_tokens(messages: list[ChatMessage]) -> int:
+        """Estimate token count from a chat-message list.
+
+        Counts characters across each message's ``blocks`` (the typed field)
+        rather than the ``content`` property, which only joins ``TextBlock``
+        text and ignores images, tool-call blocks, etc. Falls back to
+        ``str()`` only for non-text block shapes.
+        """
+
+        def block_chars(block: Any) -> int:
+            if block is None:
+                return 0
+            text = getattr(block, "text", None)
+            if isinstance(text, str):
+                return len(text)
+            return len(str(block))
+
+        total = 0
+        for m in messages:
+            total += sum(block_chars(b) for b in m.blocks)
+        return total // 4
+
+    def _scratchpad_key(self, agent_name: str) -> str:
+        """Return the scratchpad store key for *agent_name*."""
+        agents = getattr(self, "agents", None) or {}
+        agent = agents.get(agent_name)
+        return getattr(agent, "scratchpad_key", "scratchpad")
+
     async def _inject_pressure_warning(
-        self, ctx: Any, messages: list[ChatMessage]
+        self, ctx: Any, ev: AgentSetup
     ) -> list[ChatMessage]:
         """Inject a context-pressure warning when scratchpad usage is high.
 
@@ -235,11 +242,16 @@ class StatefulAgentWorkflow(AgentWorkflow):
         The warning is only added after at least one tool result in this
         turn: before the first step the agent has nothing to consolidate.
 
+        The model's actual input is ``ev.input`` **plus** the turn's
+        scratchpad (tool calls and their results), so both are counted;
+        measuring only the history missed the output that grows during a
+        turn and would never warn a small local model before overflow.
+
         Returns a new list (never mutates the input) so retries use clean
         messages.
         """
         if not await ctx.store.get("has_tool_result", default=False):
-            return messages
+            return ev.input
         try:
             # Lazy: importing aria.core.state here would complete an
             # aria.llm ↔ aria.core import cycle.
@@ -251,9 +263,12 @@ class StatefulAgentWorkflow(AgentWorkflow):
                 "Could not resolve the served context window; "
                 "skipping the scratchpad pressure warning"
             )
-            return messages
+            return ev.input
 
-        approx_tokens = self._approx_tokens(messages)
+        scratchpad = list(
+            await ctx.store.get(self._scratchpad_key(ev.current_agent_name), default=[])
+        )
+        approx_tokens = self._approx_tokens(ev.input) + self._approx_tokens(scratchpad)
         usage_ratio = approx_tokens / context_size if context_size else 0
 
         if usage_ratio >= SCRATCHPAD_PRESSURE_THRESHOLD:
@@ -265,10 +280,10 @@ class StatefulAgentWorkflow(AgentWorkflow):
             logger.warning(f"Scratchpad pressure {usage_ratio:.0%} — injecting warning")
             # Return a copy with the warning appended (no mutation).
             return [
-                *messages,
+                *ev.input,
                 ChatMessage(role=MessageRole.SYSTEM, content=warning),
             ]
-        return messages
+        return ev.input
 
     @staticmethod
     def _is_empty_output(output: AgentOutput) -> bool:
@@ -316,7 +331,7 @@ class StatefulAgentWorkflow(AgentWorkflow):
         See class docstring for behavior.
         """
         ev.input = await self._inject_state_block(ctx, ev.input)
-        ev.input = await self._inject_pressure_warning(ctx, ev.input)
+        ev.input = await self._inject_pressure_warning(ctx, ev)
         await self._drain_steering_into_scratchpad(ctx, ev)
 
         msg_count = len(ev.input)
@@ -444,7 +459,7 @@ class StatefulAgentWorkflow(AgentWorkflow):
                 return_direct=False,
             )
 
-        result = self._normalize_tool_result(ev, result)
+        result = await self._normalize_tool_result(ev, result)
         original = str(
             result.tool_output.raw_output or result.tool_output.content or ""
         )
@@ -457,13 +472,21 @@ class StatefulAgentWorkflow(AgentWorkflow):
         return result
 
     @staticmethod
-    def _normalize_tool_result(ev: ToolCall, result: ToolCallResult) -> ToolCallResult:
-        """Keep tool results small and flag envelope errors consistently."""
+    async def _normalize_tool_result(
+        ev: ToolCall, result: ToolCallResult
+    ) -> ToolCallResult:
+        """Keep tool results small and flag envelope errors consistently.
+
+        Oversized outputs are persisted to a file, so the write runs in a
+        worker thread and never blocks the event loop.
+        """
         content = str(result.tool_output.content or "")
         original_content = content
         if bool(result.tool_output.is_error) and not output_is_error(content):
             content = compact_argument_error(content)
-        inline, persisted_path = shrink_tool_output(content, ev.tool_name)
+        inline, persisted_path = await asyncio.to_thread(
+            shrink_tool_output, content, ev.tool_name
+        )
         is_envelope_error = output_is_error(content)
         if inline != original_content or is_envelope_error:
             result.tool_output = ToolOutput(

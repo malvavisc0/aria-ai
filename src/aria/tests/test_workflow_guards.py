@@ -12,21 +12,27 @@ from llama_index.core.agent.workflow import (
     AgentSetup,
     AgentWorkflow,
     ToolCall,
+    ToolCallResult,
 )
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 from llama_index.core.tools.types import ToolOutput
 
 from aria.core.steering import (
     SteeringInbox,
+    register_active_inbox,
     reset_current_inbox,
     set_current_inbox,
+    steer_turn,
+    unregister_active_inbox,
 )
 from aria.llm import StatefulAgentWorkflow
 from aria.llm._guards import (
     MAX_IDENTICAL_TOOL_CALLS,
+    call_signature,
     error_is_recoverable,
     output_is_error,
 )
+from aria.tools import _output
 
 
 class _FakeStore:
@@ -129,8 +135,6 @@ class TestGuardToolCall:
         workflow = _make_workflow()
         counts: dict[str, int] = {}
         ev = _tool_call()
-        from aria.llm._guards import call_signature
-
         blocked = {call_signature(ev.tool_name, ev.tool_kwargs)}
         guard = workflow._guard_tool_call(counts, blocked, ev)
         assert guard is not None
@@ -140,33 +144,37 @@ class TestGuardToolCall:
 
 
 class TestNormalizeToolResult:
-    def test_oversized_output_is_persisted_and_previewed(
+    async def test_oversized_output_is_persisted_and_previewed(
         self, tmp_path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from aria.tools import _output
-
         monkeypatch.setattr(
             _output, "write_tool_output", lambda *_a, **_k: str(tmp_path / "out.txt")
         )
         workflow = _make_workflow()
         ev = _tool_call()
         result = _result_for(ev, "x" * 50_000)
-        normalized = workflow._normalize_tool_result(ev, result)
+        normalized = await workflow._normalize_tool_result(ev, result)
         content = str(normalized.tool_output.content)
         assert "Tool output truncated" in content
         assert len(content) < 5_000
 
-    def test_envelope_error_sets_is_error_flag(self) -> None:
+    async def test_self_budgeted_read_tool_output_is_not_shrunk(self) -> None:
+        """read_file chunks are sized for the model; shrinking hides the page."""
+        workflow = _make_workflow()
+        ev = _tool_call(name="read_file")
+        body = "x" * 60_000
+        normalized = await workflow._normalize_tool_result(ev, _result_for(ev, body))
+        assert str(normalized.tool_output.content) == body
+
+    async def test_envelope_error_sets_is_error_flag(self) -> None:
         workflow = _make_workflow()
         ev = _tool_call()
         result = _result_for(ev, _error_content())
-        normalized = workflow._normalize_tool_result(ev, result)
+        normalized = await workflow._normalize_tool_result(ev, result)
         assert normalized.tool_output.is_error is True
 
 
-def _result_for(ev: ToolCall, content: str):
-    from llama_index.core.agent.workflow import ToolCallResult
-
+def _result_for(ev: ToolCall, content: str) -> ToolCallResult:
     return ToolCallResult(
         tool_name=ev.tool_name,
         tool_kwargs=ev.tool_kwargs,
@@ -189,7 +197,6 @@ class TestSteering:
         )
         return workflow
 
-    @pytest.mark.asyncio
     async def test_steering_lands_in_scratchpad_after_tool_results(self) -> None:
         workflow = self._make_workflow_with_agent()
         inbox = SteeringInbox()
@@ -217,7 +224,6 @@ class TestSteering:
         assert scratchpad[-1].role == MessageRole.USER
         assert inbox.drained == ["change course"]
 
-    @pytest.mark.asyncio
     async def test_running_agent_step_drains_steering_before_the_llm_call(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -248,7 +254,6 @@ class TestSteering:
 
         assert [m.content for m in seen_scratchpad[0]] == ["stop and explain"]
 
-    @pytest.mark.asyncio
     async def test_steer_after_final_answer_triggers_another_step(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -289,7 +294,6 @@ class TestSteering:
         assert [m.content for m in seen_scratchpads[1]] == ["change the answer"]
         assert inbox.closed is True
 
-    @pytest.mark.asyncio
     async def test_final_answer_closes_steering_inbox(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -317,12 +321,6 @@ class TestSteering:
         assert inbox.closed is True
 
     def test_steer_turn_rejects_closed_inbox(self) -> None:
-        from aria.core.steering import (
-            register_active_inbox,
-            steer_turn,
-            unregister_active_inbox,
-        )
-
         inbox = SteeringInbox()
         register_active_inbox("t-closed", inbox)
         try:
@@ -335,7 +333,6 @@ class TestSteering:
 
 
 class TestCallToolGuards:
-    @pytest.mark.asyncio
     async def test_repeated_call_returns_feedback_without_running_the_tool(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -357,7 +354,6 @@ class TestCallToolGuards:
         assert runs == MAX_IDENTICAL_TOOL_CALLS
         assert ctx.events  # blocked attempt is streamed to the frontend
 
-    @pytest.mark.asyncio
     async def test_non_recoverable_error_blocks_the_identical_retry(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -375,3 +371,64 @@ class TestCallToolGuards:
         assert json.loads(blocked.tool_output.content)["data"]["error"]["code"] == (
             "non_recoverable_repeat"
         )
+
+
+class TestPressureWarning:
+    async def test_pressure_warning_counts_tool_scratchpad_tokens(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Large tool outputs in the scratchpad must trigger the warning."""
+        workflow = _make_workflow()
+        ctx = _FakeCtx(
+            _FakeStore(
+                {
+                    "has_tool_result": True,
+                    # ~30k tokens of tool output (120k chars / 4).
+                    "scratchpad": [
+                        ChatMessage(role=MessageRole.TOOL, content="x" * 120_000)
+                    ],
+                }
+            )
+        )
+
+        class _State:
+            def served_context_window(self) -> int:
+                return 32_000
+
+        monkeypatch.setattr("aria.core.state.get_state", lambda: _State())
+        ev = AgentSetup(
+            input=[ChatMessage(role=MessageRole.USER, content="hi")],
+            current_agent_name="Aria",
+        )
+        messages = await workflow._inject_pressure_warning(ctx, ev)
+
+        assert any(
+            "Context is" in (m.content or "") and "full" in (m.content or "")
+            for m in messages
+        )
+
+    async def test_no_pressure_warning_when_scratchpad_is_small(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        workflow = _make_workflow()
+        ctx = _FakeCtx(
+            _FakeStore(
+                {
+                    "has_tool_result": True,
+                    "scratchpad": [ChatMessage(role=MessageRole.TOOL, content="ok")],
+                }
+            )
+        )
+
+        class _State:
+            def served_context_window(self) -> int:
+                return 32_000
+
+        monkeypatch.setattr("aria.core.state.get_state", lambda: _State())
+        ev = AgentSetup(
+            input=[ChatMessage(role=MessageRole.USER, content="hi")],
+            current_agent_name="Aria",
+        )
+        messages = await workflow._inject_pressure_warning(ctx, ev)
+
+        assert not any("Context is" in (m.content or "") for m in messages)

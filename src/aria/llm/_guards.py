@@ -3,15 +3,18 @@
 Both :class:`aria.llm._state.StatefulAgentWorkflow` (which sees every tool
 call before it runs) and :mod:`aria.core.streaming` (which sees every
 streamed tool event) need to fingerprint calls, recognise structured error
-envelopes, and shrink oversized outputs. Keeping those pure functions in
-one leaf module avoids an ``aria.core`` <-> ``aria.llm`` import cycle.
+envelopes, and shrink oversized outputs. Keeping these helpers in one leaf
+module avoids an ``aria.core`` <-> ``aria.llm`` import cycle.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from typing import Any
+
+from loguru import logger
 
 # The model can get stuck retrying failing tools (for example fetching URLs
 # that do not resolve). These caps are enforced in code, so termination does
@@ -19,13 +22,23 @@ from typing import Any
 MAX_IDENTICAL_TOOL_CALLS = 3
 MAX_CONSECUTIVE_TOOL_FAILURES = 5
 
-# Outputs above this many characters are persisted to a file and replaced by
-# a head/tail preview in the model-visible result.
-MAX_INLINE_TOOL_OUTPUT = 12_000
+# Backstop for output from tools that do not bound their own response
+# (e.g. a multi-command shell batch). Every tool's own inline budget is a
+# few thousand chars (persist_items persists above 4k, read_file chunks at
+# 8k, process logs return 2x2k tails); anything above this is persisted to a
+# file and replaced by a short preview.
+MAX_INLINE_TOOL_OUTPUT = 8_000
 PREVIEW_CHARS = 600
 
+# Tools that already return deliberately chunked, budgeted content (read_file
+# caps a chunk at 8k chars and tells the model how to page; search_files
+# persists oversized previews itself). Shrinking their output would replace
+# the requested chunk with a tiny preview and make the agent reread the same
+# lines forever.
+SELF_BUDGETED_TOOLS = frozenset({"read_file", "search_files"})
 
-def call_signature(tool_name: str | None, tool_kwargs: dict | None) -> str:
+
+def call_signature(tool_name: str | None, tool_kwargs: Mapping[str, Any] | None) -> str:
     """Stable fingerprint of a tool call's name and arguments.
 
     ``reason`` is free-form narration the model may rephrase between
@@ -42,10 +55,10 @@ def call_signature(tool_name: str | None, tool_kwargs: dict | None) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def parse_envelope(output: str | dict[str, Any]) -> dict[str, Any] | None:
+def parse_envelope(output: str | Mapping[str, Any]) -> dict[str, Any] | None:
     """Best-effort JSON decoding of a tool output into its envelope dict."""
-    if isinstance(output, dict):
-        return output
+    if isinstance(output, Mapping):
+        return dict(output)
     if not isinstance(output, str):
         return None
     try:
@@ -55,7 +68,7 @@ def parse_envelope(output: str | dict[str, Any]) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def output_is_error(output: str | dict[str, Any]) -> bool:
+def output_is_error(output: str | Mapping[str, Any]) -> bool:
     """Detect a structured error envelope returned as a normal tool result.
 
     Most Aria tools signal expected failures by returning
@@ -72,7 +85,7 @@ def output_is_error(output: str | dict[str, Any]) -> bool:
     return isinstance(envelope.get("error"), dict)
 
 
-def error_is_recoverable(output: str | dict[str, Any]) -> bool:
+def error_is_recoverable(output: str | Mapping[str, Any]) -> bool:
     """Whether a tool-error envelope tells the caller retrying can help.
 
     Unknown shapes default to recoverable so a formatting change can never
@@ -124,9 +137,11 @@ def shrink_tool_output(output: str, tool_name: str) -> tuple[str, str | None]:
     Tool results the model reads every turn must stay small; the full text
     is written through :mod:`aria.tools._output` so the agent can page it
     with ``read_file`` instead of blowing the context window. Returns the
-    input unchanged with ``None`` when it fits inline.
+    input unchanged with ``None`` when it fits inline or when the tool is in
+    :data:`SELF_BUDGETED_TOOLS` and already returns chunks sized for the
+    model.
     """
-    if len(output) <= MAX_INLINE_TOOL_OUTPUT:
+    if tool_name in SELF_BUDGETED_TOOLS or len(output) <= MAX_INLINE_TOOL_OUTPUT:
         return output, None
     try:
         # Lazy: aria.tools imports aria.llm, so a top-level import here
@@ -134,7 +149,11 @@ def shrink_tool_output(output: str, tool_name: str) -> tuple[str, str | None]:
         from aria.tools._output import write_tool_output
 
         path = write_tool_output(tool_name or "tool", "result", output)
-    except Exception:
+    except OSError:
+        logger.warning(
+            f"Could not persist oversized {tool_name or 'tool'} output; "
+            "returning preview only"
+        )
         return _preview(output), None
     envelope_note = (
         f"[Tool output truncated: {len(output)} chars. Full output saved to "

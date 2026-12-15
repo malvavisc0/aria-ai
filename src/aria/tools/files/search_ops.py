@@ -69,6 +69,32 @@ def _search_names(
     return matches[:max_results], truncated
 
 
+# A single match snippet is a window around the hit, not the whole line:
+# one minified/generated line can be hundreds of kilobytes.
+_MATCH_WINDOW_CHARS = 300
+_CONTEXT_SNIPPET_CHARS = 200
+
+
+def _window_snippet(line: str, match: re.Match[str]) -> str:
+    """Return a bounded window of *line* around *match* with ellipses."""
+    start = max(0, match.start() - _MATCH_WINDOW_CHARS)
+    end = min(len(line), match.end() + _MATCH_WINDOW_CHARS)
+    snippet = line[start:end]
+    if start > 0:
+        snippet = "…" + snippet
+    if end < len(line):
+        snippet = snippet + "…"
+    return snippet
+
+
+def _context_snippet(line: str) -> str:
+    """Return a bounded context line."""
+    text = line.rstrip("\n\r")
+    if len(text) > _CONTEXT_SNIPPET_CHARS:
+        return text[:_CONTEXT_SNIPPET_CHARS] + "…[truncated]"
+    return text
+
+
 def _match_line(
     lines: list[str],
     regex: re.Pattern[str],
@@ -76,7 +102,9 @@ def _match_line(
     context_lines: int,
 ) -> dict[str, Any] | None:
     """Return a match dict for ``line_num`` if ``regex`` hits, else None."""
-    if not regex.search(lines[line_num]):
+    line = lines[line_num]
+    match = regex.search(line)
+    if match is None:
         return None
     start = max(0, line_num - context_lines)
     end = min(len(lines), line_num + context_lines + 1)
@@ -84,9 +112,9 @@ def _match_line(
         # 1-indexed like grep output for reading; edit_file is 0-indexed.
         "line_number": line_num + 1,
         "edit_offset": line_num,
-        "line_content": lines[line_num].rstrip("\n\r"),
-        "context_before": [lines[i].rstrip("\n\r") for i in range(start, line_num)],
-        "context_after": [lines[i].rstrip("\n\r") for i in range(line_num + 1, end)],
+        "line_content": _window_snippet(line.rstrip("\n\r"), match),
+        "context_before": [_context_snippet(lines[i]) for i in range(start, line_num)],
+        "context_after": [_context_snippet(lines[i]) for i in range(line_num + 1, end)],
     }
 
 

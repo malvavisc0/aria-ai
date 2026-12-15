@@ -17,7 +17,7 @@ from aria.tools.shell.constants import BLOCKED_COMMANDS
 from aria.tools.shell.validation import _candidate_command_names
 
 # Maximum bytes to return from log files (last N bytes to keep response small)
-_MAX_LOG_BYTES = 10_000
+_MAX_LOG_BYTES = 2_000
 
 # Configurable concurrency limit (default: 10)
 _MAX_PROCESSES = int(os.environ.get("ARIA_MAX_PROCESSES", "10"))
