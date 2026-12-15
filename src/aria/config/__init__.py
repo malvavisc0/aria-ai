@@ -81,6 +81,7 @@ def reload_env() -> None:
         api.KnowledgeHub,
         api.Research,
         api.Memory,
+        api.Search,
         api.Browser,
     ):
         namespace: dict = {}

@@ -283,6 +283,27 @@ class Memory:
     )
 
 
+class Search:
+    """Configuration for web search providers.
+
+    When a Tavily API key is set, ``web_search`` uses Tavily first and
+    falls back to webserp. Without a key it uses webserp (metasearch CLI)
+    only. Web search therefore does not depend on scraping when a key is
+    configured.
+
+    Stability controls: a provider that failed is skipped for
+    ``cooldown_seconds`` so repeated agent retries fail fast instead of
+    hanging on a blocked provider; identical successful queries are served
+    from an in-memory cache for ``cache_ttl_seconds``.
+    """
+
+    tavily_api_key: str = get_optional_env("TAVILY_API_KEY", "").strip()
+    cooldown_seconds: int = int(get_optional_env("ARIA_SEARCH_COOLDOWN_SECONDS", "60"))
+    cache_ttl_seconds: int = int(
+        get_optional_env("ARIA_SEARCH_CACHE_TTL_SECONDS", "300")
+    )
+
+
 class Browser:
     """Configuration for the headless browser binary (optional).
 
@@ -335,7 +356,7 @@ def _extract_class_bodies() -> dict[str, str]:
 
     source = inspect.getsource(inspect.getmodule(Vllm) or __import__(__name__))
     bodies: dict[str, str] = {}
-    for name in ("Vllm", "KnowledgeHub", "Research", "Memory", "Browser"):
+    for name in ("Vllm", "KnowledgeHub", "Research", "Memory", "Search", "Browser"):
         marker = f"class {name}:"
         start = source.index(marker) + len(marker)
         rest = source[start:]

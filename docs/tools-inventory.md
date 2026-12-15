@@ -527,7 +527,7 @@ process("Stopping", action="stop", name="devserver")
 
 ### `web_search(reason, query, max_results=20)`
 
-Searches the web using webserp — a metasearch CLI that queries Google, DuckDuckGo, Brave, Yahoo, Mojeek, Startpage, and Presearch in parallel with browser impersonation. No API keys required.
+Searches the web using Tavily when `TAVILY_API_KEY` is set, falling back to webserp — a metasearch CLI that queries Google, DuckDuckGo, Brave, Yahoo, Mojeek, Startpage, and Presearch in parallel with browser impersonation. No API keys required for the webserp path, though scraping engines can be rate-limited or served anti-bot challenge pages.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|

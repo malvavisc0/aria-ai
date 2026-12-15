@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from llama_index.core.tools import BaseTool
 
-from aria.config.api import Browser, KnowledgeHub, Vllm
+from aria.config.api import Browser, KnowledgeHub, Search, Vllm
 from aria.config.folders import Bin
 from aria.config.pdf import Pdf
 from aria.core.jobs import list_jobs
@@ -82,16 +82,25 @@ def _research_tools(has_dispatcher: bool) -> list[Capability]:
     else:
         pdf = (Status.UNAVAILABLE, "ARIA_PDF_BACKEND isn't supported.")
 
-    return [
-        Capability(
+    if Search.tavily_api_key:
+        web_search = Capability(
+            "Web search",
+            Status.AVAILABLE,
+            "Tavily API key configured; webserp is the fallback.",
+        )
+    elif shutil.which("webserp"):
+        web_search = Capability(
             "Web search",
             Status.AVAILABLE,
             "webserp is on PATH for search and citations.",
         )
-        if shutil.which("webserp")
-        else Capability(
+    else:
+        web_search = Capability(
             "Web search", Status.UNAVAILABLE, "webserp wasn't found on PATH."
-        ),
+        )
+
+    return [
+        web_search,
         Capability("Browser", Status.LOADED, "Browser is loaded for rendered pages.")
         if browser is not None and browser.is_running
         else Capability(
