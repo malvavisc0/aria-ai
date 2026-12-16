@@ -176,18 +176,21 @@ class StatefulAgentWorkflow(AgentWorkflow):
         scratchpad = list(await ctx.store.get(scratchpad_key, default=[]))
         await ctx.store.set(scratchpad_key, [*scratchpad, *messages])
 
-    async def _inject_state_block(
-        self, ctx: Any, messages: list[ChatMessage]
-    ) -> list[ChatMessage]:
-        """Append a one-line progress/plan state after tool activity.
+    async def _state_block(self, ctx: Any) -> ChatMessage | None:
+        """Return a one-line progress/plan state message after tool activity.
 
         The model sees what it has already done (counts) and the latest
         failure in a compact system message, so it can keep its own plan
         straight without a long prompt or a full replay of outputs.
+
+        The caller appends the message to the *scratchpad* (after the tool
+        results), never to the step input: the step input is followed by the
+        scratchpad in the model prompt, so a changing block placed there
+        would invalidate the prefix cache for every tool result on each step.
         """
         state = await ctx.store.get("state", default=None)
         if not state or not state.get("tool_calls"):
-            return messages
+            return None
         calls = int(state.get("tool_calls", 0))
         failures = int(state.get("tool_failures", 0))
         last_error = state.get("last_error")
@@ -197,10 +200,7 @@ class StatefulAgentWorkflow(AgentWorkflow):
             if len(short) > 200:
                 short = short[:200] + "…"
             line += f" Last error: {short}"
-        return [
-            *messages,
-            ChatMessage(role=MessageRole.SYSTEM, content=line),
-        ]
+        return ChatMessage(role=MessageRole.SYSTEM, content=line)
 
     @staticmethod
     def _approx_tokens(messages: list[ChatMessage]) -> int:
@@ -231,10 +231,10 @@ class StatefulAgentWorkflow(AgentWorkflow):
         agent = agents.get(agent_name)
         return getattr(agent, "scratchpad_key", "scratchpad")
 
-    async def _inject_pressure_warning(
-        self, ctx: Any, ev: AgentSetup
-    ) -> list[ChatMessage]:
-        """Inject a context-pressure warning when scratchpad usage is high.
+    async def _pressure_warning(
+        self, ctx: Any, ev: AgentSetup, scratchpad: list[ChatMessage]
+    ) -> ChatMessage | None:
+        """Return a context-pressure warning when scratchpad usage is high.
 
         When the cumulative tool output within a single turn approaches the
         context limit, the agent is told to consolidate and finish.  This
@@ -247,11 +247,11 @@ class StatefulAgentWorkflow(AgentWorkflow):
         measuring only the history missed the output that grows during a
         turn and would never warn a small local model before overflow.
 
-        Returns a new list (never mutates the input) so retries use clean
-        messages.
+        Like the state block, the caller appends it to the end of the
+        scratchpad so the prompt prefix stays stable for prefix-cache reuse.
         """
         if not await ctx.store.get("has_tool_result", default=False):
-            return ev.input
+            return None
         try:
             # Lazy: importing aria.core.state here would complete an
             # aria.llm ↔ aria.core import cycle.
@@ -263,11 +263,8 @@ class StatefulAgentWorkflow(AgentWorkflow):
                 "Could not resolve the served context window; "
                 "skipping the scratchpad pressure warning"
             )
-            return ev.input
+            return None
 
-        scratchpad = list(
-            await ctx.store.get(self._scratchpad_key(ev.current_agent_name), default=[])
-        )
         approx_tokens = self._approx_tokens(ev.input) + self._approx_tokens(scratchpad)
         usage_ratio = approx_tokens / context_size if context_size else 0
 
@@ -278,12 +275,8 @@ class StatefulAgentWorkflow(AgentWorkflow):
                 f"Consolidate findings and produce a final answer now."
             )
             logger.warning(f"Scratchpad pressure {usage_ratio:.0%} — injecting warning")
-            # Return a copy with the warning appended (no mutation).
-            return [
-                *ev.input,
-                ChatMessage(role=MessageRole.SYSTEM, content=warning),
-            ]
-        return ev.input
+            return ChatMessage(role=MessageRole.SYSTEM, content=warning)
+        return None
 
     @staticmethod
     def _is_empty_output(output: AgentOutput) -> bool:
@@ -330,9 +323,25 @@ class StatefulAgentWorkflow(AgentWorkflow):
 
         See class docstring for behavior.
         """
-        ev.input = await self._inject_state_block(ctx, ev.input)
-        ev.input = await self._inject_pressure_warning(ctx, ev)
         await self._drain_steering_into_scratchpad(ctx, ev)
+        # Progress and pressure hints go after the scratchpad's tool results
+        # (not into ev.input, which precedes the scratchpad in the prompt):
+        # a changing block before the scratchpad would invalidate the prefix
+        # cache for every tool result on each step.
+        scratchpad = list(
+            await ctx.store.get(self._scratchpad_key(ev.current_agent_name), default=[])
+        )
+        hints: list[ChatMessage] = []
+        state_msg = await self._state_block(ctx)
+        if state_msg is not None:
+            hints.append(state_msg)
+        pressure_msg = await self._pressure_warning(ctx, ev, scratchpad)
+        if pressure_msg is not None:
+            hints.append(pressure_msg)
+        if hints:
+            await ctx.store.set(
+                self._scratchpad_key(ev.current_agent_name), [*scratchpad, *hints]
+            )
 
         msg_count = len(ev.input)
         approx_tokens = self._approx_tokens(ev.input)

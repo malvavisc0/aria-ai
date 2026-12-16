@@ -400,12 +400,12 @@ class TestPressureWarning:
             input=[ChatMessage(role=MessageRole.USER, content="hi")],
             current_agent_name="Aria",
         )
-        messages = await workflow._inject_pressure_warning(ctx, ev)
+        scratchpad = cast(list[ChatMessage], await ctx.store.get("scratchpad"))
+        warning = await workflow._pressure_warning(ctx, ev, scratchpad)
 
-        assert any(
-            "Context is" in (m.content or "") and "full" in (m.content or "")
-            for m in messages
-        )
+        assert warning is not None
+        assert "Context is" in (warning.content or "")
+        assert "full" in (warning.content or "")
 
     async def test_no_pressure_warning_when_scratchpad_is_small(
         self, monkeypatch: pytest.MonkeyPatch
@@ -429,6 +429,7 @@ class TestPressureWarning:
             input=[ChatMessage(role=MessageRole.USER, content="hi")],
             current_agent_name="Aria",
         )
-        messages = await workflow._inject_pressure_warning(ctx, ev)
+        scratchpad = cast(list[ChatMessage], await ctx.store.get("scratchpad"))
+        warning = await workflow._pressure_warning(ctx, ev, scratchpad)
 
-        assert not any("Context is" in (m.content or "") for m in messages)
+        assert warning is None

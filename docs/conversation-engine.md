@@ -44,6 +44,19 @@ registry). A concurrent `POST /v1/threads/{id}/messages` without
 `steer: true` returns `409 turn_in_progress`; `engine.run_turn` raises
 `TurnInProgressError` for any other caller.
 
+## Prompt-cache friendly prompt construction
+
+The model sees `[*step_input, *scratchpad]`. The step input (system prompt,
+history, memory) is stable within a turn and across turns, so a server with
+prefix caching reuses it. Progress hints (`[State]`) and the context-pressure
+warning therefore go to the end of the scratchpad, after the tool results:
+placing a changing block between the stable history and the scratchpad would
+invalidate the cached prefix for every tool result on each step (measured on
+vLLM: 0 cached tokens vs ~2-5k with the block at the end). Steered user
+messages are appended to the scratchpad for the same reason. Changing any
+part of the system prompt or tool schemas changes the shared prefix for all
+turns, so keep them deterministic.
+
 ## Tool guards
 
 Identical tool calls and repeats of a non-recoverable error are stopped at
