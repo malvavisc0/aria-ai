@@ -291,15 +291,11 @@ class StatefulAgentWorkflow(AgentWorkflow):
             " \u2014 just let me know how to proceed."
         )
 
-    async def _retry_after_tool_failure(
-        self, ctx: Any, ev: AgentSetup
-    ) -> AgentOutput | None:
+    async def _retry_step(self, ctx: Any, ev: AgentSetup) -> AgentOutput | None:
         try:
             output = await super().run_agent_step(ctx, ev)
         except Exception:
-            logger.opt(exception=True).warning(
-                "Agent step failed during tool-failure retry"
-            )
+            logger.opt(exception=True).warning("Agent step failed during retry")
             return None
         await self.reduce_state(ctx, output)
         return output
@@ -307,16 +303,38 @@ class StatefulAgentWorkflow(AgentWorkflow):
     async def _run_with_empty_response_fallback(
         self, ctx: Any, ev: AgentSetup, output: AgentOutput
     ) -> AgentOutput:
+        """Retry once when the model produced an empty final response.
+
+        Local thinking models occasionally end their reasoning without an
+        answer after using tools (empty content, no tool calls). A single
+        retry with a short system nudge recovers most of those turns; if
+        the turn also recorded a tool error and the retry is still empty,
+        the error text becomes the fallback answer.
+        """
         if not self._is_empty_output(output):
             return output
         state = await ctx.store.get("state", default=None)
         last_err = (state or {}).get("last_error")
-        if not last_err:
+        await self._append_to_scratchpad(
+            ctx,
+            ev,
+            [
+                ChatMessage(
+                    role=MessageRole.SYSTEM,
+                    content=(
+                        "Your previous response was empty. Use the tool results "
+                        "above to answer the user's request now, or ask the user "
+                        "a specific question if something is missing."
+                    ),
+                )
+            ],
+        )
+        retried = await self._retry_step(ctx, ev)
+        if retried is None:
             return output
-        retried = await self._retry_after_tool_failure(ctx, ev)
-        if retried is not None and self._is_empty_output(retried):
+        if self._is_empty_output(retried) and last_err:
             retried.response.content = self._synthesize_error_response(last_err)
-        return retried or output
+        return retried
 
     async def run_agent_step(self, ctx: Any, ev: AgentSetup) -> AgentOutput:
         """Run the parent agent step and synchronize custom state.

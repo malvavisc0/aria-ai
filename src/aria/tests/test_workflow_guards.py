@@ -433,3 +433,92 @@ class TestPressureWarning:
         warning = await workflow._pressure_warning(ctx, ev, scratchpad)
 
         assert warning is None
+
+
+class TestEmptyResponseFallback:
+    def _make_workflow_with_agent(self) -> StatefulAgentWorkflow:
+        workflow = _make_workflow()
+        workflow.agents = cast(
+            dict[str, Any], {"Aria": SimpleNamespace(scratchpad_key="scratchpad")}
+        )
+        return workflow
+
+    @staticmethod
+    def _setup() -> AgentSetup:
+        return AgentSetup(
+            input=[ChatMessage(role=MessageRole.USER, content="question")],
+            current_agent_name="Aria",
+        )
+
+    async def test_empty_response_is_retried_once_with_a_nudge(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An empty completion after tool use is retried once and recovers."""
+        workflow = self._make_workflow_with_agent()
+        calls = 0
+
+        async def fake_step(self, ctx, ev):
+            nonlocal calls
+            calls += 1
+            content = "done" if calls == 2 else ""
+            return AgentOutput(
+                response=ChatMessage(role=MessageRole.ASSISTANT, content=content),
+                current_agent_name="Aria",
+            )
+
+        monkeypatch.setattr(AgentWorkflow, "run_agent_step", fake_step)
+        ctx = _FakeCtx(_FakeStore({"state": {"last_error": None, "tool_calls": 3}}))
+        output = await workflow.run_agent_step(ctx, self._setup())
+
+        assert calls == 2
+        assert output.response.content == "done"
+        scratchpad = cast(list[ChatMessage], await ctx.store.get("scratchpad"))
+        assert any(
+            m.role == MessageRole.SYSTEM and "response was empty" in (m.content or "")
+            for m in scratchpad
+        )
+
+    async def test_empty_response_after_tool_error_synthesizes_error_answer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """If the retry is empty too, the tool error becomes the answer."""
+        workflow = self._make_workflow_with_agent()
+        calls = 0
+
+        async def fake_step(self, ctx, ev):
+            nonlocal calls
+            calls += 1
+            return AgentOutput(
+                response=ChatMessage(role=MessageRole.ASSISTANT, content=""),
+                current_agent_name="Aria",
+            )
+
+        monkeypatch.setattr(AgentWorkflow, "run_agent_step", fake_step)
+        ctx = _FakeCtx(_FakeStore({"state": {"last_error": "boom", "tool_calls": 1}}))
+        output = await workflow.run_agent_step(ctx, self._setup())
+
+        assert calls == 2
+        assert "The tool call encountered an error" in (output.response.content or "")
+        assert "boom" in (output.response.content or "")
+
+    async def test_empty_response_without_error_stays_empty_after_one_retry(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No tool error: after one retry the stream's own fallback is used."""
+        workflow = self._make_workflow_with_agent()
+        calls = 0
+
+        async def fake_step(self, ctx, ev):
+            nonlocal calls
+            calls += 1
+            return AgentOutput(
+                response=ChatMessage(role=MessageRole.ASSISTANT, content=""),
+                current_agent_name="Aria",
+            )
+
+        monkeypatch.setattr(AgentWorkflow, "run_agent_step", fake_step)
+        ctx = _FakeCtx(_FakeStore({"state": {"last_error": None, "tool_calls": 2}}))
+        output = await workflow.run_agent_step(ctx, self._setup())
+
+        assert calls == 2
+        assert not (output.response.content or "").strip()
