@@ -270,6 +270,10 @@ class TestStopAll:
                 "aria.server.vllm.is_process_running",
                 side_effect=[True, False],
             ),
+            patch(
+                "aria.server.vllm.VllmServerManager._find_orphan_pids",
+                return_value=[],
+            ),
             patch("aria.server.vllm.stop_process_group", return_value=True),
             patch("aria.server.vllm.clear_state"),
         ):
@@ -283,6 +287,10 @@ class TestStopAll:
 
         with (
             patch("aria.server.vllm.is_process_running", return_value=False),
+            patch(
+                "aria.server.vllm.VllmServerManager._find_orphan_pids",
+                return_value=[],
+            ),
             patch("aria.server.vllm.stop_process_group") as mock_stop,
             patch("aria.server.vllm.clear_state"),
         ):

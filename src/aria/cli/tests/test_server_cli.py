@@ -20,7 +20,8 @@ def _preflight_ok():
 
 def test_server_run_shows_clean_failure_panel() -> None:
     with (
-        patch("aria.cli.server._ensure_endpoint_reachable"),
+        patch("aria.cli.server._ensure_endpoint_reachable", return_value=False),
+        patch("aria.server.vllm.VllmServerManager") as mock_vllm_cls,
         patch(
             "aria.cli.server._get_captured_startup_error",
             return_value="vLLM startup failed: model load error",
@@ -46,12 +47,16 @@ def test_server_run_shows_clean_failure_panel() -> None:
     assert result.exit_code == 1
     assert "Startup failed" in result.output
     assert "model load error" in result.output
+    mock_vllm_cls.assert_not_called()
     assert "vLLM log:" in result.output
+    # vLLM was not started by this run, so no real stop must be attempted.
+    mock_vllm_cls.assert_not_called()
 
 
 def test_server_run_shows_captured_error_after_clean_return() -> None:
     with (
         patch("aria.cli.server._ensure_endpoint_reachable", return_value=False),
+        patch("aria.server.vllm.VllmServerManager") as mock_vllm_cls,
         patch(
             "aria.cli.server._get_captured_startup_error",
             return_value="vLLM startup failed: model load error",
@@ -77,6 +82,7 @@ def test_server_run_shows_captured_error_after_clean_return() -> None:
     assert result.exit_code == 1
     assert "Startup failed" in result.output
     assert "model load error" in result.output
+    mock_vllm_cls.assert_not_called()
 
 
 def test_server_start_shows_clean_timeout_panel() -> None:
