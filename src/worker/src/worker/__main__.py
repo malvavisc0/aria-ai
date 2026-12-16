@@ -6,6 +6,7 @@ env via the ~/.aria/bin/docling shim. Emits one JSON object on stdout.
 
 import argparse
 import json
+import logging
 import sys
 import time
 from pathlib import Path
@@ -119,6 +120,40 @@ def _emit(result: dict[str, Any]) -> int:
     return 0 if result.get("ok") else 1
 
 
+class _ErrorLogCapture(logging.Handler):
+    """Hold the last ERROR log line (docling logs the real cause there)."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.ERROR)
+        self.last = ""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.last = record.getMessage()
+        except Exception:  # logging must never break conversion
+            pass
+
+
+def _describe_failure(exc: BaseException, logged: str = "") -> str:
+    """Describe *exc* with its cause chain and the last logged ERROR.
+
+    Docling's VLM pipeline raises a generic ``RuntimeError`` while the
+    actionable reason (e.g. ``CUDA out of memory``) is only logged, so
+    include both in the JSON the main env receives.
+    """
+    parts = [f"{type(exc).__name__}: {exc}"]
+    cause: BaseException | None = exc.__cause__ or exc.__context__
+    seen = {id(exc)}
+    while cause is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        parts.append(f"{type(cause).__name__}: {cause}")
+        cause = cause.__cause__ or cause.__context__
+    detail = " | ".join(parts)
+    if logged and logged not in detail:
+        detail = f"{detail} | logged: {logged}"
+    return detail
+
+
 def _page_counts(srcs: list[Path], max_pages: int) -> list[int] | dict[str, Any]:
     """Per-file page counts, enforcing the ``max_pages`` cap.
 
@@ -184,6 +219,8 @@ def cmd_convert(args: argparse.Namespace) -> int:
         import os
 
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    capture = _ErrorLogCapture()
+    logging.getLogger().addHandler(capture)
     try:
         counted = _page_counts(srcs, args.max_pages)
         if isinstance(counted, dict):
@@ -209,7 +246,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
             }
         )
     except Exception as exc:  # surface to the main env as JSON
-        return _emit({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+        return _emit({"ok": False, "error": _describe_failure(exc, capture.last)})
+    finally:
+        logging.getLogger().removeHandler(capture)
 
 
 def cmd_probe(args: argparse.Namespace) -> int:

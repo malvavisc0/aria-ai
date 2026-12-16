@@ -92,11 +92,31 @@ def _unique_path(stem: str) -> Path:
 
 
 def _convert_markitdown(fp: Path, reason: str, *, note: str | None = None) -> str:
-    """In-process MarkItDown conversion → persisted .md; returns _ok/_err."""
+    """In-process MarkItDown conversion → persisted .md; returns _ok/_err.
+
+    An empty result is an error, not a success: MarkItDown has no OCR, so
+    a scanned PDF yields zero chars — reporting success would send the
+    model off reading an empty file.
+    """
     try:
         from markitdown import MarkItDown
 
         md = MarkItDown().convert(str(fp)).text_content or ""
+        if not md.strip():
+            detail = "markitdown extracted no text"
+            if note:
+                detail = f"{detail} ({note})"
+            return _err(
+                reason,
+                "empty_conversion",
+                f"{fp.name}: {detail}. The document is likely a scanned/image "
+                "PDF or empty.",
+                how_to_fix=(
+                    "Scanned PDFs need the Docling VLM: retry ax documents "
+                    "convert with backend='granite-docling'; if docling is "
+                    "unavailable, tell the user the PDF appears to be a scan."
+                ),
+            )
         dest = _unique_path(fp.stem)
         _inflight.add(dest)
         try:
@@ -122,13 +142,34 @@ def _worker_shim() -> Path:
     return Bin.path / "docling"
 
 
+# The 258M VLM plus the CUDA context needs roughly 2-3 GB free; below this
+# threshold a cuda launch is a guaranteed CUDA OOM (typically because vLLM
+# is already holding the card).
+_DOCLING_MIN_FREE_VRAM_MB = 2500
+
+
 def _docling_device() -> str:
-    """Resolve the docling device (auto → cuda|cpu)."""
+    """Resolve the docling device (auto → cuda|cpu).
+
+    ``auto`` picks cuda when a GPU exists, but falls back to cpu when the
+    GPU has too little free memory left (e.g. vLLM is serving the chat
+    model on the same card) instead of crashing with a CUDA OOM.
+    """
     device = Pdf.vlm_device
     if device == "auto":
         from aria.scripts.docling import detect_device
 
         device = detect_device()
+    if device == "cuda":
+        from aria.helpers.nvidia import get_free_vram_per_gpu
+
+        free = get_free_vram_per_gpu()
+        if free and max(free) < _DOCLING_MIN_FREE_VRAM_MB:
+            logger.info(
+                f"Docling: only {max(free)} MiB VRAM free "
+                f"(< {_DOCLING_MIN_FREE_VRAM_MB}); using cpu"
+            )
+            return "cpu"
     return device
 
 
@@ -176,30 +217,50 @@ def _convert_docling(
     _warn_if_model_uncached()
     dest = _unique_path(batch[0].stem)
     _inflight.add(dest)
+    first_error = ""
+    device = _docling_device()
     try:
         pages = max_pages if max_pages is not None else Pdf.vlm_max_pages
         res = vlm_convert(
             batch,
             output_path=dest,
             model_id=Pdf.vlm_model_id,
-            device=_docling_device(),
+            device=device,
             max_pages=pages,
             timeout=Pdf.vlm_timeout_seconds,
         )
+        if not res.get("ok") and device != "cpu" and not explicit:
+            # GPU OOM / CUDA error (often vLLM holds the card): one retry on
+            # CPU is slow (tens of seconds per page) but reads the scan.
+            first_error = str(res.get("error", "unknown"))
+            logger.info(
+                f"VLM conversion failed on {device} ({first_error}); retrying on cpu"
+            )
+            res = vlm_convert(
+                batch,
+                output_path=dest,
+                model_id=Pdf.vlm_model_id,
+                device="cpu",
+                max_pages=pages,
+                timeout=Pdf.vlm_timeout_seconds,
+            )
     finally:
         _inflight.discard(dest)
     if not res.get("ok"):
+        error = str(res.get("error", "unknown"))
+        if first_error and first_error not in error:
+            error = f"{device}: {first_error}; cpu: {error}"
         if not explicit:
-            logger.info(
-                f"VLM conversion failed ({res.get('error')}); "
-                "falling back to markitdown"
-            )
+            logger.info(f"VLM conversion failed ({error}); falling back to markitdown")
             return _convert_markitdown(
                 batch[0],
                 reason,
-                note="VLM failed; max_pages not honored by markitdown fallback",
+                note=(
+                    f"granite-docling failed: {error}; max_pages not honored "
+                    "by markitdown fallback"
+                ),
             )
-        return _err(reason, "vlm_failed", res.get("error", "unknown"))
+        return _err(reason, "vlm_failed", error)
     meta: dict[str, Any] = {
         "pages": res.get("pages"),
         "backend_used": "granite-docling",
