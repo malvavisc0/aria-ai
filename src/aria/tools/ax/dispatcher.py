@@ -576,8 +576,8 @@ _RESULT_HINTS: dict[tuple[str, str], str] = {
         "source. Share only URLs you verified."
     ),
     ("web", "fetch"): (
-        "Check the page supports the claim before citing it; cite only URLs "
-        "you verified in this session."
+        "One URL per call. Check the page supports the claim before citing "
+        "it; cite only URLs you verified in this session."
     ),
     ("web", "academic"): "Cite the paper or DOI you actually verified.",
     ("browser", "visit"): (

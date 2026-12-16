@@ -63,7 +63,16 @@ Identical tool calls and repeats of a non-recoverable error are stopped at
 the workflow level: the model receives a structured error result
 (`repeated_tool_call` / `non_recoverable_repeat`) as tool feedback instead of
 the whole turn failing. Five consecutive failed tool calls still stop the
-turn deterministically. Each tool keeps its own inline budget (tool output
+turn deterministically; `invalid_args` (a correction the model can make from
+the error message) and `host_unreachable` (a memoized dead host) do not count
+toward that cap. When the cap trips, the engine asks the model once for a
+short closing answer built from the recorded tool results (no tools, thinking
+disabled); if that call fails the turn fails normally (`TurnFailed`), nothing
+is invented. Dead hosts (DNS failure, no route, TLS certificate/hostname
+mismatch) are remembered process-wide for 10 minutes so `web fetch`,
+`download`, and `browser visit` fail fast (`host_unreachable`,
+`recoverable: false`) instead of repeating a full timeout. Each tool keeps its
+own inline budget (tool output
 above ~4 000 characters is persisted with a small preview; `read_file` chunks
 at 8 000 chars, max 2 000 per line), and the workflow has an 8 000-character
 backstop that persists any remaining oversized output to a file with a short

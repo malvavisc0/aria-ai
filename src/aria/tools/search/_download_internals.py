@@ -21,6 +21,9 @@ from aria.tools import (
 )
 from aria.tools._network_guard import (
     URLNotPublicError,
+    ensure_host_reachable,
+    is_permanent_network_error,
+    mark_host_unreachable,
     redirect_request,
     validate_public_url,
 )
@@ -217,6 +220,9 @@ def _fetch_file(
     """Download a file from a URL with simple retry logic."""
     from aria.tools.search.download import URLDownloadError
 
+    # Fail fast if this host failed with a network-level error moments ago
+    # (avoids another full timeout on a dead/spoofed search-result link).
+    ensure_host_reachable(url)
     last_error = ""
     headers = _get_default_headers()
     if custom_headers:
@@ -257,6 +263,12 @@ def _fetch_file(
                 last_exc = exc
                 last_error = f"Request failed: {exc}"
                 logger.warning(f"download: unexpected fetch error for {url}: {exc}")
+                if is_permanent_network_error(exc):
+                    # Dead/spoofed host: remember it so the next attempt (by
+                    # this tool or the browser) fails fast instead of timing
+                    # out again.
+                    mark_host_unreachable(url, str(exc))
+                    retryable = False
                 break
 
     error = URLDownloadError(
@@ -266,8 +278,10 @@ def _fetch_file(
     if not retryable:
         error.recoverable = False
         error.how_to_fix = (
-            "Check the URL; a 404 means the page does not exist. Use web_search "
-            "to find the correct URL instead of guessing or retrying this one."
+            "Check the URL; a 404 means the page does not exist, and a "
+            "network/certificate error means the host is unreachable. Use "
+            "web_search to find the correct URL instead of guessing or "
+            "retrying this one."
         )
     raise error from last_exc
 

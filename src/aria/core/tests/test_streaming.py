@@ -336,3 +336,51 @@ async def test_answer_with_tool_step_has_no_separator():
     events = [event async for event in stream_agent_response(Handler(), accumulator)]
     assert accumulator.answer_text == "let me checkit is 42"
     assert not any(getattr(e, "text", "") == "\n\n" for e in events)
+
+
+def _error_result_with_code(code: str, tool_id: str) -> ToolCallResult:
+    content = json.dumps(
+        {
+            "status": "error",
+            "tool": "ax",
+            "data": {"error": {"code": code, "recoverable": False}},
+        }
+    )
+    return ToolCallResult(
+        tool_name="ax",
+        tool_kwargs={},
+        tool_id=tool_id,
+        tool_output=ToolOutput(
+            content=content,
+            tool_name="ax",
+            raw_input={},
+            raw_output=content,
+            is_error=True,
+        ),
+        return_direct=False,
+    )
+
+
+async def test_correctable_and_dead_host_errors_do_not_burn_the_budget():
+    """invalid_args and host_unreachable are not tool outages."""
+
+    class Handler:
+        async def stream_events(self):
+            codes = ["invalid_args", "host_unreachable"] * 4  # 8 non-outage
+            for index, code in enumerate(codes):
+                yield ToolCall(
+                    tool_name="ax", tool_kwargs={"i": index}, tool_id=f"t{index}"
+                )
+                yield _error_result_with_code(code, f"t{index}")
+            yield AgentStream(delta="done", response="done", current_agent_name="aria")
+
+        def __await__(self):
+            async def done():
+                return SimpleNamespace(response=SimpleNamespace(content="done"))
+
+            return done().__await__()
+
+    events = [
+        event async for event in stream_agent_response(Handler(), StreamAccumulator())
+    ]
+    assert events

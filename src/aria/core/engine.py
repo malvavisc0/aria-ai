@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, replace
 from time import monotonic
@@ -76,6 +77,7 @@ from aria.llm.health import (
     is_transport_failure,
 )
 from aria.llm.memory import BackgroundFlushMemory
+from aria.llm.utility import utility_completion
 from aria.tools.identity import reset_current_user, set_current_user
 
 # Threads with a turn running in this process. The engine instance is per
@@ -114,6 +116,22 @@ class _PendingTool:
     name: str
     label: str
     arguments: dict[str, object]
+
+
+@dataclass(frozen=True)
+class _ToolNote:
+    """One tool result recorded for the closing answer after a failed loop."""
+
+    name: str
+    is_error: bool
+    preview: str
+
+
+def _tool_note_text(output: str | dict[str, object]) -> str:
+    """Short one-line preview of a tool output for the closing answer."""
+    text = output if isinstance(output, str) else json.dumps(output, default=str)
+    text = " ".join(text.split())
+    return text[:300] + ("…" if len(text) > 300 else "")
 
 
 class ConversationEngine:
@@ -374,6 +392,9 @@ class ConversationEngine:
 
         accumulator = StreamAccumulator()
         pending: dict[str, _PendingTool] = {}
+        # Recent tool results, used to write an honest closing answer when
+        # the failure budget stops a turn.
+        tool_notes: list[_ToolNote] = []
         mcp_token = set_current_registry(await self._mcp())
         generation_started = monotonic()
         generation_finished: float | None = None
@@ -428,6 +449,13 @@ class ConversationEngine:
                             )
                         elif isinstance(event, ToolCallFinished):
                             started = pending.pop(event.tool_id, None)
+                            tool_notes.append(
+                                _ToolNote(
+                                    name=started.name if started else "tool",
+                                    is_error=event.is_error,
+                                    preview=_tool_note_text(event.output),
+                                )
+                            )
                             await asyncio.to_thread(
                                 store.add_tool_run,
                                 assistant_message.id,
@@ -525,6 +553,42 @@ class ConversationEngine:
             if isinstance(exc, ToolBudgetError):
                 logger.bind(thread_id=request.thread_id).warning(
                     f"Turn stopped: {error}"
+                )
+                for steered_event in await _flush_steered():
+                    yield steered_event
+                answer = await self._closing_answer(
+                    request.thread_id, request.text, tool_notes, error
+                )
+                if answer is not None:
+                    metadata = {
+                        "tools_called": accumulator.tools_called,
+                        "has_thinking": accumulator.has_thinking,
+                        "stopped": "tool_failure_budget",
+                        **prompt_meta,
+                    }
+                    await asyncio.to_thread(
+                        store.update_message,
+                        assistant_message.id,
+                        content=answer,
+                        metadata=metadata,
+                    )
+                    if steered_emitted:
+                        with contextlib.suppress(Exception):
+                            await asyncio.to_thread(
+                                store.move_message_to_end, assistant_message.id
+                            )
+                    yield TurnFinished(
+                        thread_id=request.thread_id,
+                        assistant_message_id=assistant_message.id,
+                        answer_text=answer,
+                        tools_called=tuple(accumulator.tools_called),
+                        has_thinking=accumulator.has_thinking,
+                        metadata=metadata,
+                    )
+                    return
+                error = (
+                    "Tool calls kept failing, and the closing answer could "
+                    f"not be generated either: {error}"
                 )
             elif "Max iterations of" in error:
                 logger.bind(thread_id=request.thread_id).warning(
@@ -659,6 +723,58 @@ class ConversationEngine:
             )
             if title:
                 yield ThreadRenamed(thread_id=request.thread_id, title=title)
+
+    async def _closing_answer(
+        self,
+        thread_id: str,
+        user_text: str,
+        tool_notes: list[_ToolNote],
+        error: str,
+    ) -> str | None:
+        """Ask the model for a short honest answer after a failed tool loop.
+
+        The loop stopped because tools kept failing; one completion with
+        thinking disabled (no tools) summarises what was found and what
+        failed using only the recorded tool results. Returns ``None`` when
+        that completion call fails or returns nothing, so the caller takes
+        the normal failure path instead of inventing an answer.
+        """
+        lines = [
+            f"- {note.name} ({'failed' if note.is_error else 'succeeded'}): "
+            f"{note.preview}"
+            for note in tool_notes[-8:]
+        ]
+        evidence = "\n".join(lines) or "(no tool results)"
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are Aria, a helpful local assistant. A tool loop was "
+                    "stopped because tools kept failing. Write a short, honest "
+                    "final answer for the user using ONLY the tool results "
+                    "below: say what you found and what failed, and do not "
+                    "claim to have done what failed. If nothing useful was "
+                    "found, say so and suggest what the user could try."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"User request: {user_text}\n\n"
+                    f"Tool results (most recent last):\n{evidence}\n\n"
+                    f"Stop reason: {error}"
+                ),
+            },
+        ]
+        try:
+            text = await utility_completion(messages, max_tokens=1024)
+        except Exception:
+            logger.bind(thread_id=thread_id).opt(exception=True).warning(
+                "Closing answer completion failed"
+            )
+            return None
+        text = text.strip()
+        return text or None
 
     async def _fail(
         self,

@@ -1,14 +1,23 @@
 """Tests for the SSRF guard shared by fetch tools."""
 
 import socket
+import ssl
+from collections.abc import Iterator
 from unittest.mock import patch
 
+import httpx
 import pytest
 
+from aria.tools import _network_guard as guard
 from aria.tools._network_guard import (
+    HostUnreachableError,
     URLNotPublicError,
     URLUnresolvableError,
+    ensure_host_reachable,
+    is_permanent_network_error,
+    mark_host_unreachable,
     redirect_request,
+    reset_host_memory,
     validate_public_url,
 )
 
@@ -246,3 +255,64 @@ class TestRedirectHeaders:
         original = {"Authorization": "Bearer secret", "Cookie": "a=b"}
         redirect_request(302, "GET", "http://a.com/x", "http://b.com/y", original)
         assert original == {"Authorization": "Bearer secret", "Cookie": "a=b"}
+
+
+@pytest.fixture(autouse=True)
+def _clear_host_memory() -> Iterator[None]:
+    reset_host_memory()
+    yield
+    reset_host_memory()
+
+
+def test_dns_failure_marks_host_unreachable_and_fails_fast_next_time():
+    with patch(
+        "aria.tools._network_guard.socket.getaddrinfo",
+        side_effect=socket.gaierror(-2, "Name or service not known"),
+    ):
+        with pytest.raises(URLUnresolvableError):
+            validate_public_url("https://dead.invalid/page")
+
+    # No DNS lookup this time: the memo short-circuits before getaddrinfo.
+    with patch("aria.tools._network_guard.socket.getaddrinfo") as resolver:
+        with pytest.raises(HostUnreachableError):
+            validate_public_url("https://dead.invalid/other")
+        resolver.assert_not_called()
+
+    with pytest.raises(HostUnreachableError):
+        ensure_host_reachable("https://DEAD.invalid/x")
+
+
+def test_transient_dns_failure_does_not_mark_host():
+    eai_again = getattr(socket, "EAI_AGAIN", -3)
+    with patch(
+        "aria.tools._network_guard.socket.getaddrinfo",
+        side_effect=socket.gaierror(eai_again, "temporary failure"),
+    ):
+        with pytest.raises(URLUnresolvableError):
+            validate_public_url("https://flaky.example/page")
+    ensure_host_reachable("https://flaky.example/page")  # not marked
+
+
+def test_host_memo_expires(monkeypatch: pytest.MonkeyPatch):
+    now = {"t": 100.0}
+    monkeypatch.setattr(guard, "_now", lambda: now["t"])
+    mark_host_unreachable("https://x.test/a", "no route")
+    assert guard.host_is_unreachable("https://x.test/b") == "no route"
+    now["t"] += guard._HOST_UNREACHABLE_TTL_SECONDS + 1
+    assert guard.host_is_unreachable("https://x.test/b") is None
+
+
+def test_permanent_network_errors_are_classified():
+    host_unreachable = OSError(113, "No route to host")
+    err1 = httpx.ConnectError("connect failed")
+    err1.__cause__ = host_unreachable
+
+    cert_err = httpx.ConnectError("ssl failed")
+    cert_err.__cause__ = ssl.SSLCertVerificationError("Hostname mismatch")
+
+    timeout = httpx.ConnectTimeout("timed out")
+
+    assert is_permanent_network_error(err1) is True
+    assert is_permanent_network_error(cert_err) is True
+    assert is_permanent_network_error(URLUnresolvableError("no dns")) is True
+    assert is_permanent_network_error(timeout) is False

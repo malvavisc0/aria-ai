@@ -105,6 +105,29 @@ def error_is_recoverable(output: str | Mapping[str, Any]) -> bool:
     return error.get("recoverable") is not False
 
 
+def error_code(output: str | Mapping[str, Any]) -> str:
+    """Return the stable ``code`` of an error envelope.
+
+    Args:
+        output: Raw tool output string or decoded envelope mapping.
+
+    Returns:
+        The error's ``code`` (from ``data.error.code`` or top-level
+        ``error.code``), or ``""`` when the output is not an error envelope.
+    """
+    envelope = parse_envelope(output)
+    if envelope is None:
+        return ""
+    data = envelope.get("data")
+    error = data.get("error") if isinstance(data, Mapping) else None
+    if not isinstance(error, Mapping):
+        error = envelope.get("error")
+    if not isinstance(error, Mapping):
+        return ""
+    code = error.get("code")
+    return code if isinstance(code, str) else ""
+
+
 def _preview(text: str) -> str:
     chars = scaled_chars(PREVIEW_CHARS)
     head = text[:chars]

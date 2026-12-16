@@ -10,6 +10,7 @@ from aria.tools import (
     tool_error_response,
     tool_success_response,
 )
+from aria.tools._network_guard import HostUnreachableError
 from aria.tools.errors import ToolError
 from aria.tools.search._download_internals import (
     _fetch_file,
@@ -152,6 +153,8 @@ def download(
         )
 
     except URLDownloadError as exc:
+        return tool_error_response(get_function_name(), reason, exc)
+    except HostUnreachableError as exc:
         return tool_error_response(get_function_name(), reason, exc)
     except ContentParsingError as exc:
         return tool_error_response(get_function_name(), reason, exc)

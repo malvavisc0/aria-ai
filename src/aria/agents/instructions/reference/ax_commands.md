@@ -28,7 +28,7 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 |---------|----------|----------|
 | `search` | `query` | `max_results` |
 | `academic` | `query` | `sources`, `max_results` |
-| `fetch` | `url` | `output`, `convert_to_markdown`, `custom_headers`, `max_size` |
+| `fetch` | `url` (one URL string, not a list) | `output`, `convert_to_markdown`, `custom_headers`, `max_size` |
 | `youtube` | `url` | `languages` |
 
 > **Flow:** `search` → `fetch` (static pages, binary downloads) or `browser visit` (JS-heavy HTML pages). If a search returns nothing, simplify the query and drop temporal terms; never retry the same pattern more than twice. `youtube` for transcripts, `http request` for custom API calls.

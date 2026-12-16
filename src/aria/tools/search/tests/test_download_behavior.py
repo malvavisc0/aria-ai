@@ -1,11 +1,15 @@
 """End-to-end tests for the download and transcription entry points."""
 
+import errno
 import json
 import os
+from collections.abc import Iterator
 from unittest.mock import MagicMock, Mock, patch
 
 import httpx
+import pytest
 
+from aria.tools import _network_guard as guard
 from aria.tools._network_guard import URLNotPublicError
 from aria.tools.search import download, get_youtube_video_transcription
 from aria.tools.search.tests._download_helpers import (
@@ -331,3 +335,42 @@ class TestEdgeCases:
         result = download("Testing file download", "https://example.com")
         err = _response_error(result)
         assert "Failed to fetch" in err
+
+
+@pytest.fixture(autouse=True)
+def _clear_host_memory() -> Iterator[None]:
+    guard.reset_host_memory()
+    yield
+    guard.reset_host_memory()
+
+
+def test_permanent_network_error_marks_host_and_is_not_recoverable(monkeypatch):
+    """No-route failures mark the host and refuse immediate retries."""
+
+    def fail_stream(*args, **kwargs):
+        exc = httpx.ConnectError("connect failed")
+        exc.__cause__ = OSError(errno.EHOSTUNREACH, "No route to host")
+        raise exc
+
+    monkeypatch.setattr(
+        "aria.tools.search._download_internals.httpx.Client.stream", fail_stream
+    )
+    result = json.loads(download("Test", "https://no-route.invalid/page"))
+    error = result["data"]["error"]
+    assert error["code"] == "url_download_failed"
+    assert error["recoverable"] is False
+    assert "network/certificate error" in error["how_to_fix"]
+
+    # The host is remembered: the next fetch fails fast before any request.
+    called = {"n": 0}
+
+    def counting(*args, **kwargs):
+        called["n"] += 1
+        return fail_stream(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "aria.tools.search._download_internals.httpx.Client.stream", counting
+    )
+    again = json.loads(download("Test", "https://no-route.invalid/other"))
+    assert again["data"]["error"]["code"] == "host_unreachable"
+    assert called["n"] == 0

@@ -44,6 +44,7 @@ from playwright.async_api import (
 
 from aria.core.citations import _is_public_http
 from aria.tools import tool_error_response, tool_success_response
+from aria.tools._network_guard import HostUnreachableError, ensure_host_reachable
 from aria.tools._output import cleanup_old_files
 from aria.tools.browser.constants import (
     BROWSER_COMMAND_TIMEOUT,
@@ -494,6 +495,12 @@ class BrowserManager:
         """
 
         async def _do_navigate(page: Page) -> str:
+            # A host that just failed DNS/no-route/SSL would only spend the
+            # full navigation timeout again here; fail fast instead.
+            try:
+                ensure_host_reachable(url)
+            except HostUnreachableError as exc:
+                return tool_error_response(tool=tool, reason=reason, exc=exc)
             await page.goto(
                 url,
                 timeout=NAVIGATION_TIMEOUT * 1000,

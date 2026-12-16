@@ -14,7 +14,11 @@ so credentials are not replayed to a redirect target.
 
 from __future__ import annotations
 
+import errno
 import socket
+import ssl
+import threading
+import time
 from urllib.parse import urlsplit
 
 from aria.core.citations import _ip_is_global
@@ -45,6 +49,125 @@ class URLUnresolvableError(URLNotPublicError):
         "The host does not exist or DNS failed. Check the URL for typos; "
         "search for the correct page instead of retrying this URL."
     )
+
+
+class HostUnreachableError(ToolError):
+    """Raised just after the host was already proven unreachable this run."""
+
+    code = "host_unreachable"
+    recoverable = False
+    how_to_fix = (
+        "This host could not be reached moments ago (no route, DNS, or "
+        "certificate failure). Do not retry it or open it in the browser; "
+        "pick a different source."
+    )
+
+
+# Hosts that failed with a network-level error (DNS, no route, SSL
+# hostname mismatch) recently. A dead or spoofed host from search results
+# would otherwise be retried by every fetch and by the browser (each with
+# its own timeout); remembering it makes the next attempt fail fast.
+_HOST_UNREACHABLE_TTL_SECONDS = 600.0
+_host_memory: dict[str, tuple[float, str]] = {}
+_host_memory_lock = threading.Lock()
+
+
+def _host_key(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return ""
+    return (parts.hostname or "").lower()
+
+
+def _now() -> float:
+    """Monotonic clock (indirection so tests can control expiry)."""
+    return time.monotonic()
+
+
+def reset_host_memory() -> None:
+    """Forget previously marked dead hosts (tests only)."""
+    with _host_memory_lock:
+        _host_memory.clear()
+
+
+def host_is_unreachable(url: str) -> str | None:
+    """Return the recorded reason if *url*'s host failed recently.
+
+    Args:
+        url: URL whose host should be looked up.
+
+    Returns:
+        The recorded failure reason while the memo entry is live, else None.
+    """
+    host = _host_key(url)
+    if not host:
+        return None
+    now = _now()
+    with _host_memory_lock:
+        entry = _host_memory.get(host)
+        if entry is None:
+            return None
+        failed_at, reason = entry
+        if now - failed_at >= _HOST_UNREACHABLE_TTL_SECONDS:
+            del _host_memory[host]
+            return None
+        return reason
+
+
+def mark_host_unreachable(url: str, reason: str) -> None:
+    """Remember that *url*'s host just failed with a network-level error.
+
+    Args:
+        url: URL whose host failed.
+        reason: Why it failed (DNS, no route, TLS certificate mismatch).
+    """
+    host = _host_key(url)
+    if host:
+        with _host_memory_lock:
+            _host_memory[host] = (_now(), reason)
+
+
+def ensure_host_reachable(url: str) -> None:
+    """Raise :class:`HostUnreachableError` if *url*'s host recently failed.
+
+    Args:
+        url: URL about to be fetched or navigated to.
+
+    Raises:
+        HostUnreachableError: The host failed with a network-level error
+            within the last ``_HOST_UNREACHABLE_TTL_SECONDS``.
+    """
+    reason = host_is_unreachable(url)
+    if reason is not None:
+        raise HostUnreachableError(
+            f"Host for {url} was unreachable moments ago: {reason}"
+        )
+
+
+def is_permanent_network_error(exc: BaseException) -> bool:
+    """Whether *exc* is a network-level failure that will not fix itself.
+
+    DNS failure, "no route to host", and TLS certificate/hostname errors
+    are deterministic for a given host; timeouts and resets are transient.
+
+    Args:
+        exc: Exception raised while fetching, including its cause chain.
+
+    Returns:
+        True for permanent host-level failures, False otherwise.
+    """
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, (URLUnresolvableError, ssl.SSLCertVerificationError)):
+            return True
+        if isinstance(cause, OSError) and cause.errno in (
+            errno.EHOSTUNREACH,
+            errno.ENETUNREACH,
+        ):
+            return True
+        cause = cause.__cause__ or cause.__context__
+    return False
 
 
 def _default_port(scheme: str) -> int | None:
@@ -153,6 +276,7 @@ def validate_public_url(url: str) -> str:
         raise URLNotPublicError(f"Malformed URL: {url}") from exc
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise URLNotPublicError(f"Unsupported or malformed URL: {url}")
+    ensure_host_reachable(url)
 
     try:
         port = parts.port
@@ -168,6 +292,8 @@ def validate_public_url(url: str) -> str:
                 "Temporary DNS failure. Retry once later; if it persists, "
                 "check the network."
             )
+        else:
+            mark_host_unreachable(url, f"DNS: {exc}")
         raise error from exc
     except ValueError as exc:
         raise URLNotPublicError(f"Malformed URL: {url}") from exc

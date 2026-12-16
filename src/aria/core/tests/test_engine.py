@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import nullcontext
 from typing import Any
 
@@ -737,4 +738,103 @@ async def test_concurrent_turn_on_same_thread_is_rejected(
     await asyncio.wait_for(first_task, timeout=2)
     assert not is_turn_active(thread_id)
     assert any(isinstance(event, TurnFinished) for event in first_events)
+    await engine.close()
+
+
+def _failed_ax_result(index: int) -> ToolCallResult:
+    payload = json.dumps(
+        {
+            "status": "error",
+            "tool": "ax",
+            "data": {"error": {"code": "url_download_failed", "recoverable": True}},
+        }
+    )
+    return ToolCallResult(
+        tool_name="ax",
+        tool_kwargs={"i": index},
+        tool_id=f"t{index}",
+        tool_output=ToolOutput(
+            content=payload,
+            tool_name="ax",
+            raw_input={"i": index},
+            raw_output=payload,
+            is_error=True,
+        ),
+        return_direct=False,
+    )
+
+
+class _BudgetHandler:
+    """Yields five consecutive failing tool results, tripping the budget."""
+
+    async def stream_events(self):
+        for index in range(5):
+            yield ToolCall(
+                tool_name="ax", tool_kwargs={"i": index}, tool_id=f"t{index}"
+            )
+            yield _failed_ax_result(index)
+
+    def __await__(self):
+        async def done() -> AgentOutput:
+            return AgentOutput(
+                response=ChatMessage(role=MessageRole.ASSISTANT, content=""),
+                current_agent_name="Aria",
+            )
+
+        return done().__await__()
+
+
+async def test_tool_failure_budget_ends_with_a_closing_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Five consecutive tool failures stop the loop but still answer."""
+    store, user_id, thread_id = _make_store()
+
+    async def fake_completion(messages, **kwargs):
+        prompt = messages[-1]["content"]
+        assert "find ai news" in prompt
+        assert "Stop reason:" in prompt
+        return "I couldn't fetch those pages; no results were available."
+
+    monkeypatch.setattr("aria.core.engine.utility_completion", fake_completion)
+    _patch_turn_common(monkeypatch, FakeWorkflow(_BudgetHandler()))
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="find ai news")
+        )
+    ]
+
+    finished = [event for event in events if isinstance(event, TurnFinished)]
+    assert len(finished) == 1
+    assert "couldn't fetch" in finished[0].answer_text
+    assert finished[0].metadata["stopped"] == "tool_failure_budget"
+    assert not any(isinstance(event, TurnFailed) for event in events)
+    messages = store.get_messages(thread_id)
+    assert messages[-1].content == finished[0].answer_text
+    await engine.close()
+
+
+async def test_tool_failure_budget_fails_honestly_when_closing_answer_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If the closing completion fails, the turn fails; nothing is invented."""
+    store, user_id, thread_id = _make_store()
+
+    async def failing_completion(messages, **kwargs):
+        raise RuntimeError("endpoint down")
+
+    monkeypatch.setattr("aria.core.engine.utility_completion", failing_completion)
+    _patch_turn_common(monkeypatch, FakeWorkflow(_BudgetHandler()))
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="find ai news")
+        )
+    ]
+
+    assert any(isinstance(event, TurnFailed) for event in events)
+    assert not any(isinstance(event, TurnFinished) for event in events)
     await engine.close()

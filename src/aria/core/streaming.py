@@ -25,6 +25,7 @@ from aria.core.events import (
 )
 from aria.llm._guards import (
     MAX_CONSECUTIVE_TOOL_FAILURES,
+    error_code,
     output_is_error,
 )
 
@@ -189,6 +190,18 @@ def _tool_is_error(tool_output: Any) -> bool:
     return bool(getattr(tool_output, "is_error", False))
 
 
+# Error codes the model can correct from the error message itself (a
+# wrong argument name, a missing field) or that were already counted once:
+# they must not burn the outage budget. A model that fumbles one argument
+# name should get its correction feedback, not a dead turn.
+_NON_OUTAGE_ERROR_CODES = frozenset({"invalid_args", "host_unreachable"})
+
+
+def _counts_as_failure(output: str | dict[str, Any]) -> bool:
+    """Whether this failed tool result should count toward the outage cap."""
+    return error_code(output) not in _NON_OUTAGE_ERROR_CODES
+
+
 async def stream_agent_response(
     handler: Any,
     accumulator: StreamAccumulator,
@@ -226,7 +239,7 @@ async def stream_agent_response(
                     output=output,
                     is_error=is_error,
                 )
-                if is_error:
+                if is_error and _counts_as_failure(output):
                     consecutive_failures += 1
                     if consecutive_failures >= MAX_CONSECUTIVE_TOOL_FAILURES:
                         raise ToolFailureBudgetError(
@@ -234,7 +247,7 @@ async def stream_agent_response(
                             "tool failures. The tools kept returning errors; "
                             "try a simpler request or check the failing input."
                         )
-                else:
+                elif not is_error:
                     consecutive_failures = 0
                 continue
 
