@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -248,3 +250,61 @@ class TestHandleRequest:
 
 async def _identity_enhance(prompt: str, command: str | None) -> tuple[str, dict]:
     return prompt, {}
+
+
+class TestPdfAttachmentConversion:
+    """Attached PDFs are converted to markdown before the prompt is built."""
+
+    async def test_pdf_attachment_is_replaced_with_markdown_path(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        pdf = tmp_path / "letter.pdf"
+        pdf.write_bytes(b"%PDF")
+        md = tmp_path / "letter.md"
+        md.write_text("converted text")
+
+        async def fake_convert(**kwargs: Any) -> str:
+            assert kwargs["file_name"] == str(pdf)
+            return json.dumps({"status": "success", "data": {"file_path": str(md)}})
+
+        monkeypatch.setattr(prompt_mod, "convert_document", fake_convert)
+        monkeypatch.setattr(prompt_mod, "enhance_prompt", _identity_enhance)
+        monkeypatch.setattr(prompt_mod, "append_mcp_block", lambda p: p)
+        request = TurnRequest(
+            thread_id="t",
+            user_id="u",
+            text="what is this pdf about",
+            attachment_paths=(str(pdf),),
+        )
+        built, meta = await handle_request(request)
+
+        assert f"- {md}" in built
+        assert str(pdf) not in built
+        assert meta["attachments"] == ["letter.pdf"]
+
+    async def test_failed_pdf_conversion_keeps_the_pdf_path(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        pdf = tmp_path / "scan.pdf"
+        pdf.write_bytes(b"%PDF")
+
+        async def fake_convert(**kwargs: Any) -> str:
+            return json.dumps(
+                {
+                    "status": "error",
+                    "data": {"error": {"code": "empty_conversion"}},
+                }
+            )
+
+        monkeypatch.setattr(prompt_mod, "convert_document", fake_convert)
+        monkeypatch.setattr(prompt_mod, "enhance_prompt", _identity_enhance)
+        monkeypatch.setattr(prompt_mod, "append_mcp_block", lambda p: p)
+        request = TurnRequest(
+            thread_id="t",
+            user_id="u",
+            text="read the attachment",
+            attachment_paths=(str(pdf),),
+        )
+        built, _ = await handle_request(request)
+
+        assert f"- {pdf}" in built

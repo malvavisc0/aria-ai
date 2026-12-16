@@ -8,6 +8,7 @@ knowledge-hub grounding. No UI types; the input is a
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -23,6 +24,7 @@ from aria.core.events import ImageInput, TurnRequest
 from aria.core.mcp import current_registry
 from aria.core.state import _state
 from aria.llm.utility import utility_completion
+from aria.tools.documents.functions import convert as convert_document
 
 _IMAGE_DESCRIBER_PROMPT = "Describe this image concisely in 2-3 sentences."
 
@@ -83,6 +85,53 @@ async def enhance_prompt(
     except Exception as exc:
         logger.error(f"Prompt enhancement failed: {exc}")
         return prompt, {}
+
+
+async def _convert_pdf_attachments(paths: Sequence[str]) -> list[str]:
+    """Replace attached PDF paths with converted markdown paths.
+
+    PDFs are pre-converted with the documents tool (Granite-Docling when
+    available) so the model reads markdown with ``read_file`` instead of
+    guessing document tools. A failed conversion keeps the original PDF
+    path so the agent can still try the documents tools itself.
+
+    Args:
+        paths: Attachment paths (PDFs and other files, already copied into
+            the workspace uploads directory).
+
+    Returns:
+        The same list with each PDF path replaced by its converted markdown
+        path when conversion succeeds.
+    """
+    converted: list[str] = []
+    for path in paths:
+        if Path(path).suffix.lower() != ".pdf":
+            converted.append(path)
+            continue
+        try:
+            raw = await convert_document(
+                reason="Attached PDF converted for the turn",
+                action="convert",
+                file_name=path,
+            )
+            payload = json.loads(raw)
+            data = payload.get("data", {})
+        except Exception:
+            logger.opt(exception=True).warning(
+                f"PDF attachment conversion failed: {path}"
+            )
+            converted.append(path)
+            continue
+        md_path = data.get("file_path") if isinstance(data, dict) else None
+        if payload.get("status") == "success" and isinstance(md_path, str) and md_path:
+            converted.append(md_path)
+        else:
+            logger.warning(
+                f"PDF attachment conversion returned no file: {path}: "
+                f"{data.get('error') if isinstance(data, dict) else data}"
+            )
+            converted.append(path)
+    return converted
 
 
 def append_files_block(prompt: str, file_paths: Sequence[str]) -> str:
@@ -234,11 +283,12 @@ async def handle_request(request: TurnRequest) -> tuple[str, dict[str, Any]]:
     modes = _command_modes(request.command)
     prompt, enhance_meta = await enhance_prompt(request.text, request.command)
 
-    file_paths = list(dict.fromkeys(request.attachment_paths))
+    raw_paths = list(dict.fromkeys(request.attachment_paths))
     meta: dict[str, Any] = dict(enhance_meta)
-    if file_paths:
-        meta["attachments"] = [Path(p).name for p in file_paths]
+    if raw_paths:
+        meta["attachments"] = [Path(p).name for p in raw_paths]
 
+    file_paths = await _convert_pdf_attachments(raw_paths)
     prompt = append_files_block(prompt, file_paths)
     prompt = await append_images_block(prompt, request.image_data)
     prompt = append_mcp_block(prompt)

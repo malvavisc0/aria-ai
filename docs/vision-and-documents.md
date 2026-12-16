@@ -14,14 +14,21 @@ There are three upload types:
 | Upload type | At upload time | Agent access |
 |---|---|---|
 | **Images** (png, jpg, webp, gif, bmp, tiff) | Vision API → text description | `[Image 1 (photo.jpg)]: A red car on a highway…` |
-| **Documents** (pdf, docx, xlsx, pptx, csv, html) | Persisted raw (no conversion) | path listed in prompt → `ax(family="documents", command="convert")` on demand |
+| **PDF** | Converted to markdown before the prompt is built (Granite-Docling/CPU fallback) | converted `.md` path listed in prompt → `read_file` |
+| **Office/HTML** (docx, xlsx, pptx, csv, html) | Persisted raw (no conversion) | path listed in prompt → `ax(family="documents", command="convert")` on demand |
 | **Text/code files** (txt, md, json, xml, yaml, toml, py, js, ts, sh, log, ini, cfg, rst) | Persisted raw (no conversion) | read directly with `read_file` |
 
 Raw uploads of **all** types persist to `~/.aria/workspace/uploads/` and
-their paths are listed in an `[Uploaded files]` block. **No document is
-converted at upload time** — conversion happens only when the agent calls
-`ax(family="documents", command="convert")`. This keeps uploads instant even for huge files
-and leaves the agent in control of *when* and *whether* to convert.
+their paths are listed in an `[Uploaded files]` block. **PDFs are converted
+automatically before the prompt is built** so the model never has to guess
+document tools or handle scanned pages; if conversion fails the original
+PDF path stays listed and the agent can still call the documents tools.
+Other documents (Office/HTML) are not converted at upload time — conversion
+happens only when the agent calls `ax(family="documents", command="convert")`,
+which keeps uploads instant even for huge files.
+
+In the TUI, ``@path`` mentions attach files (parsed with shell quoting, so
+``@"my file.pdf"`` and ``"@my file.pdf"`` both work for paths with spaces).
 
 ## Architecture
 
@@ -32,16 +39,18 @@ User attaches files in the TUI, CLI, or API
 ┌──────────────────────────────────────┐
 │  ConversationEngine.run_turn()       │
 │                                      │
-│  1. attachments.process_attachments  │ ← files → ~/.aria/workspace/uploads/
-│  2. prompt.append_files_block        │ ← raw paths in [Uploaded files]
-│  3. prompt.append_images_block       │ ← images → base64 + vision description
-│  4. prompt.handle_request            │ ← assemble the final prompt
+│  1. attachments.process_attachments      │ ← files → ~/.aria/workspace/uploads/
+│  2. prompt._convert_pdf_attachments      │ ← PDFs → docling markdown (pre-turn)
+│  3. prompt.append_files_block            │ ← paths in [Uploaded files]
+│  4. prompt.append_images_block           │ ← images → base64 + vision description
+│  5. prompt.handle_request                │ ← assemble the final prompt
 └─────────────┬────────────────────────┘
               │
               ▼
 ┌─────────────────────────────────┐
 │  AgentWorkflow.run(prompt)      │ ← Text-only, unchanged
-│  (raw upload paths listed,      │
+│  (converted PDF markdown and    │
+│   raw upload paths listed,      │
 │   convert on demand via         │
 │   ax(family="documents", command="convert"))         │
 └─────────────────────────────────┘
@@ -103,12 +112,19 @@ call fails (timeout, model error), the prompt falls back to
 
 Fits comfortably in both 32K and 256K context windows.
 
-## Document Processing (on-demand)
+## Document Processing
 
-Documents of any type are **not** converted at upload time. The upload
-handler persists the raw file into `~/.aria/workspace/uploads/` and the
-prompt lists its path. Conversion happens only when the agent calls the
-`ax(family="documents", command="convert")` tool — there is exactly one conversion path.
+PDF attachments are pre-converted in ``prompt._convert_pdf_attachments``
+before the prompt is built (the same conversion as
+`ax(family="documents", command="convert")`, using Granite-Docling when
+installed). Office/HTML files are not converted at upload time; the prompt
+lists their raw path and the agent converts them on demand via
+`ax(family="documents", command="convert")`.
+
+If the GPU is busy serving the chat model (vLLM holds most VRAM), the
+docling worker automatically runs on CPU instead of failing with a CUDA
+OOM; an empty conversion is reported as an error (``empty_conversion``),
+never as a zero-byte success.
 
 ### How it works
 
