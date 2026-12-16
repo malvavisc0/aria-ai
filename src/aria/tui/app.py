@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import shlex
 import sys
 from collections.abc import Iterable
@@ -231,20 +232,50 @@ class ActivityPulse(Static):
 def _attachments_from_text(text: str) -> list[str]:
     """Return existing files referenced as ``@path`` mentions in *text*.
 
-    Parsed with shell quoting rules so paths with spaces work as either
-    ``@"my file.pdf"`` or ``"@my file.pdf"``.
+    Handles shell-quoted paths (``@"my file.pdf"`` / ``"@my file.pdf"``)
+    and bare unquoted paths containing spaces (matched as the longest
+    existing file path that starts at an ``@``).
     """
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _add(candidate: Path) -> None:
+        path = str(candidate)
+        if path not in seen:
+            seen.add(path)
+            found.append(path)
+
     try:
         tokens = shlex.split(text)
     except ValueError:
         tokens = text.split()
-    found: list[str] = []
     for token in tokens:
-        if not token.startswith("@") or len(token) < 2:
+        if token.startswith("@") and len(token) > 1:
+            candidate = Path(token[1:]).expanduser()
+            if candidate.is_file():
+                _add(candidate)
+
+    # Bare mentions with spaces: at each @ take every space boundary and
+    # keep the longest span that names an existing file.
+    for match in re.finditer(r"(?<!\w)@", text):
+        rest = text[match.end() :]
+        if not rest:
             continue
-        candidate = Path(token[1:]).expanduser()
-        if candidate.is_file():
-            found.append(str(candidate))
+        best: Path | None = None
+        cursor = 0
+        while True:
+            space = rest.find(" ", cursor)
+            raw = rest if space == -1 else rest[:space]
+            for cleaned in (raw, raw.rstrip("\"'.,;:!?")):
+                if cleaned:
+                    candidate = Path(cleaned).expanduser()
+                    if candidate.is_file():
+                        best = candidate
+            if space == -1:
+                break
+            cursor = space + 1
+        if best is not None:
+            _add(best)
     return found
 
 
