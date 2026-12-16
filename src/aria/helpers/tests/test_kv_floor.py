@@ -220,3 +220,22 @@ def test_kv_floor_mla_uses_latent_cache(tmp_path: Path) -> None:
     # block-rounded tokens = 433 MiB, plus 18 KDA recurrent states
     # (~10 MiB) = 443 MiB x 1.05 slack = 465.
     assert floor == 465
+
+
+def test_hybrid_compressed_kv_floor_keeps_gdn_headroom(tmp_path: Path) -> None:
+    """4-bit KV on hybrid GDN models cannot shrink below the state-page share.
+
+    vLLM 0.35 measured need: 1.17 GiB for 131072 tokens with
+    turboquant_4bit_nc on the 9B hybrid (GDN) model, where the attention-only
+    0.5 B/elem formula gave 1079 MiB floor and the 10% override (1186 MiB)
+    was refused. Floored at 0.75 B/elem the floor/override clear that need.
+    """
+    _write_hybrid_config(tmp_path)
+    fp8_floor = kv_floor_mb(str(tmp_path), _CTX, "fp8")
+    turbo_floor = kv_floor_mb(str(tmp_path), _CTX, "turboquant_4bit_nc")
+    assert fp8_floor is not None
+    assert turbo_floor is not None
+    assert abs(fp8_floor - _VLLM_NEED) <= 4
+    # 0.75x of the fp8 floor (bytes floored for the GDN state pages).
+    assert abs(turbo_floor - int(fp8_floor * 0.75)) <= 4
+    assert int(turbo_floor * 1.10) >= 1198  # vLLM's stated 1.17 GiB need

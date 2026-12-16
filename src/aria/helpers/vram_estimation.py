@@ -85,6 +85,15 @@ _KV_BYTES_4BIT = {
     "turboquant_3bit_nc",
 }
 
+# Hybrid Mamba/GDN models store one recurrent-state page per attention KV
+# block in addition to the attention page. For compressed (sub-fp8) KV
+# dtypes the attention page shrinks but the state page does not, so the
+# savings are far smaller than the attention-only formula suggests
+# (measured on Qwen3.8-9B + turboquant_4bit_nc at 128K: vLLM needed
+# 1.17 GiB while the 0.5 B/elem floor gave 1.14 GiB and refused to start).
+# Floor hybrid models at 0.75 B/elem so floor/override stay safe.
+_HYBRID_COMPRESSED_KV_MIN_BYTES = 0.75
+
 
 def _cfg_lookup(cfg: dict, text_cfg: dict, *keys: str) -> int | None:
     """Return the first truthy value for any of ``keys`` in cfg then text_cfg."""
@@ -520,9 +529,11 @@ def _estimate_kv_cache_mb(
     num_layers, num_kv_heads, head_dim = params
 
     # Account for hybrid Mamba+attention models
+    total_layers = num_layers
     attn_layers = _count_attn_layers(
         text_cfg.get("layer_types") or cfg.get("layer_types")
     )
+    hybrid = bool(attn_layers and attn_layers < total_layers)
     if attn_layers:
         num_layers = attn_layers
 
@@ -534,6 +545,9 @@ def _estimate_kv_cache_mb(
 
     # O(1) lookup for bytes per element
     bytes_per_elem = _kv_bytes_per_elem(kv_cache_dtype)
+    if hybrid and bytes_per_elem < _HYBRID_COMPRESSED_KV_MIN_BYTES:
+        # GDN state pages tie up memory that KV quantization does not shrink.
+        bytes_per_elem = _HYBRID_COMPRESSED_KV_MIN_BYTES
 
     # 2 tensors (K + V) per layer
     kv_per_token = 2 * num_layers * num_kv_heads * head_dim * bytes_per_elem
