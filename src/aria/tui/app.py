@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import shlex
 import sys
 from collections.abc import Iterable
 from contextlib import aclosing
@@ -228,8 +229,17 @@ class ActivityPulse(Static):
 
 
 def _attachments_from_text(text: str) -> list[str]:
+    """Return existing files referenced as ``@path`` mentions in *text*.
+
+    Parsed with shell quoting rules so paths with spaces work as either
+    ``@"my file.pdf"`` or ``"@my file.pdf"``.
+    """
+    try:
+        tokens = shlex.split(text)
+    except ValueError:
+        tokens = text.split()
     found: list[str] = []
-    for token in text.split():
+    for token in tokens:
         if not token.startswith("@") or len(token) < 2:
             continue
         candidate = Path(token[1:]).expanduser()
