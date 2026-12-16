@@ -574,3 +574,66 @@ class TestDispatch:
         assert data["data"]["agent"] == "aria"
         assert "agent_id" in data["warning"]
         assert "reason" in data["warning"]
+
+
+class TestGuidedCorrections:
+    """Help the model fix common malformed ax calls instead of opaque errors."""
+
+    async def test_json_string_args_are_parsed(self):
+        """A JSON-encoded args string is accepted as the args object."""
+        captured: dict[str, object] = {}
+
+        def fake_python(reason: str = "", code: str = "", timeout: int = 0) -> str:
+            captured["code"] = code
+            return json.dumps({"status": "success", "tool": "python", "data": {}})
+
+        with patch("aria.tools.development.python.python", new=fake_python):
+            result = await ax(
+                reason="run code",
+                family="python",
+                command="run",
+                args='{"code": "print(1)"}',  # type: ignore[arg-type]
+            )
+        data = json.loads(result)
+        assert data["status"] == "success"
+        assert captured["code"] == "print(1)"
+
+    async def test_invalid_json_args_return_invalid_args(self):
+        result = await ax(
+            reason="run code",
+            family="python",
+            command="run",
+            args="{not json",  # type: ignore[arg-type]
+        )
+        error = json.loads(result)["data"]["error"]
+        assert error["code"] == "invalid_args"
+        assert "not valid JSON" in error["message"]
+
+    async def test_non_object_json_args_return_invalid_args(self):
+        result = await ax(
+            reason="run code",
+            family="python",
+            command="run",
+            args="[1, 2]",  # type: ignore[arg-type]
+        )
+        error = json.loads(result)["data"]["error"]
+        assert error["code"] == "invalid_args"
+        assert "JSON object" in error["message"]
+
+    async def test_top_level_tool_name_guides_to_direct_call(self):
+        """ax(family='shell') points at the top-level shell tool."""
+        result = await ax(reason="host info", family="shell", command="uname -a")
+        error = json.loads(result)["data"]["error"]
+        assert error["code"] == "unknown_family"
+        assert error["correct_tool"] == "shell"
+        assert "shell(commands=" in error["hint"]
+        assert "top-level tool" in error["message"]
+
+    @pytest.mark.parametrize(
+        "tool", ["read_file", "write_file", "edit_file", "search_files"]
+    )
+    async def test_every_top_level_tool_has_a_guidance_hint(self, tool: str):
+        result = await ax(reason="x", family=tool, command="x")
+        error = json.loads(result)["data"]["error"]
+        assert error["correct_tool"] == tool
+        assert tool in error["hint"]

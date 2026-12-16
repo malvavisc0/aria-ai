@@ -165,7 +165,8 @@ def build_ax_schema(families: Collection[str] | None = None) -> type[BaseModel]:
             Field(
                 default=None,
                 description=(
-                    "Arguments for the command as a JSON object (no 'reason'), "
+                    "Arguments for the command as a JSON object (no 'reason', "
+                    "not a JSON-encoded string), "
                     'e.g. {"query": "solid-state battery 2026"}.'
                 ),
             ),
@@ -445,6 +446,17 @@ def _resolve_entry(
     """Resolve a (loader, inject_action) entry, or return an error response."""
     family_commands = _DISPATCH.get(family)
     if family_commands is None:
+        top_level = _TOP_LEVEL_TOOL_HINTS.get(family)
+        if top_level is not None:
+            return _ax_error(
+                reason,
+                "unknown_family",
+                f"Unknown family: '{family}' — {family} is a top-level tool, "
+                "not an ax family.",
+                available_families=list(_DISPATCH.keys()),
+                correct_tool=family,
+                hint=top_level,
+            )
         return _ax_error(
             reason,
             "unknown_family",
@@ -566,6 +578,63 @@ def _normalize_inputs(
     )
 
 
+def _coerce_call_args(
+    args: Any,
+) -> tuple[dict[str, Any], str | None]:
+    """Turn raw ``args`` from the model into a dict, or explain the error.
+
+    Small models sometimes serialize the args object as a JSON *string*
+    instead of a JSON object; parsing it avoids an opaque
+    ``'str' object has no attribute 'items'`` crash.
+
+    Returns:
+        ``(call_args, None)`` on success or ``({}, error_message)``.
+    """
+    if args is None:
+        return {}, None
+    if isinstance(args, dict):
+        return args, None
+    if isinstance(args, str):
+        try:
+            parsed = json.loads(args) if args.strip() else {}
+        except json.JSONDecodeError as exc:
+            return {}, f"args is not valid JSON: {exc}"
+        if isinstance(parsed, dict):
+            return parsed, None
+        return {}, (
+            f"args must be a JSON object, got {type(parsed).__name__} after "
+            "decoding the string."
+        )
+    return {}, f"args must be a JSON object, got {type(args).__name__}."
+
+
+# Tools the model may try to reach through ax by habit: they are registered
+# as top-level tools next to ax, not as ax families. Point the model at the
+# right call instead of only saying the family is unknown.
+_TOP_LEVEL_TOOL_HINTS: dict[str, str] = {
+    "shell": (
+        "Call the shell tool directly: shell(commands='...', reason='...') "
+        "— do not use ax for shell commands."
+    ),
+    "read_file": (
+        "Call read_file directly: read_file(file_name='...', offset=0, "
+        "length=200, reason='...')."
+    ),
+    "write_file": (
+        "Call write_file directly: write_file(file_name='...', content='...', "
+        "reason='...')."
+    ),
+    "edit_file": (
+        "Call edit_file directly: edit_file(file_name='...', edits=[...], "
+        "reason='...')."
+    ),
+    "search_files": (
+        "Call search_files directly: search_files(mode='name', pattern='...', "
+        "reason='...')."
+    ),
+}
+
+
 # Short verification reminders attached to research-tool results, where the
 # model actually needs them. Keeping them out of the system prompt saves
 # resident prompt budget and puts the reminder next to the evidence.
@@ -637,11 +706,14 @@ def _with_warnings_and_hints(
 
 
 async def _dispatch_ax(
-    reason: str, family: str, command: str, args: dict[str, Any] | None
+    reason: str, family: str, command: str, args: dict[str, Any] | str | None
 ) -> tuple[str, list[str], list[str] | None]:
-    reason, family, command, call_args = _normalize_inputs(
-        reason, family, command, args
+    reason, family, command, _ = _normalize_inputs(
+        reason, family, command, args if isinstance(args, dict) else None
     )
+    call_args, args_error = _coerce_call_args(args)
+    if args_error is not None:
+        return _ax_error(reason, "invalid_args", args_error), [], None
 
     err = _validate_ax_inputs(family, command)
     if err is not None:
