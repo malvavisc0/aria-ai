@@ -1606,6 +1606,9 @@ class AriaTUI(App[None]):
             await self._refresh_threads()
         elif isinstance(event, TurnFailed):
             self._active_answer = None
+            if event.cancelled:
+                # A cancelled turn's notice is not retryable; keep `r` honest.
+                self._last_failed = None
             self._set_status(
                 "Turn cancelled" if event.cancelled else "Turn failed", error=True
             )

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -146,20 +146,27 @@ class KnowledgeScreen(ModalScreen[None]):
         else:
             self.query_one("#knowledge-path", Input).focus()
 
-    def _start(self, awaitable: Awaitable[dict[str, Any]], message: str) -> None:
+    def _start(
+        self, action: Callable[[], Awaitable[dict[str, Any]]], message: str
+    ) -> None:
+        """Run *action* in a worker; ignored while another action is running.
+
+        Takes a factory rather than a ready coroutine: a refused action must
+        not create (and then drop un-awaited) a coroutine object.
+        """
         if self._busy:
             return
         self._set_busy(True)
         self._set_status(message)
         self.run_worker(
-            self._run(awaitable),
+            self._run(action),
             group="knowledge-action",
             exclusive=True,
         )
 
-    async def _run(self, awaitable: Awaitable[dict[str, Any]]) -> None:
+    async def _run(self, action: Callable[[], Awaitable[dict[str, Any]]]) -> None:
         try:
-            result = await awaitable
+            result = await action()
             error = result.get("error")
             if error:
                 self._set_status(str(error), error=True)
@@ -197,7 +204,7 @@ class KnowledgeScreen(ModalScreen[None]):
             self.query_one("#knowledge-path", Input).focus()
             return
         self._pending_remove = None
-        self._start(add_document(value), f"Adding {Path(value).name}…")
+        self._start(lambda: add_document(value), f"Adding {Path(value).name}…")
 
     def _remove_current(self) -> None:
         path = self._selected()
@@ -209,12 +216,12 @@ class KnowledgeScreen(ModalScreen[None]):
             self._set_status(f"Press Remove again to delete {path}", error=True)
             return
         self._pending_remove = None
-        self._start(remove_document(path), f"Removing {path}…")
+        self._start(lambda: remove_document(path), f"Removing {path}…")
 
     def _reindex(self, force: bool) -> None:
         self._pending_remove = None
         label = "Force reindexing…" if force else "Indexing changed files…"
-        self._start(reindex_knowledge(force=force), label)
+        self._start(lambda: reindex_knowledge(force=force), label)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "knowledge-path":

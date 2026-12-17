@@ -172,11 +172,11 @@ class MemoryScreen(ModalScreen[None]):
         try:
             agent_id = agent_id_for(self._user_id)
             ok = await asyncio.to_thread(get_database().delete, entry_id, agent_id)
+            await self._load(self._query)
             if not ok:
                 self._set_status("Entry not found.", error=True)
             else:
                 self._set_status("Deleted.")
-            await self._load(self._query)
         except Exception as exc:
             logger.opt(exception=True).warning("memory delete failed")
             self._set_status(f"Delete failed: {exc}", error=True)
