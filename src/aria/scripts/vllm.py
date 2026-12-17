@@ -33,6 +33,11 @@ from rich.console import Console
 from aria.config.api import Vllm
 from aria.config.folders import Bin
 
+# Install/venv commands are bounded: large wheels make them slow, but a
+# wedged download must fail instead of hanging `aria llm install` forever.
+_INSTALL_TIMEOUT = 3600.0
+_VERSION_TIMEOUT = 30.0
+
 console = Console(width=200)
 error_console = Console(stderr=True, style="bold red", width=200)
 
@@ -191,10 +196,16 @@ def _create_venv(venv: Path) -> None:
         shutil.rmtree(venv)
     if shutil.which("uv"):
         subprocess.run(
-            ["uv", "venv", "--python", sys.executable, str(venv)], check=True
+            ["uv", "venv", "--python", sys.executable, str(venv)],
+            check=True,
+            timeout=_INSTALL_TIMEOUT,
         )
     else:
-        subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
+        subprocess.run(
+            [sys.executable, "-m", "venv", str(venv)],
+            check=True,
+            timeout=_INSTALL_TIMEOUT,
+        )
 
 
 def _make_shim(venv: Path) -> Path:
@@ -294,7 +305,13 @@ def install_vllm(version: str | None = None) -> None:
 
     logger.info(f"Installing vLLM (target={target}): {' '.join(cmd)}")
     try:
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, check=True, timeout=_INSTALL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        error_console.print(
+            f"[red]✗[/red] vLLM installation timed out after "
+            f"{_INSTALL_TIMEOUT / 3600:.0f}h"
+        )
+        raise
     except subprocess.CalledProcessError as exc:
         error_console.print(
             f"[red]✗[/red] vLLM installation failed (exit {exc.returncode})"
@@ -303,7 +320,9 @@ def install_vllm(version: str | None = None) -> None:
 
     _make_shim(venv)
     # Verify the install via the shim.
-    subprocess.run([str(Bin.path / "vllm"), "--version"], check=True)
+    subprocess.run(
+        [str(Bin.path / "vllm"), "--version"], check=True, timeout=_VERSION_TIMEOUT
+    )
     ver = get_vllm_version()
     console.print(f"[green]✓[/green] vLLM {ver} installed successfully")
 

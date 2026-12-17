@@ -6,6 +6,8 @@ This module provides 2 unified read tools:
 - search_files: Find files by name, search contents, or show a folder tree
 """
 
+from __future__ import annotations
+
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -60,8 +62,8 @@ class SearchFilesSchema(BaseModel):
         description="Subdirectories (default: true).",
     )
     max_results: int | None = Field(
-        default=200,
-        description="Max matches (default: 200).",
+        default=500,
+        description="Max matches (default: 500).",
     )
     max_depth: int | None = Field(
         default=3,

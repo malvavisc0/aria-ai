@@ -5,7 +5,63 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
+from aria.tools._network_guard import URLNotPublicError
 from aria.tools.search._url_classifier import URLType, classify_url
+
+
+@pytest.fixture(autouse=True)
+def _no_network_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep classifier tests network-free; the guard has its own tests."""
+    monkeypatch.setattr(
+        "aria.tools.search._url_classifier.validate_public_url", lambda url: url
+    )
+
+
+class TestClassifyUrlGuard:
+    """Classification probes pass through the SSRF guard."""
+
+    def test_non_public_url_is_rejected_before_probing(self):
+        """A private address never reaches the HEAD probe."""
+        with patch(
+            "aria.tools.search._url_classifier.validate_public_url",
+            side_effect=URLNotPublicError("not public"),
+        ):
+            with pytest.raises(URLNotPublicError):
+                classify_url("http://127.0.0.1:9222/json/version")
+
+    def test_redirect_hop_is_guarded(self):
+        """Each redirect hop is validated before being followed."""
+        redirect_resp = MagicMock()
+        redirect_resp.status_code = 302
+        redirect_resp.headers = {"location": "http://169.254.169.254/latest"}
+        final_resp = MagicMock()
+        final_resp.headers = {"content-type": "text/html"}
+        final_resp.status_code = 200
+
+        seen = []
+
+        def _validate(url: str) -> str:
+            seen.append(url)
+            return url
+
+        with (
+            patch(
+                "aria.tools.search._url_classifier.validate_public_url",
+                side_effect=_validate,
+            ) as mock_validate,
+            patch("aria.tools.search._url_classifier.httpx.Client") as mock_client_cls,
+        ):
+            mock_client = MagicMock()
+            mock_client.head.side_effect = [redirect_resp, final_resp]
+            mock_client.__enter__ = MagicMock(return_value=mock_client)
+            mock_client.__exit__ = MagicMock(return_value=False)
+            mock_client_cls.return_value = mock_client
+
+            result = classify_url("https://example.com/file")
+
+        assert result == URLType.WEBSITE
+        assert mock_validate.call_count == 2
+        assert seen[1] == "http://169.254.169.254/latest"
 
 
 class TestClassifyUrlByExtension:

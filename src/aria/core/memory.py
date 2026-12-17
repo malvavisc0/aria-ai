@@ -13,7 +13,7 @@ from loguru import logger
 
 from aria.config.models import Embeddings as EmbeddingsConfig
 from aria.core.history import _trim_to_budget, messages_to_chat_history
-from aria.core.state import _state
+from aria.core.state import AppStateNotInitializedError, _state
 from aria.core.store.store import ConversationStore, MessageRecord
 from aria.llm import get_default_memory
 from aria.llm.memory import BackgroundFlushMemory
@@ -42,9 +42,11 @@ def create_memory(thread_id: str) -> BackgroundFlushMemory:
         raise ValueError("thread_id cannot be None or empty")
 
     vector_db = _state.vector_db
-    assert vector_db is not None
     embed_model = _state.embeddings
-    assert embed_model is not None
+    if vector_db is None or embed_model is None:
+        raise AppStateNotInitializedError(
+            "Vector database and embeddings must be initialized before memory"
+        )
     return BackgroundFlushMemory(
         get_default_memory(
             vector_db=vector_db,
@@ -62,7 +64,7 @@ async def drain_memory(memory: BackgroundFlushMemory | None) -> None:
     try:
         await memory.drain()
     except Exception:
-        logger.warning("Failed to drain background memory flush", exc_info=True)
+        logger.opt(exception=True).warning("Failed to drain background memory flush")
 
 
 async def _reset_memory_for_edit(
@@ -74,9 +76,8 @@ async def _reset_memory_for_edit(
         if _state.vector_db is not None:
             await asyncio.to_thread(_state.vector_db.delete_collection, thread_id)
     except Exception:
-        logger.debug(
+        logger.opt(exception=True).debug(
             f"Could not delete vector collection for {thread_id}",
-            exc_info=True,
         )
 
     messages = await asyncio.to_thread(store.get_messages, thread_id)
@@ -90,7 +91,8 @@ async def restore_chat_history(
     messages: list[MessageRecord],
 ) -> BackgroundFlushMemory:
     """Restore conversation history from persisted messages."""
-    memory = create_memory(thread_id)
+    # ChromaDB's get_or_create_collection is blocking: keep it off the loop.
+    memory = await asyncio.to_thread(create_memory, thread_id)
 
     # The current turn's user row is already persisted by the engine and is
     # re-added by the workflow via ``aput``; keeping it here would make the

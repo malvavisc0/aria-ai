@@ -131,4 +131,6 @@ async def test_academic_source_falls_back_to_abstract(monkeypatch):
     assert fetched.fetch_ok is True
     assert fetched.full_text is False
     assert fetched.readable_text() == "Short abstract."
-    assert fetched.error == "full_text_unavailable"
+    # The abstract fallback succeeded, so the source is not errored even
+    # though full text was unavailable.
+    assert fetched.error is None

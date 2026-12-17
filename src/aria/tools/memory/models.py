@@ -1,5 +1,7 @@
 """SQLAlchemy models for memory store persistence."""
 
+from __future__ import annotations
+
 from datetime import UTC, datetime
 
 from sqlalchemy import Boolean, DateTime, String, Text

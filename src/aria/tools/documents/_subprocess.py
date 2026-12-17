@@ -1,5 +1,7 @@
 """Subprocess bridge to the isolated docling worker. Never imports docling."""
 
+from __future__ import annotations
+
 import json
 import subprocess
 from pathlib import Path

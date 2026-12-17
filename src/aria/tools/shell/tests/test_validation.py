@@ -11,6 +11,7 @@ import pytest
 
 from aria.tools.shell.exceptions import (
     CommandBlockedError,
+    InvalidCommandError,
     WorkingDirectoryError,
 )
 from aria.tools.shell.validation import (
@@ -100,19 +101,19 @@ class TestIsBlockedCommand:
 class TestValidateCommand:
     """Tests for _validate_command function."""
 
-    def test_empty_command_raises_value_error(self):
-        """Test that an empty command raises ValueError."""
-        with pytest.raises(ValueError, match="empty"):
+    def test_empty_command_raises_invalid_command_error(self):
+        """Test that an empty command raises InvalidCommandError."""
+        with pytest.raises(InvalidCommandError, match="empty"):
             _validate_command("")
 
-    def test_whitespace_only_raises_value_error(self):
-        """Test that whitespace-only command raises ValueError."""
-        with pytest.raises(ValueError, match="empty"):
+    def test_whitespace_only_raises_invalid_command_error(self):
+        """Test that whitespace-only command raises InvalidCommandError."""
+        with pytest.raises(InvalidCommandError, match="empty"):
             _validate_command("   ")
 
-    def test_too_long_command_raises_value_error(self):
-        """Test that an excessively long command raises ValueError."""
-        with pytest.raises(ValueError, match="too long"):
+    def test_too_long_command_raises_invalid_command_error(self):
+        """Test that an excessively long command raises InvalidCommandError."""
+        with pytest.raises(InvalidCommandError, match="too long"):
             _validate_command("a" * 10001)
 
     def test_blocked_command_dd_raises_error(self):

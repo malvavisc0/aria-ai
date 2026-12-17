@@ -49,8 +49,15 @@ class SteeringInbox:
             self._queue.put_nowait(message)
 
     def close(self) -> None:
-        """Stop accepting messages for this turn."""
+        """Stop accepting messages and drain anything still queued.
+
+        A message accepted during the final answer stream is never handed
+        to the workflow, but the frontend was told it was queued — so it is
+        drained here for the engine to persist as a steered user row
+        instead of being silently dropped.
+        """
         self.closed = True
+        self.drain()
 
     def drain(self) -> list[str]:
         """Return and clear every queued message (non-blocking)."""

@@ -18,6 +18,28 @@ def _preflight_ok():
     return _Result()
 
 
+def test_server_run_refuses_when_already_running() -> None:
+    """A foreground run must not pretend to serve over a live background API."""
+    with (
+        patch("aria.cli.server._ensure_endpoint_reachable", return_value=False),
+        patch(
+            "aria.cli.server.run_preflight_checks",
+            return_value=_preflight_ok(),
+        ),
+        patch("aria.cli.server._print_preflight_result", return_value=True),
+        patch("aria.cli.server.ServerManager") as mock_manager_cls,
+    ):
+        mock_manager = mock_manager_cls.return_value
+        mock_manager.is_running.return_value = True
+        mock_manager.pid = 4242
+
+        result = runner.invoke(app, ["run"])
+
+    assert result.exit_code == 1
+    assert "already running" in result.output
+    mock_manager.run.assert_not_called()
+
+
 def test_server_run_shows_clean_failure_panel() -> None:
     with (
         patch("aria.cli.server._ensure_endpoint_reachable", return_value=False),
@@ -40,6 +62,7 @@ def test_server_run_shows_clean_failure_panel() -> None:
         mock_manager = mock_manager_cls.return_value
         mock_manager.host = "127.0.0.1"
         mock_manager.port = 9876
+        mock_manager.is_running.return_value = False
         mock_manager.run.side_effect = RuntimeError("API exited with status 1")
 
         result = runner.invoke(app, ["run"])
@@ -75,6 +98,7 @@ def test_server_run_shows_captured_error_after_clean_return() -> None:
         mock_manager = mock_manager_cls.return_value
         mock_manager.host = "127.0.0.1"
         mock_manager.port = 9876
+        mock_manager.is_running.return_value = False
         mock_manager.run.return_value = None
 
         result = runner.invoke(app, ["run"])

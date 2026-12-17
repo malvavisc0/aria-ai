@@ -6,6 +6,8 @@ extensions (BLOCKED_EXTENSIONS) which are exactly what this tool
 converts.
 """
 
+from __future__ import annotations
+
 from pathlib import Path
 
 from aria.tools.files.exceptions import FileOperationError, FileSecurityError

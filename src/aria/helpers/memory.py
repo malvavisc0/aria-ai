@@ -10,6 +10,10 @@ from pathlib import Path
 
 from loguru import logger
 
+# RAM probes are bounded: a wedged sysctl must fail open instead of
+# hanging preflight or startup.
+_PROBE_TIMEOUT = 10.0
+
 
 def get_model_file_size(model_path: Path) -> int:
     """Get total size of a model directory (or single file) in MB.
@@ -53,6 +57,7 @@ def detect_system_ram() -> tuple[int, int]:
                 capture_output=True,
                 text=True,
                 check=True,
+                timeout=_PROBE_TIMEOUT,
             )
             total_mb = int(result.stdout.strip()) // (1024 * 1024)
 
@@ -62,6 +67,7 @@ def detect_system_ram() -> tuple[int, int]:
                 capture_output=True,
                 text=True,
                 check=True,
+                timeout=_PROBE_TIMEOUT,
             )
             page_size = int(page_size_result.stdout.strip())
 
@@ -70,6 +76,7 @@ def detect_system_ram() -> tuple[int, int]:
                 capture_output=True,
                 text=True,
                 check=True,
+                timeout=_PROBE_TIMEOUT,
             )
             pages_free = 0
             pages_inactive = 0
@@ -99,6 +106,7 @@ def detect_system_ram() -> tuple[int, int]:
 
     except (
         subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
         FileNotFoundError,
         ValueError,
         OSError,

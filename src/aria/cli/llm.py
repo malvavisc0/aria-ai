@@ -89,13 +89,19 @@ def install_command(
         aria llm install --version 0.24.0
         ```
     """
+    if _remote_notice("install"):
+        # Installing a local vLLM venv in remote mode would leave a
+        # venv no other lifecycle command will touch (they all refuse in
+        # remote mode).
+        return
+
     from aria.scripts.vllm import install_vllm
 
     try:
         install_vllm(version=version)
     except Exception as e:
         error_console.print(f"[red]✗[/red] Installation failed: {e}")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 def _resolve_update_target(version: str | None, latest: bool) -> str:

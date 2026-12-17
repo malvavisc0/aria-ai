@@ -58,7 +58,6 @@ class AppState(BaseModel):
     knowledge_watch_task: asyncio.Task[None] | None = None
     schedule_task: asyncio.Task[None] | None = None
     startup_complete: bool = False
-    startup_event: asyncio.Event = asyncio.Event()
 
     def served_context_window(self) -> int | None:
         """Return the window the chat endpoint serves, or the config fallback.

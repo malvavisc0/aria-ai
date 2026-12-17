@@ -16,12 +16,14 @@ from llama_index.core.agent.workflow import (
 )
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 from llama_index.core.tools.types import ToolOutput
+from llama_index.core.workflow import WorkflowRuntimeError
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
 from aria.core.engine import ConversationEngine
 from aria.core.events import (
     AnswerDelta,
+    ThreadRenamed,
     ToolCallFinished,
     ToolCallStarted,
     TurnFailed,
@@ -376,7 +378,7 @@ async def test_max_iterations_error_is_humanized(
         async def stream_events(self):
             for _ in ():
                 yield
-            raise RuntimeError(
+            raise WorkflowRuntimeError(
                 "Max iterations of 50 reached! Either something went wrong, "
                 "or you can increase the max iterations with "
                 "`.run(.., max_iterations=...)`."
@@ -687,6 +689,164 @@ async def test_steer_during_turn_emits_event_and_persists_user_message(
     assert roles == ["user", "user", "assistant"]
     assert messages[1].metadata.get("steered") is True
     assert messages[1].content == "actually check the docs"
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_steer_during_final_answer_is_persisted_not_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A message accepted after the last LLM step is persisted, not lost."""
+    from aria.core.events import Steered
+    from aria.core.steering import active_inbox
+
+    store, user_id, thread_id = _make_store()
+
+    class FinalAnswerHandler:
+        async def stream_events(self):
+            # Steer after the final LLM step: no later drain can pick it up.
+            inbox = active_inbox(thread_id)
+            assert inbox is not None
+            inbox.push("one more thing")
+            yield AgentStream(delta="done", response="done", current_agent_name="Aria")
+
+        def __await__(self):
+            async def done() -> AgentOutput:
+                return AgentOutput(
+                    response=ChatMessage(role=MessageRole.ASSISTANT, content="done"),
+                    current_agent_name="Aria",
+                )
+
+            return done().__await__()
+
+    _patch_turn_common(monkeypatch, FakeWorkflow(FinalAnswerHandler()))
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    steered = [event for event in events if isinstance(event, Steered)]
+    assert [event.text for event in steered] == ["one more thing"]
+    messages = store.get_messages(thread_id)
+    assert [m.role for m in messages] == ["user", "user", "assistant"]
+    assert messages[1].metadata.get("steered") is True
+    assert messages[1].content == "one more thing"
+    # The finished assistant row was bumped after the steered user row.
+    assert messages[-1].content == "done"
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_first_turn_titles_thread_before_turn_finished(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rename event is emitted before TurnFinished; nothing slow is awaited after it."""
+    store, user_id, thread_id = _make_store()
+    store.rename_conversation(thread_id, "Untitled")
+    final = AgentOutput(
+        response=ChatMessage(role=MessageRole.ASSISTANT, content="ok"),
+        current_agent_name="Aria",
+    )
+    _patch_turn_common(monkeypatch, FakeWorkflow(FakeHandler([], final)))
+
+    async def _title(*_args: Any, **_kwargs: Any) -> str:
+        return "Fresh Title"
+
+    monkeypatch.setattr("aria.core.engine.maybe_title_thread", _title)
+
+    engine = ConversationEngine(store)
+    events = [
+        event
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        )
+    ]
+
+    names = [type(event).__name__ for event in events]
+    assert "ThreadRenamed" in names
+    assert names.index("ThreadRenamed") < names.index("TurnFinished")
+    renamed = next(event for event in events if isinstance(event, ThreadRenamed))
+    assert renamed.title == "Fresh Title"
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_before_workflow_marks_turn_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancellation while building the prompt persists a cancelled turn."""
+    store, user_id, thread_id = _make_store()
+    workflow = FakeWorkflow(ExplodingHandler())  # must never run
+    _patch_turn_common(monkeypatch, workflow)
+
+    async def _cancelled_prompt(_request: Any) -> tuple[str, dict[str, Any]]:
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr("aria.core.engine.handle_request", _cancelled_prompt)
+
+    engine = ConversationEngine(store)
+    events = []
+    with pytest.raises(asyncio.CancelledError):
+        async for event in engine.run_turn(
+            TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+        ):
+            events.append(event)
+
+    assert workflow.calls == []
+    failed = next(event for event in events if isinstance(event, TurnFailed))
+    assert failed.cancelled is True
+    assert failed.error == "cancelled"
+    messages = store.get_messages(thread_id)
+    assert messages[1].metadata["cancelled"] is True
+    assert messages[1].metadata["error"] == "cancelled"
+    await engine.close()
+
+
+@pytest.mark.asyncio
+async def test_abandoned_stream_persists_partial_and_releases_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """aclose() finishes the inner cleanup before the active-turn guard is released."""
+
+    class HangingAfterDeltaHandler:
+        async def stream_events(self):
+            yield AgentStream(
+                delta="partial", response="partial", current_agent_name="Aria"
+            )
+            await asyncio.Event().wait()  # hang like a slow model call
+
+        def __await__(self):
+            async def done() -> AgentOutput:
+                return AgentOutput(
+                    response=ChatMessage(role=MessageRole.ASSISTANT, content="partial"),
+                    current_agent_name="Aria",
+                )
+
+            return done().__await__()
+
+    store, user_id, thread_id = _make_store()
+    _patch_turn_common(monkeypatch, FakeWorkflow(HangingAfterDeltaHandler()))
+    from aria.core.engine import is_turn_active
+
+    engine = ConversationEngine(store)
+    stream = engine.run_turn(
+        TurnRequest(thread_id=thread_id, user_id=user_id, text="hello")
+    )
+    seen = []
+    async for event in stream:
+        seen.append(event)
+        if isinstance(event, AnswerDelta):
+            break
+    assert is_turn_active(thread_id)
+    await stream.aclose()
+
+    assert not is_turn_active(thread_id)
+    messages = store.get_messages(thread_id)
+    assert messages[1].content == "partial"
+    assert messages[1].metadata["error"] == "abandoned"
     await engine.close()
 
 

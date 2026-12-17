@@ -160,20 +160,21 @@ def tool_function(
     3. validation decorator (optional)
 
     Args:
-        operation_name: Operation name passed to the decorator factory.
+        operation_name: Name of the operation passed to the decorator factory.
         validate: Keyword args for validation_decorator.
         error_handler: Decorator factory that accepts operation_name.
-        validation_decorator: Decorator factory that accepts validation kwargs.
+        validation_decorator: Decorator factory that accepts
+            (operation_name, **validation kwargs).
 
     Returns:
-        Callable: A decorator that applies the composed wrappers.
+        A decorator that applies the composed wrappers.
     """
 
     def decorator(func: Callable) -> Callable:
         result = func
 
         if validation_decorator is not None and validate is not None:
-            result = validation_decorator(**validate)(result)
+            result = validation_decorator(operation_name, **validate)(result)
 
         # The error handler must be outermost so it also catches argument
         # binding errors raised by the validation wrapper itself.

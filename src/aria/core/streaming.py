@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -205,7 +205,7 @@ def _counts_as_failure(output: str | dict[str, Any]) -> bool:
 async def stream_agent_response(
     handler: Any,
     accumulator: StreamAccumulator,
-) -> AsyncIterator[TurnEvent]:
+) -> AsyncGenerator[TurnEvent, None]:
     """Yield events from *handler* and fill *accumulator* with the result.
 
     On an exception after content was emitted, ``accumulator.answer_text``
@@ -299,7 +299,5 @@ async def stream_agent_response(
             answer_parts.append(fallback)
             yield AnswerDelta(fallback)
 
-    except Exception:
-        raise
     finally:
         accumulator.answer_text = "".join(answer_parts).strip()

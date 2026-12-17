@@ -5,13 +5,20 @@ This module contains decorators used to add cross-cutting concerns like
 error handling and validation to file operation functions.
 """
 
+from __future__ import annotations
+
 import inspect
 from collections.abc import Callable
 from functools import wraps
+from typing import Any
 
 from loguru import logger
 
-from aria.tools.files._internals import _error_response, _validate_inputs
+from aria.tools.files._internals import (
+    _error_response,
+    _looks_like_argument_error,
+    _validate_inputs,
+)
 from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 
 
@@ -23,16 +30,6 @@ def _accepted_parameters(func: Callable) -> list[str]:
         if param.kind
         in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
     ]
-
-
-def _looks_like_argument_error(exc: TypeError) -> bool:
-    """Distinguish malformed tool-call kwargs from real TypeError bugs."""
-    text = str(exc)
-    return (
-        "missing" in text
-        or "unexpected keyword" in text
-        or "positional argument" in text
-    )
 
 
 def with_file_operation_error_handling(operation_name: str) -> Callable:
@@ -108,13 +105,17 @@ def with_file_operation_error_handling(operation_name: str) -> Callable:
     return decorator
 
 
-def with_input_validation(**validation_params) -> Callable:
+def with_input_validation(
+    operation_name: str, **validation_params: bool
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Decorator for input validation in file operations.
 
     Validates inputs before the function executes. This decorator should be
     applied before the error handling decorator.
 
     Args:
+        operation_name: Operation name used in the error response so the
+            model sees which call failed validation
         **validation_params: Parameters to pass to _validate_inputs
             - contents: str - Content to validate
             - chunk_size: int - Chunk size to validate
@@ -126,14 +127,14 @@ def with_input_validation(**validation_params) -> Callable:
         Decorator function that validates inputs before execution
 
     Example:
-        @with_input_validation(contents=True, offset=True)
+        @with_input_validation("write_file", contents=True, offset=True)
         def my_function(file_name: str, contents: str, offset: int):
             ...
     """
 
-    def decorator(func: Callable) -> Callable:
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(func)
-        def wrapper(*args, **kwargs):
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
             # Get function signature to map args to param names.
             # bind_partial tolerates a missing reason/file_name: the
             # error-handling decorator turns the eventual TypeError into a
@@ -143,7 +144,7 @@ def with_input_validation(**validation_params) -> Callable:
             bound_args.apply_defaults()
 
             # Build validation kwargs
-            validate_kwargs = {}
+            validate_kwargs: dict[str, Any] = {}
 
             # Always validate file_name (first argument)
             file_name = bound_args.arguments.get("file_name")
@@ -164,21 +165,16 @@ def with_input_validation(**validation_params) -> Callable:
                 )
                 try:
                     _validate_inputs(**validate_kwargs)
-                except FileSecurityError as exc:
+                except (
+                    FileSecurityError,
+                    FileOperationError,
+                    TypeError,
+                    ValueError,
+                ) as exc:
+                    # Expected validation failures are the caller's mistake,
+                    # but the response must still name the real operation.
                     file_identifier = validate_kwargs.get("file_name", "unknown")
-                    return _error_response(
-                        "input_validation", file_identifier, exc, reason
-                    )
-                except FileOperationError as exc:
-                    file_identifier = validate_kwargs.get("file_name", "unknown")
-                    return _error_response(
-                        "input_validation", file_identifier, exc, reason
-                    )
-                except Exception as exc:  # pragma: no cover
-                    file_identifier = validate_kwargs.get("file_name", "unknown")
-                    return _error_response(
-                        "input_validation", file_identifier, exc, reason
-                    )
+                    return _error_response(operation_name, file_identifier, exc, reason)
 
             return func(*args, **kwargs)
 

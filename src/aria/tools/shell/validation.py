@@ -4,12 +4,15 @@ This module provides security validation functions for shell commands,
 including blocked command detection and working directory validation.
 """
 
+from __future__ import annotations
+
 import re
 from pathlib import Path
 
 from aria.tools.shell.constants import BASE_DIR, BLOCKED_COMMANDS, MAX_LINE_LENGTH
 from aria.tools.shell.exceptions import (
     CommandBlockedError,
+    InvalidCommandError,
     WorkingDirectoryError,
 )
 
@@ -83,13 +86,15 @@ def _validate_command(command: str) -> None:
 
     Raises:
         CommandBlockedError: If the command contains a blocked command.
-        ValueError: If the command is empty or too long.
+        InvalidCommandError: If the command is empty or too long.
     """
     if not command or not command.strip():
-        raise ValueError("Command cannot be empty")
+        raise InvalidCommandError("Command cannot be empty")
 
     if len(command) > MAX_LINE_LENGTH:
-        raise ValueError("Command too long")
+        raise InvalidCommandError(
+            f"Command too long ({len(command)} > {MAX_LINE_LENGTH} characters)"
+        )
 
     if _is_blocked_command(command):
         raise CommandBlockedError(

@@ -4,6 +4,8 @@ This module provides timeout limits and command whitelists for safe
 shell command execution.
 """
 
+from __future__ import annotations
+
 import os
 from pathlib import Path
 

@@ -1,7 +1,12 @@
 """Tests for shared utility functions in utils.py."""
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
+from typing import Any
+
+from loguru import logger
 
 from aria.tools import (
     safe_json,
@@ -184,24 +189,40 @@ class TestSafeJson:
 class TestToolErrorLogging:
     """Expected tool errors must not dump tracebacks over the terminal."""
 
-    def test_expected_tool_error_logs_without_traceback(self, caplog):
+    @contextmanager
+    def _capture_error_records(self) -> Iterator[list[Any]]:
+        """Capture loguru ERROR records emitted inside the block."""
+        records: list[Any] = []
+
+        def _sink(message: Any) -> None:
+            records.append(message.record)
+
+        sink_id = logger.add(_sink, level="ERROR")
+        try:
+            yield records
+        finally:
+            logger.remove(sink_id)
+
+    def test_expected_tool_error_logs_without_traceback(self):
         from aria.tools._network_guard import URLNotPublicError
 
-        with caplog.at_level("ERROR", logger="aria.tools.utils"):
+        with self._capture_error_records() as records:
             tool_error_response(
                 tool="download",
                 reason="fetch",
                 exc=URLNotPublicError("blocked"),
             )
 
-        assert not caplog.records[-1].exc_info
+        assert records, "expected an ERROR record"
+        assert records[-1]["exception"] is None
 
-    def test_unexpected_error_keeps_traceback(self, caplog):
-        with caplog.at_level("ERROR", logger="aria.tools.utils"):
+    def test_unexpected_error_keeps_traceback(self):
+        with self._capture_error_records() as records:
             tool_error_response(
                 tool="download",
                 reason="fetch",
                 exc=RuntimeError("boom"),
             )
 
-        assert caplog.records[-1].exc_info is not None
+        assert records, "expected an ERROR record"
+        assert records[-1]["exception"] is not None

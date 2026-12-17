@@ -84,9 +84,11 @@ def _sanitize_tool_call_args(arguments: Any) -> dict[str, Any]:
     if recovered is not None:
         return recovered
 
-    logger.warning(
-        "Could not sanitize tool-call arguments, defaulting to {{}}: {}",
-        arguments[:200],
+    # Arguments can embed secrets (tokens, shell commands): log the
+    # failure at DEBUG without the payload.
+    logger.debug(
+        "Could not sanitize tool-call arguments ({} chars), defaulting to {{}}",
+        len(arguments) if isinstance(arguments, str) else -1,
     )
     return {}
 
@@ -95,12 +97,15 @@ def _sanitize_tool_call_arguments_json(arguments: Any) -> str:
     """Return a JSON string safe for OpenAI-compatible `function.arguments`.
 
     vLLM expects `function.arguments` to remain a JSON string, not a Python
-    dict. This helper preserves that wire-format invariant.
+    dict. This helper preserves that wire-format invariant. A string that
+    already parses as JSON is returned untouched: re-serializing it would
+    only reformat it (spacing, key order) and trigger a needless rebuild
+    of the carrying message.
     """
     if isinstance(arguments, str):
         try:
-            parsed = json.loads(arguments)
-            return json.dumps(parsed, ensure_ascii=False)
+            json.loads(arguments)
+            return arguments
         except (json.JSONDecodeError, ValueError):
             pass
 
@@ -238,11 +243,13 @@ def _build_sanitized_message(
     new_blocks: list,
     ak_copy: dict[str, Any] | None,
 ) -> ChatMessage:
+    # content must NOT be passed: ChatMessage.__init__ rebuilds blocks from
+    # a non-None content and would drop the very tool-call blocks that were
+    # just sanitized. Text is preserved via the blocks themselves.
     return ChatMessage(
         role=msg.role,
         blocks=new_blocks,
         additional_kwargs=ak_copy or msg.additional_kwargs,
-        content=msg.content,
     )
 
 

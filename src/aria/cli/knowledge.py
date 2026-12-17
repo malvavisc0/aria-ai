@@ -9,6 +9,7 @@ import json
 from typing import Annotated, TypedDict, cast
 
 import typer
+from loguru import logger
 from rich.console import Console
 from rich.table import Table
 
@@ -94,21 +95,28 @@ def _reindex_sync(force: bool) -> ReindexResult:
         return {"error": "Knowledge hub is disabled (ARIA_KNOWLEDGE_ENABLED != 'true')"}
 
     async def run() -> ReindexResult:
+        # Lazy: the heavy state/vector/embedding stack stays off the CLI
+        # import path until a reindex is actually requested.
         from aria.core.startup import init_vector_db, load_embeddings_sync
-        from aria.core.state import _state
+        from aria.core.state import get_state
         from aria.server.knowledge_hub import KnowledgeHubIndexer
         from aria.tools.database import get_tools_database
 
-        get_tools_database().create_tables()
-        if _state.vector_db is None:
-            init_vector_db()
-        if _state.embeddings is None:
+        # Both create_tables and the vector DB initializer are blocking
+        # I/O: keep them off the event loop (§6). get_state() keeps the
+        # documented state access contract.
+        state = get_state()
+        await asyncio.to_thread(lambda: get_tools_database().create_tables())
+        if state.vector_db is None:
+            await asyncio.to_thread(init_vector_db)
+        if state.embeddings is None:
             await asyncio.to_thread(load_embeddings_sync)
         return cast(ReindexResult, await KnowledgeHubIndexer().reindex(force=force))
 
     try:
         return asyncio.run(run())
     except Exception as exc:
+        logger.opt(exception=True).warning("CLI reindex failed")
         return {"error": str(exc)}
 
 

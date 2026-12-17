@@ -2,35 +2,18 @@
 
 Thread history helpers for the conversation store.
 The functions enforce the structural invariants required by
-OpenAI/Mistral-compatible chat templates.
+OpenAI/Mistral-compatible chat templates. The store persists only user
+and assistant rows (tool calls live in the ``tool_runs`` table), so the
+sanitiser never sees tool-role messages or tool-call blocks.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
-from llama_index.core.base.llms.types import (
-    ChatMessage,
-    MessageRole,
-    ToolCallBlock,
-)
+from llama_index.core.base.llms.types import ChatMessage, MessageRole
 
 from aria.core.store.store import MessageRecord
-
-
-def _message_tool_call_count(msg: ChatMessage) -> int:
-    """Return the number of tool calls advertised by an assistant message."""
-    block_calls = sum(1 for block in msg.blocks if isinstance(block, ToolCallBlock))
-    if block_calls:
-        return block_calls
-    kwarg_calls = msg.additional_kwargs.get("tool_calls")
-    if kwarg_calls:
-        return len(kwarg_calls)
-    return 0
-
-
-def _is_tool_message(msg: ChatMessage) -> bool:
-    return msg.role == MessageRole.TOOL
 
 
 def _deduplicate_messages(messages: list[ChatMessage]) -> list[ChatMessage]:
@@ -44,14 +27,7 @@ def _deduplicate_messages(messages: list[ChatMessage]) -> list[ChatMessage]:
     deduplicated: list[ChatMessage] = []
     for msg in messages:
         prev = deduplicated[-1] if deduplicated else None
-        can_collapse = (
-            prev is not None
-            and prev.role == msg.role
-            and not _is_tool_message(msg)
-            and _message_tool_call_count(prev) == 0
-            and _message_tool_call_count(msg) == 0
-        )
-        if can_collapse and prev is not None:
+        if prev is not None and prev.role == msg.role:
             if msg.role == MessageRole.USER and (
                 prev.additional_kwargs.get("steered")
                 or msg.additional_kwargs.get("steered")
@@ -69,36 +45,6 @@ def _deduplicate_messages(messages: list[ChatMessage]) -> list[ChatMessage]:
     return deduplicated
 
 
-def _validate_tool_groups(messages: list[ChatMessage]) -> list[ChatMessage]:
-    """Keep assistant tool-call groups only when every call has a result."""
-    validated: list[ChatMessage] = []
-    i = 0
-    n = len(messages)
-    while i < n:
-        msg = messages[i]
-        if _is_tool_message(msg):
-            i += 1
-            continue
-
-        call_count = _message_tool_call_count(msg)
-        if call_count > 0:
-            j = i + 1
-            tool_msgs: list[ChatMessage] = []
-            while j < n and _is_tool_message(messages[j]):
-                tool_msgs.append(messages[j])
-                j += 1
-            if len(tool_msgs) >= call_count:
-                validated.append(msg)
-                validated.extend(tool_msgs[:call_count])
-            i = j
-            continue
-
-        validated.append(msg)
-        i += 1
-
-    return validated
-
-
 def _trim_history(
     messages: list[ChatMessage], drop_trailing_user: bool
 ) -> list[ChatMessage]:
@@ -106,14 +52,8 @@ def _trim_history(
     while messages and messages[0].role != MessageRole.USER:
         messages.pop(0)
 
-    while messages:
-        last = messages[-1]
-        if _message_tool_call_count(last) > 0 or (
-            drop_trailing_user and last.role == MessageRole.USER
-        ):
-            messages.pop()
-        else:
-            break
+    while messages and drop_trailing_user and messages[-1].role == MessageRole.USER:
+        messages.pop()
 
     return messages
 
@@ -127,23 +67,17 @@ def _sanitize_chat_history(
     if not chat_history:
         return chat_history
     return _trim_history(
-        _validate_tool_groups(_deduplicate_messages(chat_history)),
+        _deduplicate_messages(chat_history),
         drop_trailing_user,
     )
 
 
 def _last_user_assistant_pair(messages: list[ChatMessage]) -> list[ChatMessage]:
-    """Return the last user message and its immediate successor.
-
-    An assistant message that advertises tool calls is only structurally
-    valid when its tool results follow, which a two-message pair can never
-    provide — such a successor is dropped so the chat-template invariant
-    holds even on the budget-fallback path.
-    """
+    """Return the last user message and its immediate successor, if any."""
     for i in range(len(messages) - 1, -1, -1):
         if messages[i].role == MessageRole.USER:
             successor = messages[i + 1] if i + 1 < len(messages) else None
-            if successor is None or _message_tool_call_count(successor) > 0:
+            if successor is None:
                 return [messages[i]]
             return [messages[i], successor]
     return messages[-1:] if messages else []

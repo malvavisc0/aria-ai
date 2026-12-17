@@ -18,6 +18,10 @@ from aria.config.pdf import DoclingVenv, Pdf
 from aria.helpers.nvidia import get_cuda_version, pypi_torch_supports_cuda
 from aria.scripts.vllm import _create_venv  # reuse the venv builder
 
+# Large torch wheels make the install slow, but a wedged download must
+# fail instead of hanging `aria documents install` forever.
+_INSTALL_TIMEOUT = 3600.0
+
 # Heavy deps installed into the isolated venv (immutable — never mutate).
 _PACKAGES: tuple[str, ...] = (
     "docling>=2.158.0",  # Granite Docling V2 presets / DocLang
@@ -150,30 +154,47 @@ def install_docling() -> None:
 
     # Editable install of the worker package + heavy runtime deps.
     worker_src = Path(__file__).resolve().parents[2] / "worker"
-    cmd = [
-        "uv",
-        "--no-config",
-        "pip",
-        "install",
-        "--python",
-        str(py),
-        "-e",
-        str(worker_src),
-    ]
-    cmd += [*_PACKAGES]
-    # CUDA 13+: PyPI's default torch wheels are CUDA 13 builds, so no
-    # extra index is needed.  CUDA 12.x / CPU: pin the index so the
-    # correct torch variant wins (unsafe-best-match so the cu126/cpu
-    # wheel actually beats PyPI's default-CUDA wheel).
+    # _create_venv falls back to stdlib venv when uv is absent, so the
+    # install must fall back to that venv's pip the same way (mirrors
+    # install_vllm).
     torch_index = _resolve_torch_index()
-    if torch_index is not None:
-        cmd += [
-            "--extra-index-url",
-            torch_index,
-            "--index-strategy",
-            "unsafe-best-match",
+    if shutil.which("uv"):
+        # `--no-config` isolates this install from Aria's own [tool.uv]
+        # (mirrors scripts/vllm.py).
+        cmd = [
+            "uv",
+            "--no-config",
+            "pip",
+            "install",
+            "--python",
+            str(py),
+            "-e",
+            str(worker_src),
         ]
-    subprocess.run(cmd, check=True)
+        cmd += [*_PACKAGES]
+        # CUDA 13+: PyPI's default torch wheels are CUDA 13 builds, so no
+        # extra index is needed.  CUDA 12.x / CPU: pin the index so the
+        # correct torch variant wins (unsafe-best-match so the cu126/cpu
+        # wheel actually beats PyPI's default-CUDA wheel).
+        if torch_index is not None:
+            cmd += [
+                "--extra-index-url",
+                torch_index,
+                "--index-strategy",
+                "unsafe-best-match",
+            ]
+    else:
+        cmd = [str(py), "-m", "pip", "install", "-e", str(worker_src)]
+        cmd += [*_PACKAGES]
+        if torch_index is not None:
+            cmd += ["--extra-index-url", torch_index]
+
+    try:
+        subprocess.run(cmd, check=True, timeout=_INSTALL_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"docling installation timed out after {_INSTALL_TIMEOUT}s"
+        ) from exc
 
     _make_shim(venv)
 

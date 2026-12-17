@@ -192,13 +192,14 @@ async def _owned_conversation(
 ) -> ConversationRecord:
     """Return the thread when it exists and belongs to ``user``.
 
-    Missing and foreign threads are indistinguishable (both 404) so thread
-    ids cannot be enumerated through the API.
+    Missing, foreign, and legacy unowned threads are indistinguishable
+    (all 404) so thread ids cannot be enumerated through the API. A
+    ``user_id is None`` row predates multi-user support and has no owner
+    to match: treating it as owned by everyone would let any
+    authenticated user read, append to, and delete it.
     """
     conversation = await asyncio.to_thread(store.get_conversation, thread_id)
-    if conversation is None or (
-        conversation.user_id is not None and conversation.user_id != user.id
-    ):
+    if conversation is None or conversation.user_id != user.id:
         raise ApiError(
             status_code=404,
             code="thread_not_found",
@@ -278,7 +279,9 @@ def _safe_attachments(raw_paths: list[str]) -> list[str]:
                 if candidate.is_absolute()
                 else (base / candidate).resolve()
             )
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
+            # ValueError: embedded NUL bytes and similar malformed paths
+            # are a client error, not a 500.
             raise ApiError(
                 status_code=400,
                 code="invalid_attachment_path",
@@ -390,6 +393,16 @@ async def post_message(
     user = await _user(store, _user_id(request))
     await _owned_conversation(store, thread_id, user)
     if body.steer:
+        if body.attachments:
+            raise ApiError(
+                status_code=400,
+                code="attachments_not_supported",
+                message="Attachments are not supported for steered messages.",
+                how_to_fix=(
+                    "Send attachments with a regular message, or omit them "
+                    "when steering."
+                ),
+            )
         if not steer_turn(thread_id, body.text):
             raise ApiError(
                 status_code=409,

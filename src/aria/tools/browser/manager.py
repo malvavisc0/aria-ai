@@ -23,6 +23,8 @@ Example:
     ```
 """
 
+from __future__ import annotations
+
 import asyncio
 import hashlib
 import subprocess
@@ -30,7 +32,7 @@ import urllib.request
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
-from typing import cast
+from typing import IO, cast
 
 from loguru import logger
 from playwright.async_api import (
@@ -42,6 +44,7 @@ from playwright.async_api import (
     async_playwright,
 )
 
+from aria.config.folders import Debug
 from aria.core.citations import _is_public_http
 from aria.tools import tool_error_response, tool_success_response
 from aria.tools._network_guard import HostUnreachableError, ensure_host_reachable
@@ -117,6 +120,11 @@ class BrowserManager:
         self._port = port
         self._stealth = stealth
         self._process: subprocess.Popen | None = None
+        # Stderr of the browser process is redirected to a log file: an
+        # undrained PIPE would block the browser once its OS buffer fills,
+        # and the log keeps startup failures diagnosable.
+        self._stderr_sink: IO[bytes] | None = None
+        self._stderr_sink_path = Debug.path / "browser.log"
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self._context: BrowserContext | None = None
@@ -151,22 +159,31 @@ class BrowserManager:
                 cmd.append("--stealth")
             logger.debug(f"Starting browser: {' '.join(cmd)}")
 
-            self._process = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
+            def _spawn() -> subprocess.Popen:
+                self._stderr_sink_path.parent.mkdir(parents=True, exist_ok=True)
+                # stdout is discarded; stderr goes to the log file. Neither
+                # pipe is ever drained, so a PIPE here would deadlock the
+                # browser once its buffer fills.
+                self._stderr_sink = open(self._stderr_sink_path, "ab")
+                return subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=self._stderr_sink,
+                )
+
+            self._process = await asyncio.to_thread(_spawn)
 
             if not await self._wait_for_cdp():
-                process = self._process
-                self._cleanup_process()
+                await asyncio.to_thread(self._cleanup_process)
                 stderr = ""
-                if process is not None and process.stderr is not None:
-                    try:
-                        stderr = process.stderr.read(4096) or ""
-                    except Exception as exc:
-                        logger.debug(f"Could not read browser stderr: {exc}")
+                try:
+                    stderr = (
+                        await asyncio.to_thread(
+                            self._stderr_sink_path.read_text, errors="replace"
+                        )
+                    )[-4096:]
+                except OSError as exc:
+                    logger.debug(f"Could not read browser stderr log: {exc}")
                 detail = f": {stderr.strip()[-500:]}" if stderr.strip() else ""
                 logger.error(f"Browser CDP endpoint did not become ready{detail}")
                 return False
@@ -213,24 +230,32 @@ class BrowserManager:
             finally:
                 self._playwright = None
 
-        self._cleanup_process()
+        # terminate/wait/kill are blocking; keep them off the event loop.
+        await asyncio.to_thread(self._cleanup_process)
         self._context = None
         self._page = None
         logger.info("Browser stopped")
 
     def _cleanup_process(self) -> None:
-        """Terminate the browser subprocess."""
-        if self._process:
+        """Terminate the browser subprocess and close the stderr sink."""
+        process = self._process
+        self._process = None
+        sink = self._stderr_sink
+        self._stderr_sink = None
+        if process is not None:
             try:
-                self._process.terminate()
-                self._process.wait(timeout=5)
+                process.terminate()
+                process.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                self._process.kill()
-                self._process.wait()
+                process.kill()
+                process.wait()
             except Exception as e:
                 logger.warning(f"Error terminating browser: {e}")
-            finally:
-                self._process = None
+        if sink is not None:
+            try:
+                sink.close()
+            except OSError as e:
+                logger.debug(f"Error closing browser stderr sink: {e}")
 
     async def _wait_for_cdp(self, timeout: float = 15.0) -> bool:
         """Wait for the CDP endpoint to be ready.

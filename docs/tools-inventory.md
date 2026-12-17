@@ -494,19 +494,18 @@ Aria's only background-job mechanism. `start` returns immediately with the job's
 
 The agent reports the job's name and ends its turn instead of polling. The TUI session panel lists running jobs (`◐ name · 7m`), announces when one finishes, and `/jobs` in the REPL lists them. A job that died is shown as exited, because liveness is checked by PID.
 
-### `process(reason, action, name?, command?, args?, timeout?, working_dir?, env?, use_shell=False, signal_name?)`
+### `process(reason, action, name?, command?, args?, timeout?, working_dir?, env?, signal_name?)`
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `reason` | `str` | -- | Why |
 | `action` | `str` | -- | `start`, `stop`, `status`, `logs`, `list`, `restart`, `signal` |
-| `name` | `str` | `None` | Unique process name |
-| `command` | `str` | `None` | Command (for `start`) |
-| `args` | `List[str]` | `None` | Arguments |
-| `timeout` | `int` | `None` | Timeout seconds |
+| `name` | `str` | `None` | Unique process name (letters, digits, `.`, `_`, `-`) |
+| `command` | `str` | `None` | Executable name or path (for `start`) |
+| `args` | `List[str]` | `None` | Arguments (passed as an argv list, never via a shell) |
+| `timeout` | `int` | `None` | Positive timeout in seconds |
 | `working_dir` | `str` | `None` | Working directory |
 | `env` | `Dict[str, str]` | `None` | Additional environment variables |
-| `use_shell` | `bool` | `False` | Execute via system shell (pipes/redirects) |
 | `signal_name` | `str` | `None` | Signal name for `signal` (e.g. `SIGTERM`, `SIGKILL`) |
 
 | Action | Required | Returns |
@@ -525,7 +524,7 @@ The agent reports the job's name and ends its turn instead of polling. The TUI s
 > `stdout_file`/`stderr_file` paths; read those with
 > `read_file(offset=..., length=...)` for the complete log.
 
-**Security:** Blocklist includes `shutdown`, `reboot`, `halt`, `poweroff`, `mkfs`, `dd`, `shred`, `wipe` (matched by command name).
+**Security:** Blocklist includes `shutdown`, `reboot`, `halt`, `poweroff`, `mkfs`, `dd`, `shred`, `wipe` (matched by binary name). Commands always run as an argv list with `shell=False`; for pipes or redirects invoke an explicit shell, e.g. `command="bash", args=["-c", "..."]`.
 
 ```python
 process(
@@ -777,8 +776,8 @@ ax(
     command="start",
     args={
         "name": "crawl-arxiv",
-        "command": "python crawl.py --out results.jsonl",
-        "use_shell": True,
+        "command": "python",
+        "args": ["crawl.py", "--out", "results.jsonl"],
     },
 )
 

@@ -361,6 +361,26 @@ def test_steer_without_active_turn_returns_409(monkeypatch: pytest.MonkeyPatch) 
     assert response.json()["error"]["code"] == "no_active_turn"
 
 
+def test_steer_rejects_attachments(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.setattr(get_state(), "agents_workflow", object())
+    attachment = tmp_path / "note.txt"
+    attachment.write_text("hi")
+    with _client(monkeypatch) as client:
+        thread_id = _make_thread(client)
+        response = client.post(
+            f"/v1/threads/{thread_id}/messages",
+            json={
+                "text": "change course",
+                "steer": True,
+                "attachments": [str(attachment)],
+            },
+            headers=_auth(),
+        )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "attachments_not_supported"
+
+
 def test_message_while_turn_in_progress_returns_409(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

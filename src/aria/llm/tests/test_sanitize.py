@@ -14,6 +14,7 @@ import json
 from llama_index.core.base.llms.types import (
     ChatMessage,
     MessageRole,
+    TextBlock,
     ToolCallBlock,
 )
 
@@ -94,3 +95,43 @@ class TestSanitizeMessagesReplaySafety:
         sanitized = _sanitize_messages([msg])
 
         assert sanitized[0] is msg
+
+    def test_compact_json_arguments_are_not_reformatted(self) -> None:
+        """Valid compact JSON must pass through byte-identical.
+
+        Re-serializing (adding spaces) would mark every compact vLLM
+        tool call as "changed" and force a message rebuild.
+        """
+        msg = self._message('{"reason":"ok","family":"mcp"}')
+        sanitized = _sanitize_messages([msg])
+
+        assert sanitized[0] is msg
+
+    def test_rebuilt_message_keeps_tool_blocks_with_text(self) -> None:
+        """A repaired message preserves text AND tool-call blocks.
+
+        Passing content= to ChatMessage rebuilds blocks from text alone,
+        which would silently drop the tool calls being sanitized.
+        """
+        msg = ChatMessage(
+            role=MessageRole.ASSISTANT,
+            blocks=[
+                TextBlock(text="calling the tool"),
+                ToolCallBlock(
+                    tool_call_id="t1",
+                    tool_kwargs='{"reason": "partial',
+                    tool_name="ax",
+                ),
+            ],
+        )
+        sanitized = _sanitize_messages([msg])
+
+        block_types = [type(b) for b in sanitized[0].blocks]
+        assert block_types == [TextBlock, ToolCallBlock]
+        assert sanitized[0].content == "calling the tool"
+        # The repaired arguments must parse as valid JSON.
+        repaired = sanitized[0].blocks[1]
+        assert isinstance(repaired, ToolCallBlock)
+        kwargs = repaired.tool_kwargs
+        assert isinstance(kwargs, str)
+        assert isinstance(json.loads(kwargs), dict)

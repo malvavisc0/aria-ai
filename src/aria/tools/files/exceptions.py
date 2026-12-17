@@ -5,6 +5,8 @@ This module defines specific exceptions used throughout the file operations
 system to provide clear error information and proper exception handling.
 """
 
+from __future__ import annotations
+
 from aria.tools.errors import ToolError
 
 

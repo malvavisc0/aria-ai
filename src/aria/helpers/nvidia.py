@@ -6,6 +6,10 @@ import subprocess
 from loguru import logger
 from pydantic import BaseModel
 
+# Every nvidia-smi probe is bounded: a wedged driver must fail the probe
+# (and fall back to "no GPU") instead of hanging preflight or startup.
+_NVIDIA_SMI_TIMEOUT = 10.0
+
 
 class GPUMetadata(BaseModel):
     """
@@ -95,6 +99,7 @@ def _query_nvidia_smi() -> str:
         capture_output=True,
         text=True,
         check=True,
+        timeout=_NVIDIA_SMI_TIMEOUT,
     ).stdout
 
 
@@ -142,13 +147,24 @@ def detect_gpu_count() -> int:
     """
     try:
         result = subprocess.run(
-            ["nvidia-smi", "-L"], capture_output=True, text=True, check=True
+            [
+                "nvidia-smi",
+                "-L",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=_NVIDIA_SMI_TIMEOUT,
         )
         lines = [
             line.strip() for line in result.stdout.strip().split("\n") if line.strip()
         ]
         return len(lines)
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        FileNotFoundError,
+    ):
         return 0
 
 
@@ -173,13 +189,19 @@ def get_total_vram_mb() -> int:
             capture_output=True,
             text=True,
             check=True,
+            timeout=_NVIDIA_SMI_TIMEOUT,
         )
         vram_values = [
             vram.strip() for vram in result.stdout.strip().split("\n") if vram.strip()
         ]
         total_vram = sum(int(vram) for vram in vram_values)
         return total_vram
-    except (subprocess.CalledProcessError, FileNotFoundError, ValueError):
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        FileNotFoundError,
+        ValueError,
+    ):
         return 0
 
 
@@ -204,6 +226,7 @@ def get_per_gpu_vram_mb() -> int:
             capture_output=True,
             text=True,
             check=True,
+            timeout=_NVIDIA_SMI_TIMEOUT,
         )
         vram_values = [
             int(vram.strip())
@@ -214,7 +237,12 @@ def get_per_gpu_vram_mb() -> int:
             return 0
         # Return the minimum per-GPU VRAM (most constrained for TP)
         return min(vram_values)
-    except (subprocess.CalledProcessError, FileNotFoundError, ValueError):
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        FileNotFoundError,
+        ValueError,
+    ):
         return 0
 
 
@@ -239,6 +267,7 @@ def get_free_vram_per_gpu() -> list[int]:
             capture_output=True,
             text=True,
             check=True,
+            timeout=_NVIDIA_SMI_TIMEOUT,
         )
         free_vram_values = [
             int(vram.strip())
@@ -246,7 +275,12 @@ def get_free_vram_per_gpu() -> list[int]:
             if vram.strip()
         ]
         return free_vram_values
-    except (subprocess.CalledProcessError, FileNotFoundError, ValueError):
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        FileNotFoundError,
+        ValueError,
+    ):
         return []
 
 
@@ -268,6 +302,7 @@ def detect_nvlink() -> tuple[bool, str | None]:
             capture_output=True,
             text=True,
             check=True,
+            timeout=_NVIDIA_SMI_TIMEOUT,
         )
 
         nvlink_pattern = re.compile(r"NV\d")
@@ -278,7 +313,11 @@ def detect_nvlink() -> tuple[bool, str | None]:
 
         return (has_nvlink, bond_type)
 
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        FileNotFoundError,
+    ):
         return (False, None)
 
 
@@ -298,9 +337,14 @@ def check_nvidia_smi_available() -> bool:
             capture_output=True,
             text=True,
             check=True,
+            timeout=_NVIDIA_SMI_TIMEOUT,
         )
         return True
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        FileNotFoundError,
+    ):
         return False
 
 
@@ -328,6 +372,7 @@ def get_cuda_version() -> str:
             capture_output=True,
             text=True,
             check=True,
+            timeout=_NVIDIA_SMI_TIMEOUT,
         )
         match = re.search(
             r"CUDA\s+(?:UMD\s+)?version\s*:\s*(\d+\.\d+)",
@@ -335,7 +380,11 @@ def get_cuda_version() -> str:
             re.IGNORECASE,
         )
         return match.group(1) if match else ""
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        FileNotFoundError,
+    ):
         return ""
 
 
@@ -376,6 +425,7 @@ def get_nvidia_smi_version() -> str:
             capture_output=True,
             text=True,
             check=True,
+            timeout=_NVIDIA_SMI_TIMEOUT,
         )
         # Handles both "NVIDIA-SMI 535.104.05" and "NVIDIA-SMI version  : 590.48.01"
         match = re.search(
@@ -383,5 +433,9 @@ def get_nvidia_smi_version() -> str:
             result.stdout,
         )
         return match.group(1) if match else ""
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        FileNotFoundError,
+    ):
         return ""

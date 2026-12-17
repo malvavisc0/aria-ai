@@ -38,7 +38,7 @@ class TestPythonRunner:
         result = python("Testing syntax validation", code=code, check_only=True)
         data = json.loads(result)
 
-        assert data["data"]["tool"] == "python"
+        assert data["tool"] == "python"
         assert data["data"]["result"]["valid"] is True
         assert data["data"]["result"]["message"] == "Syntax is valid"
         assert data["context"]["filename"] == "<block>"
@@ -50,7 +50,7 @@ class TestPythonRunner:
         result = python("Testing invalid syntax", code=code, check_only=True)
         data = json.loads(result)
 
-        assert data["data"]["tool"] == "python"
+        assert data["tool"] == "python"
         assert data["data"]["result"]["valid"] is False
         assert data["data"]["result"]["error_type"] == "SyntaxError"
         assert data["data"]["result"]["message"] == "expected ':'"
@@ -91,7 +91,7 @@ class TestPythonRunner:
         )
         data = json.loads(result)
 
-        assert data["data"]["tool"] == "python"
+        assert data["tool"] == "python"
         assert data["data"]["result"]["valid"] is True
         assert data["context"]["source"] == "file"
 
@@ -128,7 +128,7 @@ class TestPythonRunner:
         result = python("Testing code execution", code=code, timeout=10)
         data = json.loads(result)
 
-        assert data["data"]["tool"] == "python"
+        assert data["tool"] == "python"
         assert data["data"]["result"]["success"] is True
         import os
 
@@ -145,10 +145,10 @@ class TestPythonRunner:
         result = python("Testing error handling", code=code, timeout=10)
         data = json.loads(result)
 
-        assert data["data"]["tool"] == "python"
-        assert data["data"]["result"]["success"] is False
-        assert data["data"]["result"]["error_type"] == "NameError"
-        assert "traceback" in data["data"]["result"]
+        assert data["status"] == "error"
+        assert data["tool"] == "python"
+        assert data["data"]["error"]["type"] == "NameError"
+        assert "traceback" in data["context"]
 
     def test_execute_code_timeout(self):
         """Test code execution timeout"""
@@ -156,11 +156,11 @@ class TestPythonRunner:
         result = python("Testing timeout", code=code, timeout=1)
         data = json.loads(result)
 
-        assert data["data"]["result"]["success"] is False
-        assert data["data"]["result"]["error_type"] == "TimeoutError"
+        assert data["status"] == "error"
+        assert data["data"]["error"]["type"] == "TimeoutError"
         assert (
-            "timeout" in data["data"]["result"]["message"].lower()
-            or "exceeded" in data["data"]["result"]["message"].lower()
+            "timeout" in data["data"]["error"]["message"].lower()
+            or "exceeded" in data["data"]["error"]["message"].lower()
         )
         assert data["context"]["timeout"] == 1
 
@@ -170,8 +170,8 @@ class TestPythonRunner:
         result = python("Testing restricted builtins", code=code, timeout=10)
         data = json.loads(result)
 
-        assert data["data"]["result"]["success"] is False
-        assert data["data"]["result"]["error_type"] == "NameError"
+        assert data["status"] == "error"
+        assert data["data"]["error"]["type"] == "NameError"
 
     def test_execute_code_imports_allowed(self):
         """Test that imports are allowed"""
@@ -243,9 +243,10 @@ print(f'Fibonacci(5) = {result}')
         for code in dangerous_code:
             result = python("Testing security", code=code, timeout=10)
             data = json.loads(result)
-            assert data["data"]["tool"] == "python"
-            # Should not succeed with dangerous code
-            assert data["data"]["result"]["success"] is False
+            assert data["tool"] == "python"
+            # Restricted builtins are a convenience guard: the call still
+            # fails (NameError) and reports a proper error envelope.
+            assert data["status"] == "error"
 
     # --- execute: file ---
 

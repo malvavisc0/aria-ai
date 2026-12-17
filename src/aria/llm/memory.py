@@ -314,7 +314,7 @@ class BackgroundFlushMemory:
         try:
             await self._memory._manage_queue()
         except Exception:
-            logger.warning("Final memory flush failed", exc_info=True)
+            logger.opt(exception=True).warning("Final memory flush failed")
 
         if self._embeds:
             await asyncio.gather(*self._embeds, return_exceptions=True)
@@ -341,6 +341,14 @@ async def _await_task(task: asyncio.Task, message: str) -> None:
     try:
         await task
     except asyncio.CancelledError:
-        pass
+        current = asyncio.current_task()
+        # Cancelling the caller also cancels the awaited task, so
+        # task.cancelled() alone cannot tell the two cases apart.
+        if (current is None or current.cancelling() == 0) and task.cancelled():
+            # The awaited task itself was cancelled (e.g. on shutdown):
+            # expected, nothing to report.
+            return
+        # The caller was cancelled: propagate instead of swallowing it.
+        raise
     except Exception:
-        logger.warning(message, exc_info=True)
+        logger.opt(exception=True).warning(message)

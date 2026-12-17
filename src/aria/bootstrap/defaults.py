@@ -110,11 +110,17 @@ def _as_tier(tier: dict[str, Any]) -> TierDefaults:
 def resolve_defaults(hardware: HardwareProfile) -> TierDefaults:
     """Pick the first matching tier (``min_vram_mb`` inclusive, top-down).
 
+    Matched against PER-GPU VRAM: vLLM's budget applies per GPU, and with
+    the default ``tensor_parallel_size=1`` only one card serves the
+    model. A 2×8 GiB box must land on the 8 GiB tier, not the 16 GiB one
+    (falls back to total VRAM only when the per-GPU probe is unavailable).
+
     ``_load_tiers`` guarantees a ``min_vram_mb=0`` catch-all, so the walk
     always resolves a tier — no-GPU hardware lands on the catch-all.
     """
     tiers = _load_tiers()
+    effective_vram = hardware.per_gpu_vram_mb or hardware.vram_mb
     for tier in tiers[:-1]:
-        if hardware.vram_mb >= tier["min_vram_mb"]:
+        if effective_vram >= tier["min_vram_mb"]:
             return _as_tier(tier)
     return _as_tier(tiers[-1])

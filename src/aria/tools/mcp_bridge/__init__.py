@@ -11,6 +11,7 @@ bridge reads it instead of importing any UI framework.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from mcp import ClientSession
@@ -22,6 +23,11 @@ from aria.tools._output import write_tool_output
 from aria.tools.utils import tool_response
 
 _PERSIST_THRESHOLD = 2000  # chars (upper bound; context-scaled)
+
+# A hung MCP server must not pin an ``ax mcp`` call forever; the engine's
+# per-turn budget is the backstop, but the bridge returns a structured
+# error well before that.
+_MCP_CALL_TIMEOUT = 60.0
 
 
 def resolve_session(server: str) -> ClientSession | None:
@@ -117,8 +123,14 @@ async def list_servers(reason: str = "mcp list") -> str:
             row["error"] = errors[name]
         if name in sessions:
             try:
-                tools = await sessions[name].list_tools()
+                tools = await asyncio.wait_for(
+                    sessions[name].list_tools(), timeout=_MCP_CALL_TIMEOUT
+                )
                 row["tools"] = len(tools.tools)
+            except TimeoutError:
+                row["error"] = (
+                    f"server did not answer list_tools within {_MCP_CALL_TIMEOUT}s"
+                )
             except Exception as exc:
                 row["error"] = str(exc)
         rows.append(row)
@@ -130,7 +142,21 @@ async def list_tools(
 ) -> str:
     """Enumerate tools on *server* for ``ax mcp list args={'server': ...}``."""
     try:
-        result = await client.list_tools()
+        result = await asyncio.wait_for(client.list_tools(), timeout=_MCP_CALL_TIMEOUT)
+    except TimeoutError:
+        return tool_response(
+            tool="ax",
+            reason=reason,
+            data={
+                "error": {
+                    "code": "mcp_call_timeout",
+                    "message": f"Server '{server}' did not answer list_tools "
+                    f"within {_MCP_CALL_TIMEOUT}s.",
+                    "how_to_fix": "The server is hung or overloaded: stop it, "
+                    "then retry.",
+                }
+            },
+        )
     except Exception as exc:
         return tool_response(
             tool="ax",
@@ -188,7 +214,23 @@ async def call_tool(
         the ``mcp_call_failed`` code.
     """
     try:
-        result = await client.call_tool(name, arguments)
+        result = await asyncio.wait_for(
+            client.call_tool(name, arguments), timeout=_MCP_CALL_TIMEOUT
+        )
+    except TimeoutError:
+        return tool_response(
+            tool="ax",
+            reason=reason or f"mcp call {server}.{name}",
+            data={
+                "error": {
+                    "code": "mcp_call_timeout",
+                    "message": f"Server '{server}' did not answer "
+                    f"'{name}' within {_MCP_CALL_TIMEOUT}s.",
+                    "how_to_fix": "The server is hung or overloaded: stop it, "
+                    "then retry.",
+                }
+            },
+        )
     except Exception as exc:
         return tool_response(
             tool="ax",

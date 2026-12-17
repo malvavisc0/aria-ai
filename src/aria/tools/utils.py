@@ -7,13 +7,12 @@ and response formatting.
 
 import inspect
 import json
-import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from aria.tools.errors import ToolError
+from loguru import logger
 
-logger = logging.getLogger(__name__)
+from aria.tools.errors import ToolError
 
 
 def utc_timestamp() -> str:
@@ -159,17 +158,17 @@ def tool_error_response(
     # Structured error logging for observability. Expected ToolError
     # subclasses are normal outcomes (bad input, blocked URL); only log a
     # traceback for unexpected failures.
-    logger.error(
-        "Tool error occurred",
-        extra={
-            "tool": tool,
-            "reason": reason,
-            "error_code": error_code,
-            "recoverable": recoverable,
-            "error_type": type(exc).__name__,
-        },
-        exc_info=not isinstance(exc, ToolError),
+    log = logger.bind(
+        tool=tool,
+        reason=reason,
+        error_code=error_code,
+        recoverable=recoverable,
+        error_type=type(exc).__name__,
     )
+    if isinstance(exc, ToolError):
+        log.error("Tool error occurred")
+    else:
+        log.opt(exception=exc).error("Tool error occurred")
 
     return safe_json(response)
 

@@ -26,6 +26,7 @@ def _hw(vram: int) -> HardwareProfile:
         has_rocm=False,
         cuda_version="12.8" if vram > 0 else "",
         vram_mb=vram,
+        per_gpu_vram_mb=vram,
         platform="nvidia" if vram > 0 else "cpu",
     )
 
@@ -166,18 +167,37 @@ def test_rerun_preserves_user_chat_model_path(monkeypatch, tmp_path: Path) -> No
     assert "CHAT_MODEL_PATH" not in changed
 
 
-def test_rerun_preserves_user_vision_choice(monkeypatch, tmp_path: Path) -> None:
+def test_rerun_explicit_choice_overrides_previous_value(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """An explicit --with-vision/--no-vision on this run is the latest decision."""
     env = _copy_template_env(tmp_path)
     monkeypatch.setenv("ARIA_HOME", str(tmp_path))
-    # User explicitly set vision off.
+    # A previous init (or hand edit) set vision off.
     from aria.helpers.dotenv import parse_dotenv, write_dotenv
 
     values, raw = parse_dotenv(env)
     values["ARIA_VLLM_VISION_ENABLED"] = "false"
     write_dotenv(env, values, raw)
-    # Re-run with a different stated choice must NOT overwrite the user's value.
+    # Re-running with an explicit choice must apply it.
     changed = apply_mode_to_env(
         env, CHAT_MODE_LOCAL, _hw(24576), FeatureChoices(vision=True)
+    )
+    assert _read_env_value(env, "ARIA_VLLM_VISION_ENABLED") == "true"
+    assert "ARIA_VLLM_VISION_ENABLED" in changed
+
+
+def test_rerun_without_choice_leaves_vision_value(monkeypatch, tmp_path: Path) -> None:
+    """No explicit flag: a previously chosen value is left untouched."""
+    env = _copy_template_env(tmp_path)
+    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
+    from aria.helpers.dotenv import parse_dotenv, write_dotenv
+
+    values, raw = parse_dotenv(env)
+    values["ARIA_VLLM_VISION_ENABLED"] = "false"
+    write_dotenv(env, values, raw)
+    changed = apply_mode_to_env(
+        env, CHAT_MODE_LOCAL, _hw(24576), FeatureChoices(vision=None)
     )
     assert _read_env_value(env, "ARIA_VLLM_VISION_ENABLED") == "false"
     assert "ARIA_VLLM_VISION_ENABLED" not in changed

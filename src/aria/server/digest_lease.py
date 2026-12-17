@@ -11,6 +11,11 @@ Stop paths check :func:`active_digest` and refuse to stop while a live
 lease exists. Validity = PID alive **and** heartbeat fresh: the PID is the
 primary signal, the heartbeat guards against a wedged indexer that never
 gets scheduled again but whose process still exists.
+
+The lease is exclusive across processes: entering while a live lease
+from another process exists raises :class:`DigestLeaseBusy`, and exit
+removes the file only while it still carries this lease's token, so a
+stale takeover cannot delete the successor's lease.
 """
 
 from __future__ import annotations
@@ -18,7 +23,10 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+import uuid
 from typing import Any
+
+from loguru import logger
 
 from aria.config.folders import Data as DataConfig
 from aria.server.lifecycle import ProgressFn
@@ -27,6 +35,14 @@ from aria.server.process_utils import is_process_running, load_state, save_state
 LEASE_FILE = DataConfig.path / "digest_lease.json"
 HEARTBEAT_INTERVAL = 15.0  # s between heartbeat writes
 LEASE_STALE_AFTER = 120.0  # s without a heartbeat before the lease is ignored
+
+
+class DigestLeaseBusy(RuntimeError):
+    """Raised when another live process already holds the digest lease."""
+
+    def __init__(self, holder_pid: int) -> None:
+        super().__init__(f"A digest is already running in process {holder_pid}")
+        self.holder_pid = holder_pid
 
 
 class DigestLease:
@@ -38,7 +54,11 @@ class DigestLease:
     """
 
     def __init__(self) -> None:
+        # The token makes removal safe under stale-lease takeovers: a
+        # lease is only removed while it still belongs to this run.
+        self._token = uuid.uuid4().hex
         self._payload: dict[str, Any] = {
+            "token": self._token,
             "pid": os.getpid(),
             "started_at": time.time(),
             "heartbeat": time.time(),
@@ -47,6 +67,12 @@ class DigestLease:
         self._heartbeat_task: asyncio.Task[None] | None = None
 
     async def __aenter__(self) -> DigestLease:
+        existing = active_digest()
+        if existing is not None and existing.get("pid") != os.getpid():
+            # _INDEX_LOCK only serialises reindexes within one process; the
+            # CLI and the API can still race. Refuse instead of letting the
+            # two runs delete each other's lease mid-digest.
+            raise DigestLeaseBusy(int(existing["pid"]))
         save_state(LEASE_FILE, self._payload)
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
         return self
@@ -55,7 +81,9 @@ class DigestLease:
         if self._heartbeat_task is not None:
             self._heartbeat_task.cancel()
             await asyncio.gather(self._heartbeat_task, return_exceptions=True)
-        LEASE_FILE.unlink(missing_ok=True)
+        current = load_state(LEASE_FILE)
+        if isinstance(current.get("token"), str) and current["token"] == self._token:
+            LEASE_FILE.unlink(missing_ok=True)
 
     def set_current_file(self, rel: str) -> None:
         """Record which file is being digested (surfaced in block messages)."""
@@ -66,7 +94,15 @@ class DigestLease:
         while True:
             await asyncio.sleep(HEARTBEAT_INTERVAL)
             self._payload["heartbeat"] = time.time()
-            save_state(LEASE_FILE, self._payload)
+            # A failed heartbeat write (disk error, concurrent replace) must
+            # not kill the loop: a dead heartbeat marks a LIVE digest stale
+            # and lets a stop path kill it mid-run.
+            try:
+                save_state(LEASE_FILE, self._payload)
+            except OSError:
+                logger.opt(exception=True).warning(
+                    "Digest lease heartbeat write failed; retrying"
+                )
 
 
 def active_digest() -> dict[str, Any] | None:

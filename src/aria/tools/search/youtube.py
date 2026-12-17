@@ -4,6 +4,7 @@ This module contains YouTube-related helper functions.
 """
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 from loguru import logger
@@ -15,6 +16,7 @@ from youtube_transcript_api import (
 
 from aria.tools import (
     Reason,
+    err,
     get_function_name,
     tool_error_response,
     tool_success_response,
@@ -30,6 +32,10 @@ from aria.tools.search.constants import DOWNLOADS_DIR
 # the output is readable prose, not 500+ caption-fragment lines.
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+")
 _PARAGRAPH_SENTENCES = 3
+
+# The transcript fetch is a network call with no built-in timeout; without
+# this bound a hung request pins the tool (and its worker thread) forever.
+_TRANSCRIPT_TIMEOUT = 30.0
 
 
 def _format_transcript_text(snippets: list) -> str:
@@ -85,6 +91,10 @@ def _get_youtube_transcript(
 ) -> tuple[str, list, float]:
     """Fetch and format YouTube transcript.
 
+    The fetch runs in a throwaway worker with a hard wall-clock bound:
+    ``YouTubeTranscriptApi.fetch`` does network I/O with no internal
+    timeout, so an unbounded call could hang the tool forever.
+
     Args:
         video_id: YouTube video ID
         languages: Ordered list of language codes to try (e.g. ["de", "en"]).
@@ -96,9 +106,18 @@ def _get_youtube_transcript(
     Raises:
         NoTranscriptFound: If no transcripts are available
         TranscriptsDisabled: If transcripts are disabled
+        TimeoutError: If the fetch exceeds ``_TRANSCRIPT_TIMEOUT``
     """
     api = YouTubeTranscriptApi()
-    transcript = api.fetch(video_id, languages=languages or ["en"])
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        transcript = pool.submit(
+            api.fetch, video_id, languages=languages or ["en"]
+        ).result(timeout=_TRANSCRIPT_TIMEOUT)
+    finally:
+        # wait=False: a timed-out fetch must not block the tool's return on
+        # the abandoned request; the worker thread ends with the request.
+        pool.shutdown(wait=False, cancel_futures=True)
 
     transcript_text = _format_transcript_text(transcript.snippets)
 
@@ -156,9 +175,17 @@ def get_youtube_video_transcription(
 
     video_id = _extract_video_id(validated_url)
     if not video_id:
-        error_msg = "Could not extract YouTube video ID from URL"
-        logger.error(error_msg)
-        return tool_error_response(get_function_name(), reason, RuntimeError(error_msg))
+        logger.error(f"Could not extract YouTube video ID from {url}")
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="invalid_youtube_url",
+            message="Could not extract a YouTube video ID from the URL.",
+            how_to_fix=(
+                "Pass a youtube.com/watch?v=..., youtu.be/..., or "
+                "youtube.com/shorts/... URL."
+            ),
+        )
 
     logger.debug(f"Extracted video ID: {video_id} from {validated_url}")
 
@@ -187,16 +214,38 @@ def get_youtube_video_transcription(
         )
 
     except NoTranscriptFound:
-        error_msg = (
-            f"No transcripts found for video {video_id}. Video may lack captions."
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="no_transcript_found",
+            message=f"No transcripts found for video {video_id}. It may lack captions.",
+            how_to_fix="Try a different video, or one of its caption languages.",
         )
-        logger.warning(error_msg)
-        return tool_error_response(get_function_name(), reason, RuntimeError(error_msg))
     except TranscriptsDisabled:
-        error_msg = f"Transcripts disabled for video {video_id} by uploader."
-        logger.warning(error_msg)
-        return tool_error_response(get_function_name(), reason, RuntimeError(error_msg))
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="transcripts_disabled",
+            message=f"Transcripts are disabled for video {video_id} by the uploader.",
+            how_to_fix="No transcript can be fetched for this video.",
+        )
+    except TimeoutError:
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="transcript_timeout",
+            message=f"Transcript fetch for video {video_id} timed out.",
+            how_to_fix="Retry once; if it persists, the video's caption "
+            "service is too slow.",
+        )
     except Exception as exc:
-        error_msg = f"Failed to get YouTube transcription from {url}: {exc}"
-        logger.error(error_msg)
-        return tool_error_response(get_function_name(), reason, RuntimeError(error_msg))
+        logger.opt(exception=True).error(
+            f"Failed to get YouTube transcription from {url}"
+        )
+        return err(
+            tool=get_function_name(),
+            reason=reason,
+            code="transcript_failed",
+            message=f"Failed to get YouTube transcription: {exc}",
+            how_to_fix="Check the video URL and caption availability, then retry.",
+        )

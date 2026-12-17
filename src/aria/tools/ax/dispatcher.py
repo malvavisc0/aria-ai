@@ -4,6 +4,8 @@ Replaces shell-based `ax <family> <command>` calls with direct function
 dispatch. Same structured JSON responses, zero subprocess overhead.
 """
 
+from __future__ import annotations
+
 import asyncio
 import inspect
 import json
@@ -16,32 +18,7 @@ from loguru import logger
 from pydantic import BaseModel, Field, create_model
 
 from aria.tools import Reason, err, tool_response
-from aria.tools.ax.target_factories import (
-    _academic_search,
-    _browser_click,
-    _browser_close,
-    _browser_screenshot,
-    _documents_convert,
-    _documents_extract,
-    _documents_status,
-    _download,
-    _http_request,
-    _knowledge_reindex,
-    _knowledge_search,
-    _knowledge_status,
-    _memory,
-    _process,
-    _python,
-    _research_run,
-    _research_schedule_add,
-    _research_schedule_list,
-    _research_schedule_pause,
-    _research_schedule_remove,
-    _research_schedule_resume,
-    _visit_url,
-    _web_search,
-    _youtube,
-)
+from aria.tools.ax.target_factories import _TARGETS, load_target
 from aria.tools.decorators import log_tool_call
 
 # ---------------------------------------------------------------------------
@@ -63,7 +40,7 @@ _FAMILY_LINES: dict[str, str] = {
         "update {entry_id, value} | delete {entry_id}"
     ),
     "processes": (
-        "start {name, command, use_shell?, working_dir?, timeout?} | status {name} | "
+        "start {name, command, args?, working_dir?, timeout?} | status {name} | "
         "logs {name} | stop {name} | list | restart {name} | signal {name, signal_name}"
     ),
     "research": "run {question, max_sources?, depth?} | schedule_* (args via help)",
@@ -230,67 +207,29 @@ def _mcp_call():
 
 # ---------------------------------------------------------------------------
 # Dispatch table: family → command → (loader, inject_action?)
-# inject_action means the command name is passed as action= parameter
+# Loaders resolve lazily from the declarative target table so importing
+# the dispatcher never imports a tool implementation.
+# inject_action means the command name is passed as action= parameter.
 # ---------------------------------------------------------------------------
 
+
+def _lazy_loader(module: str, attribute: str) -> Callable[[], Callable[..., Any]]:
+    def _load() -> Callable[..., Any]:
+        return load_target(module, attribute)
+
+    return _load
+
+
 _DISPATCH: dict[str, dict[str, tuple[Callable, bool]]] = {
-    "web": {
-        "search": (_web_search, False),
-        "academic": (_academic_search, False),
-        "fetch": (_download, False),
-        "youtube": (_youtube, False),
-    },
-    "browser": {
-        "visit": (_visit_url, False),
-        "click": (_browser_click, False),
-        "screenshot": (_browser_screenshot, False),
-        "close": (_browser_close, False),
-    },
-    "memory": {
-        "store": (_memory, True),
-        "recall": (_memory, True),
-        "search": (_memory, True),
-        "list": (_memory, True),
-        "update": (_memory, True),
-        "delete": (_memory, True),
-    },
-    "knowledge": {
-        "status": (_knowledge_status, False),
-        "search": (_knowledge_search, False),
-        "reindex": (_knowledge_reindex, False),
-    },
-    "research": {
-        "run": (_research_run, False),
-        "schedule_add": (_research_schedule_add, False),
-        "schedule_list": (_research_schedule_list, False),
-        "schedule_remove": (_research_schedule_remove, False),
-        "schedule_pause": (_research_schedule_pause, False),
-        "schedule_resume": (_research_schedule_resume, False),
-    },
-    "http": {
-        "request": (_http_request, False),
-    },
-    "python": {
-        "run": (_python, False),
-    },
-    "processes": {
-        "start": (_process, True),
-        "stop": (_process, True),
-        "status": (_process, True),
-        "logs": (_process, True),
-        "list": (_process, True),
-        "restart": (_process, True),
-        "signal": (_process, True),
-    },
-    "documents": {
-        "convert": (_documents_convert, True),
-        "extract": (_documents_extract, True),
-        "status": (_documents_status, True),
-    },
-    "mcp": {
-        "list": (_mcp_list, False),
-        "call": (_mcp_call, False),
-    },
+    family: {
+        command: (_lazy_loader(module, attribute), inject_action)
+        for command, (module, attribute, inject_action) in commands.items()
+    }
+    for family, commands in _TARGETS.items()
+}
+_DISPATCH["mcp"] = {
+    "list": (_mcp_list, False),
+    "call": (_mcp_call, False),
 }
 
 
@@ -389,7 +328,7 @@ def _help_lookup(topic: str) -> str:
         "unknown_topic",
         f"Unknown topic: '{topic}'",
         available_topics=_reference_topics(content),
-        hint="Pass a family name, e.g. topic='web'. Empty topic returns the index.",
+        how_to_fix="Pass a family name, e.g. topic='web'. Empty topic returns the index.",
     )
 
 
@@ -455,14 +394,14 @@ def _resolve_entry(
                 "not an ax family.",
                 available_families=list(_DISPATCH.keys()),
                 correct_tool=family,
-                hint=top_level,
+                how_to_fix=top_level,
             )
         return _ax_error(
             reason,
             "unknown_family",
             f"Unknown family: '{family}'",
             available_families=list(_DISPATCH.keys()),
-            hint="Use command='help' to see all families and commands.",
+            how_to_fix="Use command='help' to see all families and commands.",
         )
     entry = family_commands.get(command)
     if entry is None:
@@ -471,7 +410,7 @@ def _resolve_entry(
             "unknown_command",
             f"Unknown command: '{command}' in family '{family}'",
             available_commands=list(family_commands.keys()),
-            hint=f"Use ax(family='{family}', command='help') to see options.",
+            how_to_fix=f"Use ax(family='{family}', command='help') to see options.",
         )
     return entry
 
@@ -548,7 +487,7 @@ async def _invoke_target(
             reason,
             "invalid_args",
             str(exc),
-            hint=(
+            how_to_fix=(
                 f"Pass args for {family} {command} as a JSON object using the "
                 "accepted_args names."
             ),
@@ -566,15 +505,12 @@ async def _invoke_target(
         )
 
 
-def _normalize_inputs(
-    reason: str, family: str, command: str, args: dict[str, Any] | None
-) -> tuple[str, str, str, dict[str, Any]]:
+def _normalize_inputs(reason: str, family: str, command: str) -> tuple[str, str, str]:
     """Normalize raw LLM inputs: trim, default, and lowercase."""
     return (
         (reason or "").strip() or "unspecified",
         (family or "").lower().strip(),
         (command or "").lower().strip(),
-        args or {},
     )
 
 
@@ -708,9 +644,7 @@ def _with_warnings_and_hints(
 async def _dispatch_ax(
     reason: str, family: str, command: str, args: dict[str, Any] | str | None
 ) -> tuple[str, list[str], list[str] | None]:
-    reason, family, command, _ = _normalize_inputs(
-        reason, family, command, args if isinstance(args, dict) else None
-    )
+    reason, family, command = _normalize_inputs(reason, family, command)
     call_args, args_error = _coerce_call_args(args)
     if args_error is not None:
         return _ax_error(reason, "invalid_args", args_error), [], None

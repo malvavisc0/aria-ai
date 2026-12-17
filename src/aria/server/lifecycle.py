@@ -88,6 +88,23 @@ def is_vllm_healthy() -> bool:
         return False
 
 
+def remote_endpoint_reachable(
+    timeout: float = 10.0, url: str | None = None, api_key: str | None = None
+) -> StepResult:
+    """Probe a remote endpoint's ``/models`` (public wrapper).
+
+    Args:
+        timeout: Request timeout in seconds.
+        url: Candidate endpoint URL; defaults to the configured ``Chat.api_url``.
+        api_key: Optional bearer token; defaults to the configured vLLM API key.
+
+    Returns:
+        StepResult with ``ok=True`` on HTTP 200, otherwise ``ok=False`` and an
+        error message.
+    """
+    return _remote_endpoint_reachable(timeout=timeout, url=url, api_key=api_key)
+
+
 def _remote_endpoint_reachable(
     timeout: float = 10.0, url: str | None = None, api_key: str | None = None
 ) -> StepResult:
@@ -352,15 +369,23 @@ def stop_server(
             blocked_by_digest=True,
         )
 
-    if skip_vllm:
-        (DataConfig.path / "skip_vllm_shutdown").touch()
-
     vllm_pids: dict[str, int] = {}
     if not skip_vllm:
         vllm_pids = VllmServerManager()._pids.copy()
 
     manager = ServerManager()
+    # The sentinel is written only when a live local API will consume it
+    # during its graceful shutdown: a sentinel left by a failed stop
+    # would make a later, unrelated stop silently skip vLLM shutdown.
+    will_stop_web = manager.is_running()
+    if skip_vllm and will_stop_web:
+        (DataConfig.path / "skip_vllm_shutdown").touch()
+
     web_stopped = manager.stop()
+    if skip_vllm and will_stop_web and not web_stopped:
+        # The API never shut down gracefully, so nothing will consume the
+        # sentinel: drop it instead of poisoning a later stop.
+        (DataConfig.path / "skip_vllm_shutdown").unlink(missing_ok=True)
 
     vllm_killed_any = False
     if not skip_vllm and not VllmConfig.remote:

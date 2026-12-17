@@ -13,7 +13,7 @@ import asyncio
 import json
 import shlex
 from collections.abc import AsyncIterator, Sequence
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from enum import Enum
@@ -27,13 +27,17 @@ from mcp.client.stdio import get_default_environment, stdio_client
 from mcp.types import CallToolResult, Tool
 
 try:
-    from mcp.client.streamable_http import streamablehttp_client  # type: ignore
-except ImportError:  # mcp >= 2 renamed the client and takes an http_client
-    from contextlib import asynccontextmanager
-
-    from mcp.client.streamable_http import (  # type: ignore
-        create_mcp_http_client,  # pyright: ignore[reportPrivateImportUsage]
-        streamable_http_client,
+    # Newer mcp exposes the CamelCase client; the fallback shim below serves
+    # mcp 2.x, which only exports the snake_case name.
+    from mcp.client.streamable_http import (
+        streamablehttp_client,  # pyright: ignore[reportAttributeAccessIssue]  # symbol absent on mcp 2.x, handled below
+    )
+except ImportError:
+    # mcp 2.x renamed the streamable client and takes a custom http_client;
+    # these symbols only exist on that version, so they import here.
+    from mcp.client.streamable_http import (
+        create_mcp_http_client,  # pyright: ignore[reportPrivateImportUsage]  # mcp 2.x re-exports no public factory
+        streamable_http_client,  # type: ignore[attr-defined]  # absent on newer mcp, unused there
     )
 
     @asynccontextmanager
@@ -68,9 +72,11 @@ class McpServerConfig:
     type: str
     command: str | None = None
     args: tuple[str, ...] = ()
-    env: dict[str, str] = field(default_factory=dict)
+    # Frozen dataclasses stay hashable only when dict fields are excluded
+    # from the hash (§3), like the engine event records.
+    env: dict[str, str] = field(default_factory=dict, hash=False)
     url: str | None = None
-    headers: dict[str, str] = field(default_factory=dict)
+    headers: dict[str, str] = field(default_factory=dict, hash=False)
 
 
 def config_path() -> Path:
@@ -252,14 +258,39 @@ class McpRegistry:
             connection.started.set()
             logger.warning(f"MCP server '{name}' failed: {exc}")
 
+    async def _reap(self, connection: _Connection) -> None:
+        """Cancel and await a failed connection's background task."""
+        task = connection.task
+        if task is not None and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await task
+
     async def connect(self, name: str, *, timeout: float = 15.0) -> bool:
-        """Connect one configured server; return True when it is live."""
+        """Connect one configured server; return True when it is live.
+
+        A concurrent or cancelled start never orphans a transport task:
+        later callers join the in-flight attempt, and cancellation leaves
+        the still-starting connection registered for ``close()`` to reap.
+        """
         config = self._configs.get(name)
         if config is None:
             raise KeyError(f"Unknown MCP server: {name}")
         existing = self._connections.get(name)
-        if existing and existing.session is not None:
-            return True
+        if existing is not None:
+            if existing.session is not None:
+                return True
+            # Join the in-flight start instead of racing a second transport
+            # and orphaning the first task.
+            try:
+                await asyncio.wait_for(existing.started.wait(), timeout=timeout)
+            except asyncio.TimeoutError:
+                existing.error = f"connection timed out after {timeout}s"
+            if existing.session is not None:
+                return True
+            await self._reap(existing)
+            self._connections.pop(name, None)
+            return False
         connection = _Connection(
             config=config,
             started=asyncio.Event(),
@@ -271,12 +302,11 @@ class McpRegistry:
             await asyncio.wait_for(connection.started.wait(), timeout=timeout)
         except asyncio.TimeoutError:
             connection.error = f"connection timed out after {timeout}s"
+        # A cancellation while starting leaves the task tracked in
+        # _connections: a later connect joins it and close() reaps it.
         if connection.session is None:
+            await self._reap(connection)
             self._connections.pop(name, None)
-            if connection.task is not None:
-                connection.task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await connection.task
             return False
         return True
 

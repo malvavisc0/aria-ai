@@ -357,7 +357,12 @@ def init_command(
     ] = False,
 ) -> None:
     """Bootstrap ARIA_HOME, detect hardware, install binaries, download models."""
-    _bootstrap_aria_home()
+    if dry_run:
+        # A dry run changes nothing: bootstrapping (env file, dirs, DB,
+        # logs) would violate that contract on a fresh ARIA_HOME.
+        console.print("[dim][dry-run] skipping ARIA_HOME bootstrap — plan only[/dim]")
+    else:
+        _bootstrap_aria_home()
 
     # Step 2 — detect hardware
     hw = detect_hardware()
@@ -367,7 +372,6 @@ def init_command(
     resolved_mode, prompted = _resolve_chat_mode(mode, hw, non_interactive, dry_run)
     choices = _build_choices(
         resolved_mode,
-        hw,
         non_interactive,
         prompted.remote_url or remote_url,
         prompted.remote_api_key or api_key,

@@ -37,11 +37,32 @@ def _parse_env(pairs: list[str]) -> dict[str, str]:
     return env
 
 
+def _split_command(command: str) -> list[str]:
+    """Tokenize a stdio command, translating unbalanced quotes to BadParameter."""
+    try:
+        return shlex.split(command)
+    except ValueError as exc:
+        raise typer.BadParameter(f"--command is not valid shell syntax: {exc}") from exc
+
+
 def _check_stdio(command: str | None) -> None:
     if not command:
         raise typer.BadParameter("--type stdio requires --command.")
-    if not shlex.split(command):
+    if not _split_command(command):
         raise typer.BadParameter("--command is empty.")
+
+
+def _validate_name(name: str) -> str:
+    """Require a non-empty, stripped server name.
+
+    The name is both a config key and the duplicate-check identity, so
+    storing ``" foo "`` would create an entry the user cannot match or
+    remove.
+    """
+    cleaned = name.strip()
+    if not cleaned:
+        raise typer.BadParameter("Server name cannot be empty or whitespace.")
+    return cleaned
 
 
 def _check_remote(url: str | None, server_type: str, env: list[str]) -> None:
@@ -91,15 +112,16 @@ def add_cmd(
     ),
 ) -> None:
     """Add an MCP server."""
+    name = _validate_name(name)
     resolved_type = _resolve_add_args(command, url, server_type, env)
     servers = load_servers()
-    if any(server.name.casefold() == name.strip().casefold() for server in servers):
+    if any(server.name.casefold() == name.casefold() for server in servers):
         console.print(f"[red]Server {name!r} already exists.[/red] Remove it first.")
         raise typer.Exit(1)
 
     if resolved_type == "stdio":
         assert command is not None
-        parts = shlex.split(command)
+        parts = _split_command(command)
         server = McpServerConfig(
             name=name,
             type="stdio",
@@ -133,7 +155,12 @@ def list_cmd() -> None:
     table.add_column("Type")
     table.add_column("Target")
     for server in servers:
-        target = server.command or server.url or ""
+        # stdio servers carry their arguments in `args`; showing only the
+        # executable hides e.g. the actual package being served.
+        if server.command:
+            target = " ".join([server.command, *server.args])
+        else:
+            target = server.url or ""
         table.add_row(server.name, server.type, target)
     console.print(table)
 

@@ -5,6 +5,8 @@ proper timeout handling, output capture, and basic security constraints.
 
 """
 
+from __future__ import annotations
+
 from typing import Any
 
 from loguru import logger
@@ -45,7 +47,6 @@ class ShellToolSchema(BaseModel):
 
 
 def _run_shell_command(
-    reason: str,
     command: str,
     timeout: int | None = None,
     working_dir: str | None = None,
@@ -54,7 +55,6 @@ def _run_shell_command(
     """Execute a command string via the system shell.
 
     Args:
-        reason: Why you're executing.
         command: Full command string (supports pipes, redirects, etc.).
         timeout: Timeout in seconds (default: 30, max: configurable).
         working_dir: Working directory (default: BASE_DIR).
@@ -169,7 +169,6 @@ def _single_command_response(
     tool_name = get_function_name(depth=2)
     try:
         result = _run_shell_command(
-            reason=reason,
             command=cmd_str,
             timeout=cmd_timeout,
             working_dir=cmd_working_dir,
@@ -243,7 +242,6 @@ def _run_batch_commands(
         continue_on_error = cmd_dict.get("continue_on_error", False)
         try:
             result = _run_shell_command(
-                reason=f"Command {i + 1}/{len(normalized)}",
                 command=cmd_str,
                 timeout=cmd_timeout,
                 working_dir=cmd_working_dir,

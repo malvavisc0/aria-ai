@@ -27,6 +27,7 @@ from llama_index.core.vector_stores.types import (
 from aria.llm.memory import (
     BackgroundFlushMemory,
     IdempotentVectorMemoryBlock,
+    _await_task,
     _hash_node_id,
 )
 
@@ -509,3 +510,30 @@ class TestBackgroundFlushMemory:
             inner._estimate_token_count(message)
         )
         assert wrapper.estimate_token_count(message) > 0
+
+
+class TestAwaitTask:
+    """Cancellation semantics of the background-task await helper."""
+
+    @pytest.mark.asyncio
+    async def test_propagates_caller_cancellation(self) -> None:
+        release = asyncio.Event()
+
+        async def _block() -> None:
+            await release.wait()
+
+        inner = asyncio.create_task(_block())
+        caller = asyncio.create_task(_await_task(inner, "failed"))
+        # Cancel after the caller has suspended on inner.
+        asyncio.get_running_loop().call_soon(caller.cancel)
+
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        with pytest.raises(asyncio.CancelledError):
+            await inner
+
+    @pytest.mark.asyncio
+    async def test_ignores_self_cancelled_task(self) -> None:
+        inner = asyncio.create_task(asyncio.Event().wait())
+        inner.cancel()
+        await _await_task(inner, "failed")

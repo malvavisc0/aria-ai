@@ -8,9 +8,12 @@ import json
 import os
 import signal
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable
+
+from loguru import logger
 
 
 def _is_zombie(pid: int) -> bool:
@@ -25,6 +28,39 @@ def _is_zombie(pid: int) -> bool:
         return False
     fields = stat.rpartition(")")[2].split()
     return bool(fields) and fields[0] == "Z"
+
+
+def process_start_time(pid: int) -> int | None:
+    """Return the kernel start time (jiffies) of *pid*, or None.
+
+    Linux only (reads ``/proc/<pid>/stat``); the start time is the cheap
+    identity check that survives PID reuse — after a reboot, or when the
+    original process exits, an unrelated process can hold the same PID,
+    and signalling it would kill an innocent process.
+    """
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            # comm can contain spaces/parens: everything after the last ')'
+            # is the fields we need; start time is field 22 overall, i.e.
+            # index 19 after the split.
+            fields = f.read().rsplit(")", 1)[-1].split()
+        return int(fields[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def same_process_identity(pid: int, start_time: int | None) -> bool:
+    """True when *pid* still refers to the process started at *start_time*.
+
+    When *start_time* is None (unknown origin), the check falls back to
+    "is running" — legacy state files without identity keep working.
+    """
+    if not is_process_running(pid):
+        return False
+    if start_time is None:
+        return True
+    actual = process_start_time(pid)
+    return actual is not None and actual == start_time
 
 
 def is_process_running(pid: int) -> bool:
@@ -56,34 +92,44 @@ def load_state(pid_file: Path) -> dict[str, Any]:
         pid_file: Path to the JSON state file.
 
     Returns:
-        Dictionary with the loaded state, or empty dict if file doesn't exist
-        or is invalid.
+        Dictionary with the loaded state, or empty dict if file doesn't
+        exist, can't be read, or doesn't hold a JSON object.
     """
     if not pid_file.exists():
         return {}
     try:
         with open(pid_file) as f:
-            return json.load(f)
-    except (json.JSONDecodeError, KeyError, ValueError):
+            data = json.load(f)
+    except (json.JSONDecodeError, KeyError, ValueError, OSError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 def save_state(pid_file: Path, data: dict[str, Any]) -> None:
     """Save process state to a JSON file.
 
     Creates parent directories if needed. The write is atomic
-    (temp file + rename) so a concurrent reader never sees a torn
-    file that would parse as empty.
+    (unique temp file + rename) so a concurrent reader never sees a
+    torn file and two writers (API + CLI) never clobber each other's
+    temp file.
 
     Args:
         pid_file: Path to the JSON state file.
         data: State dictionary to persist.
     """
     pid_file.parent.mkdir(parents=True, exist_ok=True)
-    tmp_file = pid_file.with_name(f".{pid_file.name}.tmp")
-    with open(tmp_file, "w") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp_file, pid_file)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=pid_file.parent,
+        prefix=f".{pid_file.name}.",
+        suffix=".tmp",
+    )
+    tmp_file = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp_file, pid_file)
+    finally:
+        tmp_file.unlink(missing_ok=True)
 
 
 def clear_state(pid_file: Path) -> None:
@@ -92,8 +138,10 @@ def clear_state(pid_file: Path) -> None:
     Args:
         pid_file: Path to the JSON state file.
     """
-    if pid_file.exists():
-        pid_file.unlink()
+    try:
+        pid_file.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.debug(f"Could not clear state file {pid_file}: {exc}")
 
 
 def stop_process(pid: int, timeout: float = 10.0) -> bool:
@@ -177,7 +225,19 @@ def stop_port_listeners(
     if progress:
         progress(f"Stopping {name} servers…")
     for pid in pids:
-        stop_process_group(pid, timeout=timeout)
+        # The listener's PID is not necessarily its PGID (only processes
+        # started with start_new_session lead their group). killpg(pid)
+        # on a non-leader would either miss the process entirely or, far
+        # worse, signal an unrelated group whose PGID matches this PID —
+        # so resolve the group and fall back to a plain stop.
+        try:
+            pgid = os.getpgid(pid)
+        except (ProcessLookupError, PermissionError, OSError):
+            continue
+        if pgid == pid:
+            stop_process_group(pgid, timeout=timeout)
+        else:
+            stop_process(pid, timeout=timeout)
 
 
 def stop_process_group(pid: int, timeout: float = 10.0) -> bool:
@@ -226,15 +286,18 @@ def stop_process_group(pid: int, timeout: float = 10.0) -> bool:
 
 
 def _group_alive(pgid: int) -> bool:
-    """True when any process still runs under process group *pgid*."""
+    """True when any process still runs under process group *pgid*.
+
+    ``killpg(pgid, 0)`` fails with ESRCH exactly when the group has no
+    members left. (procps ``ps -g`` selects by session id or group NAME,
+    not PGID, so it cannot answer this question on Linux.)
+    """
     try:
-        result = subprocess.run(
-            ["ps", "-o", "pid=", "-g", str(pgid)],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        # ps unavailable — conservatively treat the group as alive.
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        # PermissionError (another user's group) or an unprobeable
+        # system: conservatively treat the group as alive.
         return True
-    return bool(result.stdout.strip())
+    return True

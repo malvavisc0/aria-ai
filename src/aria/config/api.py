@@ -7,7 +7,7 @@ values written to .env after import time.
 
 from pathlib import Path
 
-from aria.config import get_optional_env
+from aria.config import get_float_env, get_int_env, get_optional_env
 from aria.config.folders import Bin, Knowledge, Venvs
 
 
@@ -83,13 +83,12 @@ class Vllm:
 
     # --- vLLM engine settings ---
     # None = auto-calculate at launch; set a float to override.
+    _gpu_mem_raw = get_optional_env("ARIA_VLLM_GPU_MEMORY_UTILIZATION", "").strip()
     gpu_memory_utilization: float | None = (
-        float(v)
-        if (v := get_optional_env("ARIA_VLLM_GPU_MEMORY_UTILIZATION", ""))
-        else None
+        get_float_env("ARIA_VLLM_GPU_MEMORY_UTILIZATION", 0.0) if _gpu_mem_raw else None
     )
     quantization: str | None = get_optional_env("ARIA_VLLM_QUANT", "") or None
-    tensor_parallel_size: int = int(get_optional_env("ARIA_VLLM_TP_SIZE", "1"))
+    tensor_parallel_size: int = get_int_env("ARIA_VLLM_TP_SIZE", 1)
     dtype: str = get_optional_env("ARIA_VLLM_DTYPE", "auto")
     # fp8 KV cache halves the cache footprint (≈1.5 GB saved at 32K on an
     # 8B model) at negligible quality cost — the default since 0.5.0.
@@ -106,7 +105,7 @@ class Vllm:
     vision_enabled: bool = (
         get_optional_env("ARIA_VLLM_VISION_ENABLED", "").lower() == "true"
     )
-    data_parallel_size: int = int(get_optional_env("ARIA_VLLM_DATA_PARALLEL_SIZE", "1"))
+    data_parallel_size: int = get_int_env("ARIA_VLLM_DATA_PARALLEL_SIZE", 1)
     expert_parallel: bool = (
         get_optional_env("ARIA_VLLM_EXPERT_PARALLEL", "").lower() == "true"
     )
@@ -125,9 +124,13 @@ class Vllm:
     """KV cache offload strategy: 'off' (GPU-only), 'auto' (enable when VRAM
     is tight), 'ram' (force RAM offload).  Default: 'off'."""
 
-    _kv_offloading_size_raw = get_optional_env("ARIA_VLLM_KV_OFFLOADING_SIZE_GB", "")
+    _kv_offloading_size_raw = get_optional_env(
+        "ARIA_VLLM_KV_OFFLOADING_SIZE_GB", ""
+    ).strip()
     kv_offloading_size_gb: float | None = (
-        float(_kv_offloading_size_raw) if _kv_offloading_size_raw else None
+        get_float_env("ARIA_VLLM_KV_OFFLOADING_SIZE_GB", 0.0)
+        if _kv_offloading_size_raw
+        else None
     )
     """Explicit KV cache offload buffer size in GiB.  When None and mode is
     'auto' or 'ram', the size is calculated from model architecture."""
@@ -157,32 +160,26 @@ class Vllm:
             f"got '{kv_offloading_size_gb}'"
         )
 
-    max_tokens: int = int(get_optional_env("ARIA_MAX_TOKENS", "16384"))
+    max_tokens: int = get_int_env("ARIA_MAX_TOKENS", 16384)
 
     # --- LLM sampling parameters ---
-    temperature: float = float(get_optional_env("ARIA_VLLM_TEMPERATURE", "0.1"))
-    top_p: float = float(get_optional_env("ARIA_VLLM_TOP_P", "0.95"))
-    top_k: int = int(get_optional_env("ARIA_VLLM_TOP_K", "20"))
-    min_p: float = float(get_optional_env("ARIA_VLLM_MIN_P", "0.0"))
-    presence_penalty: float = float(
-        get_optional_env("ARIA_VLLM_PRESENCE_PENALTY", "0.0")
-    )
-    repetition_penalty: float = float(
-        get_optional_env("ARIA_VLLM_REPETITION_PENALTY", "1.0")
-    )
-    seed: int = int(get_optional_env("ARIA_VLLM_SEED", "42"))
+    temperature: float = get_float_env("ARIA_VLLM_TEMPERATURE", 0.1)
+    top_p: float = get_float_env("ARIA_VLLM_TOP_P", 0.95)
+    top_k: int = get_int_env("ARIA_VLLM_TOP_K", 20)
+    min_p: float = get_float_env("ARIA_VLLM_MIN_P", 0.0)
+    presence_penalty: float = get_float_env("ARIA_VLLM_PRESENCE_PENALTY", 0.0)
+    repetition_penalty: float = get_float_env("ARIA_VLLM_REPETITION_PENALTY", 1.0)
+    seed: int = get_int_env("ARIA_VLLM_SEED", 42)
     # Reasoning effort for thinking models (vLLM request-level field).
-    # vLLM accepts "none"/"minimal"/"low"/"medium"/"high"/"xhigh"/"max",
-    # or "" to omit. The model's chat template must honor it: Qwen3.8's
-    # template uses ``enable_thinking`` instead, so this is inert there
-    # and thinking is controlled by ARIA_VLLM_CHAT_TEMPLATE_KWARGS.
-    reasoning_effort: str = get_optional_env("ARIA_VLLM_REASONING_EFFORT", "low")
+    # The chat template decides the effect: the froggeric Qwen3.8 template
+    # maps it to off (none/off) / low (low/minimal) / medium (default,
+    # including unknown values) / xhigh (high..extreme); the model's own
+    # bundled template ignores it. "" omits the field (template default).
+    reasoning_effort: str = get_optional_env("ARIA_VLLM_REASONING_EFFORT", "medium")
 
     # Context sizes for each model type
     # Use int(v) if v is non-empty, otherwise fall back to default
-    chat_context_size = (
-        int(v) if (v := get_optional_env("CHAT_CONTEXT_SIZE", "")) else 65536
-    )
+    chat_context_size: int = get_int_env("CHAT_CONTEXT_SIZE", 65536)
 
     # Chat template file (Jinja2) for tool-calling format.
     # Resolved relative to the project root (Path.cwd())
@@ -200,8 +197,9 @@ class Vllm:
     # for hybrid Mamba+attention models at large context sizes (each
     # sequence needs a Mamba cache block). Lower this if you see
     # "max_num_seqs exceeds available Mamba cache blocks" errors.
+    _max_seqs_raw = get_optional_env("ARIA_VLLM_MAX_NUM_SEQS", "128").strip()
     max_num_seqs: int | None = (
-        int(v) if (v := get_optional_env("ARIA_VLLM_MAX_NUM_SEQS", "128")) else None
+        get_int_env("ARIA_VLLM_MAX_NUM_SEQS", 128) if _max_seqs_raw else None
     )
 
 
@@ -214,14 +212,12 @@ class KnowledgeHub:
 
     enabled: bool = get_optional_env("ARIA_KNOWLEDGE_ENABLED", "").lower() == "true"
     dir: str = get_optional_env("ARIA_KNOWLEDGE_DIR", str(Knowledge.path))
-    chunk_size: int = int(get_optional_env("ARIA_KNOWLEDGE_CHUNK_SIZE", "512"))
-    chunk_overlap: int = int(get_optional_env("ARIA_KNOWLEDGE_CHUNK_OVERLAP", "64"))
-    pdf_merge_chars: int = int(
-        get_optional_env("ARIA_KNOWLEDGE_PDF_MERGE_CHARS", "2000")
-    )
+    chunk_size: int = get_int_env("ARIA_KNOWLEDGE_CHUNK_SIZE", 512)
+    chunk_overlap: int = get_int_env("ARIA_KNOWLEDGE_CHUNK_OVERLAP", 64)
+    pdf_merge_chars: int = get_int_env("ARIA_KNOWLEDGE_PDF_MERGE_CHARS", 2000)
     hybrid: bool = get_optional_env("ARIA_KNOWLEDGE_HYBRID", "true").lower() == "true"
-    top_k: int = int(get_optional_env("ARIA_KNOWLEDGE_TOP_K", "4"))
-    max_file_mb: int = int(get_optional_env("ARIA_KNOWLEDGE_MAX_FILE_MB", "50"))
+    top_k: int = get_int_env("ARIA_KNOWLEDGE_TOP_K", 4)
+    max_file_mb: int = get_int_env("ARIA_KNOWLEDGE_MAX_FILE_MB", 50)
     rerank_enabled: bool = (
         get_optional_env(
             "ARIA_KNOWLEDGE_RERANK_ENABLED",
@@ -237,32 +233,28 @@ class KnowledgeHub:
     auto_ground: bool = (
         get_optional_env("ARIA_KNOWLEDGE_AUTO_GROUND", "false").lower() == "true"
     )
-    auto_ground_min_score: float = float(
-        get_optional_env("ARIA_KNOWLEDGE_AUTO_GROUND_MIN_SCORE", "0.35")
+    auto_ground_min_score: float = get_float_env(
+        "ARIA_KNOWLEDGE_AUTO_GROUND_MIN_SCORE", 0.35
     )
     watch: bool = get_optional_env("ARIA_KNOWLEDGE_WATCH", "false").lower() == "true"
-    watch_interval: float = float(
-        get_optional_env("ARIA_KNOWLEDGE_WATCH_INTERVAL", "300")
-    )
+    watch_interval: float = get_float_env("ARIA_KNOWLEDGE_WATCH_INTERVAL", 300.0)
 
 
 class Research:
     """Configuration for the deterministic research pipeline."""
 
-    timeout: float = float(get_optional_env("ARIA_RESEARCH_TIMEOUT", "600"))
-    max_sources: int = int(get_optional_env("ARIA_RESEARCH_MAX_SOURCES", "6"))
-    depth: int = int(get_optional_env("ARIA_RESEARCH_DEPTH", "1"))
+    timeout: float = get_float_env("ARIA_RESEARCH_TIMEOUT", 600.0)
+    max_sources: int = get_int_env("ARIA_RESEARCH_MAX_SOURCES", 6)
+    depth: int = get_int_env("ARIA_RESEARCH_DEPTH", 1)
     full_text: bool = (
         get_optional_env("ARIA_RESEARCH_FULL_TEXT", "true").lower() == "true"
     )
-    schedule_interval_minutes: int = int(
-        get_optional_env("ARIA_RESEARCH_SCHEDULE_INTERVAL", "1440")
+    schedule_interval_minutes: int = get_int_env(
+        "ARIA_RESEARCH_SCHEDULE_INTERVAL", 1440
     )
     semantic_scholar_api_key: str = get_optional_env("SEMANTIC_SCHOLAR_API_KEY", "")
-    max_schedules: int = int(get_optional_env("ARIA_RESEARCH_MAX_SCHEDULES", "25"))
-    report_retention_days: int = int(
-        get_optional_env("ARIA_RESEARCH_REPORT_RETENTION_DAYS", "30")
-    )
+    max_schedules: int = get_int_env("ARIA_RESEARCH_MAX_SCHEDULES", 25)
+    report_retention_days: int = get_int_env("ARIA_RESEARCH_REPORT_RETENTION_DAYS", 30)
 
 
 class Memory:
@@ -274,13 +266,11 @@ class Memory:
     auto_inject: bool = (
         get_optional_env("ARIA_MEMORY_AUTO_INJECT", "false").lower() == "true"
     )
-    extract_min_confidence: float = float(
-        get_optional_env("ARIA_MEMORY_EXTRACT_MIN_CONFIDENCE", "0.6")
+    extract_min_confidence: float = get_float_env(
+        "ARIA_MEMORY_EXTRACT_MIN_CONFIDENCE", 0.6
     )
-    inject_top_k: int = int(get_optional_env("ARIA_MEMORY_INJECT_TOP_K", "3"))
-    extraction_timeout: float = float(
-        get_optional_env("ARIA_MEMORY_EXTRACTION_TIMEOUT", "60")
-    )
+    inject_top_k: int = get_int_env("ARIA_MEMORY_INJECT_TOP_K", 3)
+    extraction_timeout: float = get_float_env("ARIA_MEMORY_EXTRACTION_TIMEOUT", 60.0)
 
 
 class Search:

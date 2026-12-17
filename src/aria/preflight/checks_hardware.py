@@ -219,7 +219,9 @@ def _kv_cache_budget() -> _KVBudget:
     from aria.helpers.vram_estimation import (
         _estimate_kv_cache_mb,
         cudagraph_reserve_mb,
+        effective_weights_mb,
         estimate_per_gpu_memory_mb,
+        kv_runtime_reserve_mb,
     )
     from aria.server.vllm import VllmServerManager
 
@@ -258,29 +260,34 @@ def _kv_cache_budget() -> _KVBudget:
     per_gpu_vram_mb = get_per_gpu_vram_mb()
     free_vram_list = get_free_vram_per_gpu()
     max_free_vram_mb = min(free_vram_list) if free_vram_list else per_gpu_vram_mb
-    # Base overhead + vLLM v0.21+ CUDA-graph profiling reserve (0 in eager
-    # mode) — must match the launch-path budget or preflight passes a
-    # configuration that vLLM then fails to start.
-    overhead_mb = 1536 + cudagraph_reserve_mb(per_gpu_vram_mb, VllmConfig.enforce_eager)
+    # Shared launch-budget helpers: the runtime reserve scales with the
+    # managed budget and the CUDA-graph reserve with eager mode, and
+    # weights carry vLLM's non-torch margin. A bespoke 1536 constant made
+    # preflight pass configurations the launch path then refused to start.
+    gpu_mem = VllmConfig.gpu_memory_utilization
+    if gpu_mem is None:
+        gpu_mem = 0.90
+    managed_probe_mb = int(per_gpu_vram_mb * gpu_mem)
+    overhead_mb = kv_runtime_reserve_mb(managed_probe_mb) + cudagraph_reserve_mb(
+        per_gpu_vram_mb, VllmConfig.enforce_eager
+    )
     tp = max(1, VllmConfig.tensor_parallel_size)
 
     per_gpu_model_mb, per_gpu_kv_mb, vram_needed_mb = estimate_per_gpu_memory_mb(
-        model_weights_mb=model_size_mb,
+        model_weights_mb=effective_weights_mb(model_size_mb),
         kv_cache_mb=kv_cache_mb,
         tensor_parallel_size=tp,
         overhead_mb=overhead_mb,
     )
     _, avail_ram_mb = detect_system_ram()
 
-    gpu_mem = VllmConfig.gpu_memory_utilization
-    if gpu_mem is None:
-        gpu_mem = 0.90
     clamped_context = VllmServerManager._clamp_context_to_gpu_kv(
         model_path=Chat.model_path,
         requested_context=effective_context_size,
         gpu_memory_utilization=gpu_mem,
         kv_cache_dtype=VllmConfig.kv_cache_dtype,
         tensor_parallel_size=VllmConfig.tensor_parallel_size,
+        enforce_eager=VllmConfig.enforce_eager,
     )
 
     ram_headroom_mb = 2048

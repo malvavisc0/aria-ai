@@ -5,6 +5,8 @@ This module contains private helper functions used by the main file operations
 module. These functions should not be imported directly by external modules.
 """
 
+from __future__ import annotations
+
 import shutil
 from pathlib import Path
 
@@ -21,6 +23,16 @@ from aria.tools.files.constants import (
 )
 from aria.tools.files.exceptions import FileOperationError, FileSecurityError
 from aria.tools.identity import get_current_user, storage_key
+
+
+def _looks_like_argument_error(exc: TypeError) -> bool:
+    """Distinguish malformed tool-call kwargs from real TypeError bugs."""
+    text = str(exc)
+    return (
+        "missing" in text
+        or "unexpected keyword" in text
+        or "positional argument" in text
+    )
 
 
 def _error_response(
@@ -48,9 +60,10 @@ def _error_response(
     recoverable = getattr(exc, "recoverable", False)
     how_to_fix = getattr(exc, "how_to_fix", None)
 
-    if isinstance(exc, TypeError):
+    if isinstance(exc, TypeError) and _looks_like_argument_error(exc):
         # Malformed tool-call arguments (missing or extra fields) are the
         # model's most common failure mode; tell it exactly what to pass.
+        # Real TypeError bugs must not be mislabeled as the model's fault.
         error_code = "INVALID_ARGS"
         error_msg = f"Invalid arguments for {operation}: {exc}"
         recoverable = True
@@ -173,14 +186,27 @@ def _check_blocked_extension(file_path: Path) -> None:
         raise FileSecurityError(f"File type not allowed: {file_path.suffix}")
 
 
+def _is_foreign_report(path: Path) -> bool:
+    """True when *path* lies under another user's research reports.
+
+    Searches and trees walk the workspace root, which contains every
+    user's ``reports/<owner>/`` subtree; each candidate is filtered so a
+    search rooted above ``reports/`` cannot read another user's files.
+    """
+    reports_root = (Workspace.path / "reports").resolve()
+    # Resolve symlinks too: a link inside the workspace must not bypass the
+    # owner check by having a non-report lexical path.
+    resolved = path.resolve()
+    try:
+        relative = resolved.relative_to(reports_root)
+    except ValueError:
+        return False
+    return bool(relative.parts) and relative.parts[0] != storage_key(get_current_user())
+
+
 def _enforce_report_owner(path: Path) -> None:
     """Keep research reports private to their owning user."""
-    reports_root = (Workspace.path / "reports").resolve()
-    try:
-        relative = path.resolve().relative_to(reports_root)
-    except ValueError:
-        return
-    if not relative.parts or relative.parts[0] != storage_key(get_current_user()):
+    if _is_foreign_report(path):
         raise FileSecurityError("Research reports are private to their owner")
 
 

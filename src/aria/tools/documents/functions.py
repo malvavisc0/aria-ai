@@ -11,7 +11,10 @@ Output is persisted to ~/.aria/workspace/uploads/<stem>.md and the agent
 reads it via `read_file` in chunks — never returned inline.
 """
 
+from __future__ import annotations
+
 import asyncio
+import threading
 import uuid
 from pathlib import Path
 from typing import Any
@@ -77,18 +80,33 @@ def _output_dir() -> Path:
     return d
 
 
-# Destinations being written right now. The exists()-check in
-# _unique_path cannot see a same-process concurrent conversion of the
-# same stem (both check before either writes), so in-flight paths are
-# also diverted to unique names.
+# Destinations being written right now, plus the lock that makes
+# selection + reservation atomic. Conversions run in worker threads
+# (to_thread), so a plain check-then-add would let two same-stem
+# conversions both observe the destination free and clobber each other.
 _inflight: set[Path] = set()
+_inflight_lock = threading.Lock()
 
 
 def _unique_path(stem: str) -> Path:
-    dest = _output_dir() / f"{stem}.md"
-    if dest.exists() or dest in _inflight:
-        dest = _output_dir() / f"{stem}_{uuid.uuid4().hex[:8]}.md"
+    """Pick a free destination and reserve it.
+
+    The caller owns the reservation and must release it with
+    :func:`_release_path` once the write settled.
+    """
+    base = _output_dir()
+    with _inflight_lock:
+        dest = base / f"{stem}.md"
+        if dest.exists() or dest in _inflight:
+            dest = base / f"{stem}_{uuid.uuid4().hex[:8]}.md"
+        _inflight.add(dest)
     return dest
+
+
+def _release_path(dest: Path) -> None:
+    """Release a destination reserved by :func:`_unique_path`."""
+    with _inflight_lock:
+        _inflight.discard(dest)
 
 
 def _convert_markitdown(fp: Path, reason: str, *, note: str | None = None) -> str:
@@ -118,11 +136,10 @@ def _convert_markitdown(fp: Path, reason: str, *, note: str | None = None) -> st
                 ),
             )
         dest = _unique_path(fp.stem)
-        _inflight.add(dest)
         try:
             dest.write_text(md, encoding="utf-8")
         finally:
-            _inflight.discard(dest)
+            _release_path(dest)
         lines = len(md.splitlines())
         meta: dict[str, Any] = {
             "lines": lines,
@@ -197,7 +214,6 @@ def _convert_docling(
         return _convert_markitdown(batch[0], reason)
     _warn_if_model_uncached()
     dest = _unique_path(batch[0].stem)
-    _inflight.add(dest)
     first_error = ""
     device = _docling_device()
     try:
@@ -226,7 +242,7 @@ def _convert_docling(
                 timeout=Pdf.vlm_timeout_seconds,
             )
     finally:
-        _inflight.discard(dest)
+        _release_path(dest)
     if not res.get("ok"):
         error = str(res.get("error", "unknown"))
         if first_error and first_error not in error:

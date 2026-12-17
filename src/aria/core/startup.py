@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from chromadb import PersistentClient as ChromaDBPersistentClient
@@ -75,8 +76,6 @@ def init_vector_db() -> None:
         logger.warning(
             f"ChromaDB corrupted ({exc}). Resetting database at '{db_path}'..."
         )
-        import shutil
-
         shutil.rmtree(db_path, ignore_errors=True)
         db_path.mkdir(parents=True, exist_ok=True)
         _state.vector_db = ChromaDBPersistentClient(path=str(db_path))

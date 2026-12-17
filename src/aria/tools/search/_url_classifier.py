@@ -8,10 +8,13 @@ the dispatcher routes automatically.
 """
 
 import enum
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from loguru import logger
+
+from aria.tools._network_guard import validate_public_url
+from aria.tools.errors import ToolError
 
 # Extensions that always indicate a downloadable file
 _FILE_EXTENSIONS = {
@@ -75,6 +78,10 @@ _FILE_CONTENT_TYPES = {
 # Content-Types that indicate a website
 _WEBSITE_CONTENT_TYPES = {"text/html", "application/xhtml+xml"}
 
+# Redirects are followed manually, one guarded hop at a time.
+_MAX_REDIRECT_HOPS = 5
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+
 
 class URLType(enum.Enum):
     FILE = "file"
@@ -86,8 +93,11 @@ def classify_url(url: str, timeout: float = 5.0) -> URLType:
 
     Strategy:
         1. Check URL path extension against known file types
-        2. Send HEAD request and check Content-Type header
+        2. Send a guarded HEAD request and check Content-Type header
         3. Fall back to WEBSITE if ambiguous
+
+    Every probe (and every redirect hop) passes the SSRF guard, so the
+    classification itself can never reach a private address.
 
     Args:
         url: The URL to classify.
@@ -95,6 +105,9 @@ def classify_url(url: str, timeout: float = 5.0) -> URLType:
 
     Returns:
         ``URLType.FILE`` or ``URLType.WEBSITE``.
+
+    Raises:
+        ToolError: When the URL is not public/http(s), per the guard.
     """
     parsed = urlparse(url)
     path = parsed.path.lower()
@@ -106,8 +119,19 @@ def classify_url(url: str, timeout: float = 5.0) -> URLType:
 
     # Rule 2: HEAD request content-type sniffing
     try:
-        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-            resp = client.head(url)
+        validate_public_url(url)
+        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+            current_url = url
+            resp = client.head(current_url)
+            for _ in range(_MAX_REDIRECT_HOPS):
+                if resp.status_code not in _REDIRECT_STATUSES:
+                    break
+                location = resp.headers.get("location")
+                if not location:
+                    break
+                current_url = urljoin(current_url, location)
+                validate_public_url(current_url)
+                resp = client.head(current_url)
             # An error response (405/404/403 against HEAD, say) carries an
             # HTML error page whose content-type would misroute the URL.
             if resp.is_success:
@@ -125,6 +149,10 @@ def classify_url(url: str, timeout: float = 5.0) -> URLType:
                     ("image/", "audio/", "video/", "application/")
                 ):
                     return URLType.FILE
+    except ToolError:
+        # Guard violations are the caller's problem, not a signal about
+        # the URL's type.
+        raise
     except httpx.HTTPError as exc:
         logger.debug(f"url classifier: probe failed, defaulting to WEBSITE: {exc}")
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import sys
@@ -93,8 +94,23 @@ class _MarkdownStream:
         if tail is not None:
             # Decide after the complete lines are consumed: the last of them
             # may have opened a hold (a pipe header, table, or fence) that the
-            # partial tail must not overtake.
-            if self._held or self._table or self._fence is not None or "|" in tail:
+            # partial tail must not overtake. A tail that is (the start of) a
+            # fence token must be held too: emitting it without consuming it
+            # would render an opener the filter never records, so the closer
+            # would look like an opener and hold everything after it.
+            stripped_tail = tail.lstrip()
+            could_be_fence = (
+                stripped_tail.startswith(("```", "~~~"))
+                or bool(stripped_tail)
+                and set(stripped_tail) <= {"`", "~"}
+            )
+            if (
+                self._held
+                or self._table
+                or self._fence is not None
+                or "|" in tail
+                or could_be_fence
+            ):
                 self._line = tail
             else:
                 # Ordinary prose should appear immediately, not wait for a
@@ -117,6 +133,9 @@ class _MarkdownStream:
         if self._table:
             out.append("".join(self._table))
             self._table.clear()
+        # An unterminated fence at end of turn must not leak into the next
+        # feed: every following line would be swallowed as code.
+        self._fence = None
         return "".join(out)
 
     def _consume(self, line: str) -> list[str]:
@@ -359,11 +378,6 @@ class TurnAnswer(Vertical):
         if tail:
             async with self._flush_lock:
                 await self.answer.append(tail)
-
-    async def write(self, text: str) -> None:
-        """Append streamed answer text immediately (test/one-shot helper)."""
-        self.buffer(text)
-        await self.flush()
 
     def on_unmount(self) -> None:
         if self._flush_timer is not None:
@@ -683,15 +697,22 @@ class EvidenceScreen(ModalScreen[None]):
                         stdout=asyncio.subprocess.DEVNULL,
                         stderr=asyncio.subprocess.DEVNULL,
                     )
-                    async with asyncio.timeout(2):
-                        if await process.wait() != 0:
-                            self._show_address(
-                                "No desktop opener. Press C to copy the file path."
-                            )
-            except TimeoutError:
-                # Some desktop openers wait for the launched application to
-                # exit, so a timeout here still means the file opened.
-                logger.debug("opener outlived the wait; treating file as opened")
+                    try:
+                        async with asyncio.timeout(2):
+                            if await process.wait() != 0:
+                                self._show_address(
+                                    "No desktop opener. Press C to copy the file path."
+                                )
+                    except TimeoutError:
+                        # Some desktop openers wait for the launched application
+                        # to exit, so a timeout here still means the file opened.
+                        # The process must still be detached: leaving the
+                        # transport to GC risks an unreaped child and resource
+                        # warnings at shutdown.
+                        logger.debug("opener outlived the wait; treating as opened")
+                        process.kill()
+                        with contextlib.suppress(ProcessLookupError):
+                            await process.wait()
             except OSError:
                 self._show_address("No desktop opener. Press C to copy the file path.")
         elif address.startswith(("https://", "http://")):

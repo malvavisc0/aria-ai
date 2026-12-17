@@ -622,8 +622,8 @@ def _prune_reports(output_dir: Path) -> None:
             try:
                 if path.stat().st_mtime < cutoff:
                     path.unlink()
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug(f"Could not remove old artifact {path}: {exc}")
 
 
 def save_result(

@@ -29,10 +29,13 @@ from loguru import logger
 
 from aria.config.folders import Data as DataConfig
 from aria.server.process_utils import (
+    _group_alive,
     clear_state,
     is_process_running,
     load_state,
     pids_on_port,
+    process_start_time,
+    same_process_identity,
     save_state,
     stop_process_group,
 )
@@ -78,24 +81,52 @@ class VllmServerManager(_VllmCommandMixin):
         host: str = "0.0.0.0",
     ) -> None:
         self._host = host
-        self._pids: dict[str, int] = self._load_valid_pids()
+        self._pids: dict[str, int] = {}
+        self._pid_identity: dict[str, int] = {}
+        self._load_valid_pids()
 
-    def _load_valid_pids(self) -> dict[str, int]:
-        """Load PIDs from state file, filtering to only running processes."""
+    def _load_valid_pids(self) -> None:
+        """Load PIDs from state, keeping only verified processes.
+
+        Each entry persists the kernel start time next to the PID: after
+        a reboot (or PID reuse by an unrelated process) the stored PID may
+        name a live process Aria never started, and signalling it would
+        kill someone else's workload. A mismatched identity drops the
+        entry; legacy entries without identity fall back to the running
+        check.
+        """
         state = load_state(self.PID_FILE)
-        return {
-            role: pid
-            for role, pid in state.items()
-            if isinstance(pid, int) and is_process_running(pid)
-        }
+        for role, entry in state.items():
+            if not isinstance(entry, dict):
+                # Legacy state format: bare PID without identity.
+                if isinstance(entry, int) and is_process_running(entry):
+                    self._pids[role] = entry
+                    self._pid_identity[role] = process_start_time(entry) or -1
+                continue
+            pid = entry.get("pid")
+            start_time = entry.get("start_time")
+            if (
+                isinstance(pid, int)
+                and isinstance(start_time, int)
+                and same_process_identity(pid, start_time)
+            ):
+                self._pids[role] = pid
+                self._pid_identity[role] = start_time
 
     def _save_pids(self) -> None:
-        """Save current PIDs to state file."""
-        save_state(self.PID_FILE, self._pids)
+        """Save current PIDs to state file (PID + kernel start time)."""
+        save_state(
+            self.PID_FILE,
+            {
+                role: {"pid": pid, "start_time": self._pid_identity.get(role, -1)}
+                for role, pid in self._pids.items()
+            },
+        )
 
     def _clear_pids(self) -> None:
         """Clear state file and reset in-memory PIDs."""
         self._pids.clear()
+        self._pid_identity.clear()
         clear_state(self.PID_FILE)
 
     @staticmethod
@@ -358,6 +389,7 @@ class VllmServerManager(_VllmCommandMixin):
             )
             log_fh.close()
             self._pids[role] = proc.pid
+            self._pid_identity[role] = process_start_time(proc.pid) or -1
             procs[role] = proc
 
             # If the process exits immediately it failed validation.
@@ -408,11 +440,24 @@ class VllmServerManager(_VllmCommandMixin):
         killed: set[int] = set()
         survivors: dict[str, int] = {}
         for role, pid in list(self._pids.items()):
-            if not is_process_running(pid):
+            # Identity first: a reused PID names an unrelated process, and
+            # signalling it would kill someone else's workload. Drop the
+            # stale entry instead.
+            if not same_process_identity(pid, self._pid_identity.get(role)):
+                logger.warning(
+                    f"{role} PID {pid} no longer matches the recorded process "
+                    "identity — dropping stale state without signalling"
+                )
+                self._pids.pop(role, None)
+                self._pid_identity.pop(role, None)
+                continue
+            # Group liveness, not leader liveness: a dead leader with live
+            # children still owns VRAM and must be signalled via killpg.
+            if not _group_alive(pid):
                 continue
             logger.info(f"Stopping {role} server (PID/PGID {pid})...")
             stopped = stop_process_group(pid, timeout)
-            if not stopped and is_process_running(pid):
+            if not stopped and _group_alive(pid):
                 logger.warning(
                     f"{role} server (PID {pid}) did not stop — PID preserved for retry"
                 )
@@ -426,10 +471,10 @@ class VllmServerManager(_VllmCommandMixin):
     ) -> tuple[set[int], set[int]]:
         new_survivors: set[int] = set()
         for pid in orphans:
-            if pid in killed or not is_process_running(pid):
+            if pid in killed or not _group_alive(pid):
                 continue
             stopped = stop_process_group(pid, timeout)
-            if stopped or not is_process_running(pid):
+            if stopped or not _group_alive(pid):
                 killed.add(pid)
             else:
                 new_survivors.add(pid)
@@ -463,16 +508,27 @@ class VllmServerManager(_VllmCommandMixin):
         # Survivor PIDs from both phases, as a plain set.
         survivors: set[int] = set(tracked_survivors.values())
 
-        # Phase 2: Scan for orphaned vLLM processes not in the PID file
-        orphans = self._find_orphan_pids()
-        orphan_leaders = [p for p in orphans if p not in killed_pids]
-        if orphan_leaders:
+        # Phase 2: scan for orphaned vLLM processes not in the PID file.
+        # Scoped to this instance's port: a host-wide vLLM scan would kill
+        # healthy servers belonging to other aria instances.
+        # Lazy: config import kept off the module-load path.
+        from aria.config.models import Chat
+
+        listener_pgids: set[int] = set()
+        for listener in pids_on_port(Chat.get_port()):
+            try:
+                listener_pgids.add(os.getpgid(listener))
+            except (OSError, ProcessLookupError):
+                continue
+        orphans = [p for p in self._find_orphan_pids() if p not in killed_pids]
+        orphans = [p for p in orphans if p in listener_pgids]
+        if orphans:
             logger.info(
-                f"Found {len(orphan_leaders)} orphaned vLLM process "
-                f"group(s): {orphan_leaders}"
+                f"Found {len(orphans)} orphaned vLLM process "
+                f"group(s) on port {Chat.get_port()}: {orphans}"
             )
             killed_pids, orphan_survivors = self._stop_orphans(
-                orphan_leaders, killed_pids, timeout
+                orphans, killed_pids, timeout
             )
             survivors.update(orphan_survivors)
 

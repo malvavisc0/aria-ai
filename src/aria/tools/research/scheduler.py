@@ -228,9 +228,10 @@ def mark_run(
 
 async def run_due_schedules() -> int:
     """Execute every due schedule once; return how many ran."""
+    # Lazy: the research pipeline is heavy and only due runs need it.
     from aria.tools.research.pipeline import run_research
 
-    due = _claim_due_schedules()
+    due = await asyncio.to_thread(_claim_due_schedules)
     for item in due:
         try:
             result = await asyncio.wait_for(
@@ -242,15 +243,21 @@ async def run_due_schedules() -> int:
                 ),
                 timeout=Research.timeout,
             )
-            mark_run(item["id"], report_path=str(result.report_path))
+            await asyncio.to_thread(
+                mark_run, item["id"], report_path=str(result.report_path)
+            )
             logger.info(
                 f"Scheduled research '{item['name']}' wrote {result.report_path}"
             )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning(f"Scheduled research '{item['name']}' failed: {exc}")
-            mark_run(item["id"], report_path=None, error=str(exc))
+            logger.opt(exception=True).warning(
+                f"Scheduled research '{item['name']}' failed"
+            )
+            await asyncio.to_thread(
+                mark_run, item["id"], report_path=None, error=str(exc)
+            )
     return len(due)
 
 

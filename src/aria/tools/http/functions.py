@@ -8,6 +8,7 @@ from loguru import logger
 
 from aria.tools import Reason, err, ok
 from aria.tools._network_guard import (
+    HostUnreachableError,
     URLNotPublicError,
     redirect_request,
     validate_public_url,
@@ -16,6 +17,7 @@ from aria.tools._output import cleanup_old_files
 from aria.tools.constants import (
     BASE_DIR,
     DEFAULT_TIMEOUT,
+    MAX_FILE_SIZE,
     MAX_TIMEOUT,
 )
 from aria.tools.decorators import log_tool_call
@@ -24,6 +26,17 @@ HTTP_OUTPUT_DIR = BASE_DIR / "http"
 HTTP_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 _MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+
+
+def _declared_content_length(response: httpx.Response) -> int | None:
+    """Return the Content-Length when the server declared a usable one."""
+    raw = response.headers.get("content-length")
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
 
 
 def _persist_http_body(response: httpx.Response) -> tuple[str, int, str]:
@@ -176,6 +189,19 @@ def http_request(
                 client, method, url, headers, body
             )
 
+        declared_size = _declared_content_length(response)
+        if declared_size is not None and declared_size > MAX_FILE_SIZE:
+            return err(
+                tool="http_request",
+                reason=reason,
+                code="body_too_large",
+                message=(
+                    f"Response body declares {declared_size} bytes, over the "
+                    f"{MAX_FILE_SIZE}-byte cap."
+                ),
+                how_to_fix="Use the download tool, which streams to disk.",
+            )
+
         body_file, body_size, content_type = _persist_http_body(response)
 
         if response.status_code >= 400:
@@ -214,6 +240,16 @@ def http_request(
         )
 
     except URLNotPublicError as exc:
+        return err(
+            tool="http_request",
+            reason=reason,
+            code=exc.code,
+            message=str(exc),
+            how_to_fix=exc.how_to_fix,
+        )
+    except HostUnreachableError as exc:
+        # The guard proved this host unreachable moments ago; its advice
+        # (do not retry) must survive instead of the generic "retry" hint.
         return err(
             tool="http_request",
             reason=reason,

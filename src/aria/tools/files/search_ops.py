@@ -1,5 +1,7 @@
 """Filename and content search, plus directory-tree views."""
 
+from __future__ import annotations
+
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -12,6 +14,7 @@ from aria.tools._output import persist_items, persist_payload
 from aria.tools.decorators import tool_function
 from aria.tools.files._internals import (
     _default_dir,
+    _is_foreign_report,
     _secure_resolve_dir,
 )
 from aria.tools.files._responses import _err, _ok
@@ -27,6 +30,20 @@ MAX_CONTENT_FILE_SIZE = 1024 * 1024  # 1MB per content-search candidate
 DEFAULT_MAX_RESULTS = 500
 
 
+def _validate_file_pattern(file_pattern: str) -> None:
+    """Reject glob patterns that could escape the search root.
+
+    ``Path.glob``/``rglob`` happily match ``..`` components, so a pattern
+    like ``../*.txt`` walks out of the requested directory.
+    """
+    if not file_pattern:
+        return
+    if file_pattern.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", file_pattern):
+        raise FileSecurityError("file_pattern must be relative to the search path")
+    if any(part == ".." for part in re.split(r"[\\/]+", file_pattern)):
+        raise FileSecurityError("file_pattern must not contain '..' components")
+
+
 def _iter_paths(
     resolved_path: Path, file_pattern: str, recursive: bool
 ) -> "Iterator[Path]":
@@ -35,14 +52,23 @@ def _iter_paths(
     With ``recursive=False`` the pattern is matched against direct
     children only: a pattern like ``**/*`` embeds recursion, so its
     ``**/`` prefix is stripped to honor the non-recursive request.
+
+    Every candidate is checked against the research-report privacy rule:
+    a search rooted above ``reports/`` must not return another user's
+    files, even though the root itself passed validation.
     """
+    _validate_file_pattern(file_pattern)
     if not recursive:
         pattern = file_pattern
         while pattern.startswith("**/"):
             pattern = pattern[len("**/") :]
-        yield from resolved_path.glob(pattern)
+        candidates: Iterator[Path] = resolved_path.glob(pattern)
     else:
-        yield from resolved_path.rglob(file_pattern)
+        candidates = resolved_path.rglob(file_pattern)
+    for candidate in candidates:
+        if _is_foreign_report(candidate):
+            continue
+        yield candidate
 
 
 def _search_names(

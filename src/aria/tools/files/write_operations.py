@@ -1,5 +1,8 @@
 """File write and modification operations."""
 
+from __future__ import annotations
+
+import tempfile
 from pathlib import Path
 from typing import Literal
 
@@ -82,8 +85,6 @@ def _atomic_write(file_path: Path, content: str) -> None:
     Raises:
         FileOperationError: If write fails
     """
-    import tempfile
-
     tmp_path = None
     try:
         # Write to temp file in same directory (for atomic rename)
@@ -183,23 +184,31 @@ def _modify_lines_streaming(
     Raises:
         FileOperationError: If operation fails
     """
-    import shutil
-
-    temp_path = file_path.with_suffix(file_path.suffix + ".tmp")
-
+    # A unique temp name in the same directory: a fixed ".tmp" sibling
+    # would let concurrent edits of one file clobber each other, and the
+    # atomic rename keeps an edit from ever replacing a half-written file.
+    tmp_path = None
     try:
-        with (
-            open(file_path, encoding="utf-8") as infile,
-            open(temp_path, "w", encoding="utf-8") as outfile,
-        ):
-            totals = _copy_streaming(infile, outfile, offset, length, new_lines)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="",
+            dir=file_path.parent,
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            # newline="" keeps CRLF/CR endings exactly as they are read;
+            # text mode's default translation would silently normalize
+            # a CRLF file to LF on any edit.
+            with open(file_path, encoding="utf-8", newline="") as infile:
+                totals = _copy_streaming(infile, tmp, offset, length, new_lines)
 
-        shutil.move(str(temp_path), str(file_path))
+        tmp_path.replace(file_path)
         return totals
 
     except Exception as exc:
-        if temp_path.exists():
-            temp_path.unlink()
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
         raise FileOperationError(f"Failed to modify file: {exc}") from exc
 
 
@@ -308,7 +317,7 @@ def _write_file_append(reason: str, file_name: str, contents: str) -> str:
 
 @tool_function(
     "edit_file",
-    validate={"offset": True},
+    validate={"offset": True, "length": True, "new_lines": True},
     error_handler=with_file_operation_error_handling,
     validation_decorator=with_input_validation,
 )

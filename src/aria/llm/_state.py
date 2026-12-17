@@ -9,7 +9,7 @@ the LlamaIndex :class:`AgentWorkflow` run-loop.
 import asyncio
 import json
 import os
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 
 from llama_index.core.agent.workflow import (
     AgentOutput,
@@ -21,7 +21,6 @@ from llama_index.core.agent.workflow import (
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 from llama_index.core.tools.types import ToolOutput
 from loguru import logger
-from typing_extensions import TypedDict
 
 from aria.core.steering import current_inbox
 from aria.llm._guards import (

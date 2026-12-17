@@ -98,18 +98,18 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 
 | Command | Required | Optional |
 |---------|----------|----------|
-| `start` | `name`, `command` | `args`, `timeout`, `working_dir`, `env`, `use_shell` |
+| `start` | `name`, `command` | `args`, `timeout`, `working_dir`, `env` |
 | `stop` | `name` | — |
 | `status` | `name` | — |
 | `logs` | `name` | — |
 | `list` | — | — |
-| `restart` | `name` | `timeout`, `working_dir`, `env`, `use_shell` |
+| `restart` | `name` | `timeout`, `working_dir`, `env` |
 | `signal` | `name`, `signal_name` | — |
 
-> **Background jobs.** `start` returns at once with the process `name` and PID; the process keeps running after your reply and after Aria exits. Pass a whole command line with `use_shell: true` (pipes, redirects, `&&`), or a binary in `command` plus a list in `args`. `status` reports `running` or `exited`; `logs` returns the last 10 KB of stdout/stderr. Tell the user the name and how to check it, then stop — never poll `status` or `logs` in a loop.
+> **Background jobs.** `start` returns at once with the process `name` and PID; the process keeps running after your reply and after Aria exits. Pass an executable in `command` plus an argv list in `args` (no shell); for pipes, redirects, or `&&`, invoke a shell explicitly with `command: "bash"` and `args: ["-c", "..."]`. `status` reports `running` or `exited`; `logs` returns the last 2 KB of stdout/stderr. Tell the user the name and how to check it, then stop — never poll `status` or `logs` in a loop.
 >
 > ```json
-> {"reason": "Long crawl the user asked to run in the background", "family": "processes", "command": "start", "args": {"name": "crawl-arxiv", "command": "python crawl.py --out results.jsonl", "use_shell": true, "working_dir": "/home/me/.aria/workspace"}}
+> {"reason": "Long crawl the user asked to run in the background", "family": "processes", "command": "start", "args": {"name": "crawl-arxiv", "command": "python", "args": ["crawl.py", "--out", "results.jsonl"], "working_dir": "/home/me/.aria/workspace"}}
 > ```
 
 ## documents

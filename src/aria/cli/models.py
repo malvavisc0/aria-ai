@@ -149,17 +149,12 @@ def download_command(
         repo_id, local_dir = _resolve_model_config(model)
     except typer.BadParameter as e:
         error_console.print(f"[red]Error: {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
-    if not repo_id:
-        error_console.print(
-            f"[red]Error: {model} model is configured as a local path "
-            f"({local_dir}) — nothing to download. Point "
-            f"{'CHAT_MODEL_PATH' if model == 'chat' else 'EMBED_MODEL_PATH'} "
-            "at a HuggingFace repo ID to download.[/red]"
-        )
-        raise typer.Exit(1)
-
+    # ONNX/FastEmbed embeddings live in the FastEmbed cache, not the
+    # ~/.aria/models snapshot layout; handle them BEFORE the generic
+    # resolver's EMBED_MODEL_PATH requirement (Embeddings.source falls back
+    # to EMBEDDINGS_MODEL).
     if model == "embeddings" and (Embeddings.backend or "torch") == "onnx":
         source = Embeddings.source
         if not source or Path(source).is_absolute():
@@ -173,6 +168,10 @@ def download_command(
         console.print("[bold]ONNX Embedding Download[/bold]")
         console.print(f"  Repo: {source}")
         console.print(f"  Cache: {Embeddings.fastembed_cache}")
+        if force:
+            console.print(
+                "  [yellow]--force has no effect for ONNX cache prefetch[/yellow]"
+            )
         try:
             prefetch_fastembed_model(
                 source,
@@ -183,8 +182,17 @@ def download_command(
             console.print("[green]✓[/green] ONNX embedding model cached")
         except Exception as e:
             error_console.print(f"[red]✗[/red] Download failed: {e}")
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         return
+
+    if not repo_id:
+        error_console.print(
+            f"[red]Error: {model} model is configured as a local path "
+            f"({local_dir}) — nothing to download. Point "
+            f"{'CHAT_MODEL_PATH' if model == 'chat' else 'EMBED_MODEL_PATH'} "
+            "at a HuggingFace repo ID to download.[/red]"
+        )
+        raise typer.Exit(1)
 
     resolved_token = token or HuggingFace.token
 

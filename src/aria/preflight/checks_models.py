@@ -27,7 +27,10 @@ def _check_models(checks: list[CheckResult]) -> None:
     """Check that all required models are configured and downloaded.
 
     In remote mode, only the embeddings model is checked locally —
-    the chat model is served by the remote endpoint.
+    the chat model is served by the remote endpoint. With the ONNX
+    backend the embeddings model is a FastEmbed source (HF repo id)
+    rather than a local directory, so its check is on configuration,
+    mirroring :func:`ensure_models_downloaded` which skips it too.
     """
     from aria.config.api import Vllm as VllmConfig
     from aria.config.models import Chat, Embeddings
@@ -44,6 +47,35 @@ def _check_models(checks: list[CheckResult]) -> None:
 
     for alias, model_path in model_checks:
         display_name = f"{alias} model"
+
+        if alias == "embeddings" and not model_path and Embeddings.backend == "onnx":
+            try:
+                # Embeddings.source raises when EMBEDDINGS_MODEL is unset;
+                # that is exactly the "not configured" outcome here.
+                source = Embeddings.source
+            except ValueError:
+                source = ""
+            if source:
+                checks.append(
+                    CheckResult(
+                        name=display_name,
+                        passed=True,
+                        category="models",
+                        details=f"FastEmbed ONNX source: {source}",
+                    )
+                )
+            else:
+                checks.append(
+                    CheckResult(
+                        name=display_name,
+                        passed=False,
+                        category="models",
+                        error="not configured (EMBEDDINGS_MODEL env var not set)",
+                        hint="Set EMBEDDINGS_MODEL in your .env file",
+                    )
+                )
+            continue
+
         if not model_path:
             checks.append(
                 CheckResult(
@@ -132,6 +164,7 @@ def _check_token_limit(checks: list[CheckResult]) -> None:
             gpu_memory_utilization=gpu_mem,
             kv_cache_dtype=VllmConfig.kv_cache_dtype,
             tensor_parallel_size=VllmConfig.tensor_parallel_size,
+            enforce_eager=VllmConfig.enforce_eager,
         )
         if clamped < effective_ctx:
             effective_ctx = clamped

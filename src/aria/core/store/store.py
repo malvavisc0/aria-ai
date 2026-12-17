@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -269,7 +270,9 @@ class ConversationStore:
         if not self.db_path.exists():
             return set()
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            # sqlite3's connection context manager only commits/rolls back;
+            # closing() is required to actually release the handle.
+            with closing(sqlite3.connect(self.db_path)) as conn:
                 rows = conn.execute(
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 )
@@ -344,6 +347,8 @@ class ConversationStore:
         try:
             return self.create_user(identifier, display_name=display_name)
         except IntegrityError:
+            # The race loser re-reads; get_user's None only happens when the
+            # row was deleted in between, which still fails the request.
             return self.get_user(identifier)  # type: ignore[return-value]
 
     def list_users(self) -> list[UserRecord]:

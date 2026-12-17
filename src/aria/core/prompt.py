@@ -305,8 +305,10 @@ async def handle_request(request: TurnRequest) -> tuple[str, dict[str, Any]]:
 
     explicit = "knowledge" in modes
     if explicit:
-        prompt = await retrieve_knowledge(prompt, query=request.text)
-        meta["knowledge_grounded"] = True
+        grounded = await retrieve_knowledge(prompt, query=request.text)
+        if grounded != prompt:
+            prompt = grounded
+            meta["knowledge_grounded"] = True
     elif KnowledgeHub.auto_ground:
         grounded = await retrieve_knowledge(
             prompt,

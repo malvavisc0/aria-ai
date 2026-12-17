@@ -12,6 +12,7 @@ def _hw(vram: int) -> HardwareProfile:
         has_rocm=False,
         cuda_version="12.8" if vram > 0 else "",
         vram_mb=vram,
+        per_gpu_vram_mb=vram,
         platform="nvidia" if vram > 0 else "cpu",
     )
 

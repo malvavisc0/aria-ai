@@ -28,14 +28,15 @@ _SWEEP_DIRS = ("uploads", "citations")
 
 def _iter_orphans() -> list[tuple[str, int]]:
     """Return ``(relative_path, size_bytes)`` for unreferenced artifacts."""
+    store = ConversationStore()
     try:
-        store = ConversationStore()
         store.initialize()
         referenced = {Path(path).resolve() for path in store.list_artifact_paths()}
-        store.dispose()
     except LegacyDatabaseError as exc:
         error_console.print(str(exc))
         raise typer.Exit(1) from exc
+    finally:
+        store.dispose()
 
     orphans: list[tuple[str, int]] = []
     for dirname in _SWEEP_DIRS:
@@ -71,8 +72,10 @@ def sweep_orphans(
             full.unlink()
             deleted += 1
             reclaimed += size
-        except OSError:
-            pass
+        except OSError as exc:
+            # A file that vanished mid-sweep is fine; anything else (e.g.
+            # permissions) must be visible in the count report.
+            console.print(f"[yellow]Could not delete {rel}: {exc}[/yellow]")
     return deleted, reclaimed
 
 

@@ -348,9 +348,13 @@ async def fetch_source(source: Source) -> Source:
         source.error = "full_text_unavailable"
 
     if academic and source.readable_text():
+        # The abstract fallback succeeded: the earlier "full text
+        # unavailable" note must not mark this source as errored.
+        source.error = None
         source.fetch_ok = True
         return source
     if source.source_type != "web" and source.readable_text():
+        source.error = None
         source.fetch_ok = True
         return source
 

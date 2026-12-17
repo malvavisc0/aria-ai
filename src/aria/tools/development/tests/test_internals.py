@@ -24,6 +24,7 @@ from aria.tools.development._internals import (
     _validate_timeout,
 )
 from aria.tools.development.exceptions import (
+    PythonArgumentsError,
     PythonRunnerError,
     PythonSecurityError,
 )
@@ -270,17 +271,17 @@ class TestValidateTimeout:
 
     def test_validate_timeout_zero(self):
         """Test validation with zero timeout"""
-        with pytest.raises(ValueError, match="Invalid timeout"):
+        with pytest.raises(PythonArgumentsError, match="Invalid timeout"):
             _validate_timeout(0)
 
     def test_validate_timeout_negative(self):
         """Test validation with negative timeout"""
-        with pytest.raises(ValueError, match="Invalid timeout"):
+        with pytest.raises(PythonArgumentsError, match="Invalid timeout"):
             _validate_timeout(-1)
 
     def test_validate_timeout_exceeds_max(self):
         """Test validation with timeout exceeding maximum"""
-        with pytest.raises(ValueError, match="Invalid timeout"):
+        with pytest.raises(PythonArgumentsError, match="Invalid timeout"):
             _validate_timeout(MAX_TIMEOUT + 1)
 
 

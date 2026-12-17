@@ -626,7 +626,7 @@ class TestGuidedCorrections:
         error = json.loads(result)["data"]["error"]
         assert error["code"] == "unknown_family"
         assert error["correct_tool"] == "shell"
-        assert "shell(commands=" in error["hint"]
+        assert "shell(commands=" in error["how_to_fix"]
         assert "top-level tool" in error["message"]
 
     @pytest.mark.parametrize(
@@ -636,4 +636,4 @@ class TestGuidedCorrections:
         result = await ax(reason="x", family=tool, command="x")
         error = json.loads(result)["data"]["error"]
         assert error["correct_tool"] == tool
-        assert tool in error["hint"]
+        assert tool in error["how_to_fix"]

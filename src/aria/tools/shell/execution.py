@@ -4,6 +4,8 @@ This module provides internal helpers for command execution and
 response building.
 """
 
+from __future__ import annotations
+
 import re
 import subprocess
 import time
@@ -173,7 +175,11 @@ def _execute_command_internal(
         )
 
     except PermissionError:
-        logger.error(f"Permission denied executing command: {display_command}")
+        cmd_name = _extract_command_name(display_command)
+        # The full command line can embed tokens; only its name is safe
+        # at ERROR, matching the tool's DEBUG+truncate policy.
+        logger.error(f"Permission denied executing command: {cmd_name}")
+        logger.debug(f"Permission denied for: {display_command[:500]}")
         return _build_response(
             display_command,
             stderr="Permission denied",

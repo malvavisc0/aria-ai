@@ -175,10 +175,19 @@ def update_user(
         metadata["role"] = role
     if metadata_json:
         try:
-            metadata.update(json.loads(metadata_json))
+            parsed = json.loads(metadata_json)
         except json.JSONDecodeError as exc:
             error_console.print(f"[red]✗[/red] Invalid JSON: {exc}")
             raise typer.Exit(1) from exc
+        # Only a JSON object can merge into metadata; a bare string or
+        # array would raise a raw TypeError mid-update.
+        if not isinstance(parsed, dict):
+            error_console.print(
+                "[red]✗[/red] --metadata-json must be a JSON object "
+                f'(got {type(parsed).__name__}); e.g. \'{{"key": "value"}}\''
+            )
+            raise typer.Exit(1)
+        metadata.update(parsed)
     metadata["updated_at"] = datetime.now(UTC).isoformat()
     store.update_user_metadata(identifier, metadata)
     console.print(f"[green]✓[/green] User '[cyan]{identifier}[/cyan]' updated")

@@ -14,16 +14,11 @@ Example:
     ```
 """
 
-import logging
-
 import typer
+from loguru import logger
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
-
-# Suppress noisy debug logs from markdown_it and similar libraries
-logging.getLogger("markdown_it").setLevel(logging.WARNING)
-logging.getLogger("markdownify").setLevel(logging.WARNING)
 
 app = typer.Typer(
     name="doctor",
@@ -158,7 +153,7 @@ def preflight():
     """
     from sqlalchemy import text
 
-    from aria.core.store.store import ConversationStore
+    from aria.core.store.store import ConversationStore, LegacyDatabaseError
     from aria.preflight import CheckResult, run_preflight_checks
 
     _print_check_header()
@@ -168,20 +163,28 @@ def preflight():
 
     # Database check (add to storage category)
     db_check = CheckResult(name="Database", passed=True, category="storage")
+    store = ConversationStore()
     try:
-        store = ConversationStore()
         store.initialize()
         with store.engine.connect() as connection:
             connection.execute(text("SELECT 1"))
             connection.execute(text("CREATE TABLE IF NOT EXISTS health (id int)"))
             connection.execute(text("DROP TABLE health"))
             connection.commit()
-        store.dispose()
         db_check.details = "connection healthy (writable)"
-    except Exception:
+    except LegacyDatabaseError as exc:
+        # The guard's message names the legacy file and the migration step;
+        # a generic "connection failed" would discard it.
         db_check.passed = False
-        db_check.error = "connection failed"
+        db_check.error = str(exc)
+        db_check.hint = "Run the migration described above, then re-run doctor"
+    except Exception as exc:
+        logger.opt(exception=True).debug("doctor database probe failed")
+        db_check.passed = False
+        db_check.error = f"connection failed: {exc}"
         db_check.hint = "Check that aria.db exists and is writable"
+    finally:
+        store.dispose()
 
     # Add database check to storage category
     if "storage" not in grouped:
@@ -346,12 +349,14 @@ def extras(
 
     if json_output:
         result = get_venv_extras_json(filter_term=filter_term)
-        console.print(json.dumps(result, indent=2))
+        # Machine-readable output must not pass through Rich: markup and
+        # soft wrapping corrupt JSON for piping (use plain stdout).
+        typer.echo(json.dumps(result, indent=2))
     else:
         result = get_venv_extras(filter_term=filter_term)
 
         if raw:
-            console.print(result)
+            typer.echo(result)
         else:
             console.print()
             console.print(

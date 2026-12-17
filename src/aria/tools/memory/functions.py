@@ -1,5 +1,7 @@
 """Memory store tool for persistent key-value storage."""
 
+from __future__ import annotations
+
 import uuid
 
 from aria.tools import Reason, err, ok

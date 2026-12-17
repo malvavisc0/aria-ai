@@ -9,12 +9,13 @@ For shared timeout constants, import from aria.tools.constants.
 
 # Restricted builtins for safe execution
 # These builtins are removed from the execution environment to prevent
-# dangerous code evaluation and execution
+# accidental use of one-shot evaluation. This is a convenience guard,
+# NOT a security boundary: executed code runs in-process with Aria's
+# own privileges and can always re-import the real builtins.
 RESTRICTED_BUILTINS = {
     "compile",  # Prevent arbitrary code compilation
     "eval",  # Prevent arbitrary code evaluation
     "exec",  # Prevent arbitrary code execution
-    "execfile",  # Prevent file execution (Python 2)
 }
 
 # Note: imports and file I/O (open) are allowed for flexibility

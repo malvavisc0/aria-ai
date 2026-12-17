@@ -241,41 +241,47 @@ def ask(
 
     async def _main() -> None:
         await startup(console_logs=False, progress=_startup_progress)
-        store = get_state().store
-        assert store is not None
-        engine = ConversationEngine(store)
-        user_record = await asyncio.to_thread(store.get_or_create_user, user)
-        conversation = await asyncio.to_thread(
-            _resolve_conversation,
-            store,
-            user_record,
-            thread_id=thread,
-            continue_=False,
-        )
-        processed, images = await asyncio.to_thread(
-            process_attachments, tuple(file), conversation.id
-        )
-        modes = [
-            mode for mode, on in (("knowledge", knowledge), ("enhance", enhance)) if on
-        ]
-        request = TurnRequest(
-            thread_id=conversation.id,
-            user_id=user_record.identifier,
-            text=question,
-            command=",".join(modes) or None,
-            attachment_paths=tuple(processed),
-            image_data=tuple(images),
-        )
-        renderer = _Renderer(
-            json_mode=json_output,
-            show_thinking=show_thinking,
-            no_stream=no_stream,
-            show_thread=True,
-        )
+        engine: ConversationEngine | None = None
         try:
+            store = get_state().store
+            assert store is not None
+            engine = ConversationEngine(store)
+            user_record = await asyncio.to_thread(store.get_or_create_user, user)
+            conversation = await asyncio.to_thread(
+                _resolve_conversation,
+                store,
+                user_record,
+                thread_id=thread,
+                continue_=False,
+            )
+            processed, images = await asyncio.to_thread(
+                process_attachments, tuple(file), conversation.id
+            )
+            modes = [
+                mode
+                for mode, on in (("knowledge", knowledge), ("enhance", enhance))
+                if on
+            ]
+            request = TurnRequest(
+                thread_id=conversation.id,
+                user_id=user_record.identifier,
+                text=question,
+                command=",".join(modes) or None,
+                attachment_paths=tuple(processed),
+                image_data=tuple(images),
+            )
+            renderer = _Renderer(
+                json_mode=json_output,
+                show_thinking=show_thinking,
+                no_stream=no_stream,
+                show_thread=True,
+            )
             await _run_engine(engine, request, renderer)
         finally:
-            await engine.close()
+            # Setup failures (bad --thread, unreadable attachment) must
+            # still tear the runtime down, not leak vLLM and the store.
+            if engine is not None:
+                await engine.close()
             await shutdown()
         if renderer.failed:
             raise typer.Exit(1)
@@ -337,186 +343,200 @@ async def _chat_loop(
     show_thinking: bool,
 ) -> None:
     await startup(console_logs=False, progress=_startup_progress, start_background=True)
-    store = get_state().store
-    assert store is not None
-    engine = ConversationEngine(store)
-    user = await asyncio.to_thread(store.get_or_create_user, user_id)
-    conversation = await asyncio.to_thread(
-        _resolve_conversation,
-        store,
-        user,
-        thread_id=initial_thread,
-        continue_=continue_,
-    )
-
-    # Lazy: version import stays off the module-import critical path.
-    from aria import __version__
-
-    console.print(
-        f"[bold]Aria[/bold] {__version__} · [dim]thread {conversation.id[:8]} · "
-        f"{conversation.title}[/dim]"
-    )
-    messages = await asyncio.to_thread(store.get_messages, conversation.id)
-    for message in messages:
-        if not message.content:
-            continue
-        console.print(f"\n[bold]{'You' if message.role == 'user' else 'Aria'}[/bold]")
-        console.print(Markdown(message.content))
-    if messages:
-        console.print()
-    console.print("[dim]Type /help for commands.[/dim]")
-
-    history_path = Data.path / "history"
-    history_path.parent.mkdir(parents=True, exist_ok=True)
-    session = PromptSession(history=FileHistory(str(history_path)))
-    attachments: list[str] = []
-    knowledge_next = False
-    enhance_next = False
-    research_next = False
-    turn_task: asyncio.Task[None] | None = None
-
+    engine: ConversationEngine | None = None
     try:
-        while True:
-            try:
-                # Ctrl+C at the prompt cancels a running turn (or interrupts
-                # the wait); a second consecutive Ctrl+C exits the REPL.
-                # patch_stdout keeps streamed output on a running turn from
-                # corrupting the active prompt line.
-                with patch_stdout():
-                    line = await session.prompt_async("you> ")
-            except EOFError:
-                break
-            except KeyboardInterrupt:
-                if turn_task is not None and not turn_task.done():
-                    turn_task.cancel()
-                    # The done callback reports real failures; here only
-                    # wait for shutdown.
-                    await asyncio.gather(turn_task, return_exceptions=True)
-                    status_console.print("[dim]turn cancelled[/dim]")
-                    continue
-                break
-            text = line.strip()
-            if not text:
+        store = get_state().store
+        assert store is not None
+        engine = ConversationEngine(store)
+        user = await asyncio.to_thread(store.get_or_create_user, user_id)
+        conversation = await asyncio.to_thread(
+            _resolve_conversation,
+            store,
+            user,
+            thread_id=initial_thread,
+            continue_=continue_,
+        )
+
+        # Lazy: version import stays off the module-import critical path.
+        from aria import __version__
+
+        console.print(
+            f"[bold]Aria[/bold] {__version__} · [dim]thread {conversation.id[:8]} · "
+            f"{conversation.title}[/dim]"
+        )
+        messages = await asyncio.to_thread(store.get_messages, conversation.id)
+        for message in messages:
+            if not message.content:
                 continue
+            console.print(
+                f"\n[bold]{'You' if message.role == 'user' else 'Aria'}[/bold]"
+            )
+            console.print(Markdown(message.content))
+        if messages:
+            console.print()
+        console.print("[dim]Type /help for commands.[/dim]")
 
-            if turn_task is not None and not turn_task.done():
-                if text.startswith("/"):
-                    status_console.print(
-                        "[dim]A turn is running; wait for it or press Ctrl+C. "
-                        "Type a message to steer it.[/dim]"
-                    )
-                    continue
-                if engine.steer(conversation.id, text):
-                    status_console.print("[dim]sent · steering the current turn[/dim]")
-                else:
-                    status_console.print("[red]could not steer the running turn[/red]")
-                continue
+        history_path = Data.path / "history"
+        history_path.parent.mkdir(parents=True, exist_ok=True)
+        session = PromptSession(history=FileHistory(str(history_path)))
+        attachments: list[str] = []
+        knowledge_next = False
+        enhance_next = False
+        research_next = False
+        turn_task: asyncio.Task[None] | None = None
 
-            if turn_task is not None and turn_task.done():
-                turn_task = None
-
-            if text.startswith("/"):
-                command, _, arg = text.partition(" ")
-                command = command.lower()
-                arg = arg.strip()
-                if command in {"/quit", "/exit"}:
+        try:
+            while True:
+                try:
+                    # Ctrl+C at the prompt cancels a running turn (or interrupts
+                    # the wait); a second consecutive Ctrl+C exits the REPL.
+                    # patch_stdout keeps streamed output on a running turn from
+                    # corrupting the active prompt line.
+                    with patch_stdout():
+                        line = await session.prompt_async("you> ")
+                except EOFError:
                     break
-                if command == "/help":
-                    _chat_help()
-                    continue
-                if command == "/new":
-                    conversation = await asyncio.to_thread(
-                        store.create_conversation, user.id
-                    )
-                    console.print(
-                        f"[dim]started new thread {conversation.id[:8]} · "
-                        "untitled[/dim]"
-                    )
-                    continue
-                if command == "/threads":
-                    await asyncio.to_thread(_print_thread_list, store, user)
-                    continue
-                if command == "/resume":
-                    if not arg:
-                        console.print("[red]usage: /resume <thread id>[/red]")
+                except KeyboardInterrupt:
+                    if turn_task is not None and not turn_task.done():
+                        turn_task.cancel()
+                        # The done callback reports real failures; here only
+                        # wait for shutdown.
+                        await asyncio.gather(turn_task, return_exceptions=True)
+                        status_console.print("[dim]turn cancelled[/dim]")
                         continue
-                    found = await asyncio.to_thread(store.get_conversation, arg)
-                    if found is None or (
-                        found.user_id is not None and found.user_id != user.id
-                    ):
-                        console.print(f"[red]thread not found: {arg}[/red]")
-                        continue
-                    conversation = found
-                    console.print(
-                        f"[dim]thread {conversation.id} · {conversation.title}[/dim]"
-                    )
-                    continue
-                if command == "/attach":
-                    if not arg:
-                        console.print("[red]usage: /attach <path>[/red]")
-                        continue
-                    attachments.append(arg)
-                    console.print(f"[dim]attached {arg} to the next turn[/dim]")
-                    continue
-                if command == "/knowledge":
-                    knowledge_next = True
-                    console.print(
-                        "[dim]knowledge hub grounding enabled for the next turn[/dim]"
-                    )
-                    continue
-                if command == "/enhance":
-                    enhance_next = True
-                    console.print(
-                        "[dim]prompt enhancement enabled for the next turn[/dim]"
-                    )
-                    continue
-                if command == "/jobs":
-                    await asyncio.to_thread(_print_jobs)
-                    continue
-                if command == "/research":
-                    if not arg:
-                        console.print("[red]usage: /research <question>[/red]")
-                        continue
-                    text = arg
-                    research_next = True
-                else:
-                    console.print(f"[red]unknown command: {command}[/red]")
+                    break
+                text = line.strip()
+                if not text:
                     continue
 
-            processed, images = await asyncio.to_thread(
-                process_attachments, tuple(attachments), conversation.id
-            )
-            # Turn modes compose: research, knowledge, and enhancement can
-            # all apply to one turn; none is silently dropped.
-            modes = [
-                mode
-                for mode, on in (
-                    ("research", research_next),
-                    ("knowledge", knowledge_next),
-                    ("enhance", enhance_next),
+                if turn_task is not None and not turn_task.done():
+                    if text.startswith("/"):
+                        status_console.print(
+                            "[dim]A turn is running; wait for it or press Ctrl+C. "
+                            "Type a message to steer it.[/dim]"
+                        )
+                        continue
+                    if engine.steer(conversation.id, text):
+                        status_console.print(
+                            "[dim]sent · steering the current turn[/dim]"
+                        )
+                    else:
+                        status_console.print(
+                            "[red]could not steer the running turn[/red]"
+                        )
+                    continue
+
+                if turn_task is not None and turn_task.done():
+                    turn_task = None
+
+                if text.startswith("/"):
+                    command, _, arg = text.partition(" ")
+                    command = command.lower()
+                    arg = arg.strip()
+                    if command in {"/quit", "/exit"}:
+                        break
+                    if command == "/help":
+                        _chat_help()
+                        continue
+                    if command == "/new":
+                        conversation = await asyncio.to_thread(
+                            store.create_conversation, user.id
+                        )
+                        console.print(
+                            f"[dim]started new thread {conversation.id[:8]} · "
+                            "untitled[/dim]"
+                        )
+                        continue
+                    if command == "/threads":
+                        await asyncio.to_thread(_print_thread_list, store, user)
+                        continue
+                    if command == "/resume":
+                        if not arg:
+                            console.print("[red]usage: /resume <thread id>[/red]")
+                            continue
+                        found = await asyncio.to_thread(store.get_conversation, arg)
+                        if found is None or (
+                            found.user_id is not None and found.user_id != user.id
+                        ):
+                            console.print(f"[red]thread not found: {arg}[/red]")
+                            continue
+                        conversation = found
+                        console.print(
+                            f"[dim]thread {conversation.id} · {conversation.title}[/dim]"
+                        )
+                        continue
+                    if command == "/attach":
+                        if not arg:
+                            console.print("[red]usage: /attach <path>[/red]")
+                            continue
+                        attachments.append(arg)
+                        console.print(f"[dim]attached {arg} to the next turn[/dim]")
+                        continue
+                    if command == "/knowledge":
+                        knowledge_next = True
+                        console.print(
+                            "[dim]knowledge hub grounding enabled for the next turn[/dim]"
+                        )
+                        continue
+                    if command == "/enhance":
+                        enhance_next = True
+                        console.print(
+                            "[dim]prompt enhancement enabled for the next turn[/dim]"
+                        )
+                        continue
+                    if command == "/jobs":
+                        await asyncio.to_thread(_print_jobs)
+                        continue
+                    if command == "/research":
+                        if not arg:
+                            console.print("[red]usage: /research <question>[/red]")
+                            continue
+                        text = arg
+                        research_next = True
+                    else:
+                        console.print(f"[red]unknown command: {command}[/red]")
+                        continue
+
+                processed, images = await asyncio.to_thread(
+                    process_attachments, tuple(attachments), conversation.id
                 )
-                if on
-            ]
-            research_next = False
-            knowledge_next = False
-            enhance_next = False
-            request = TurnRequest(
-                thread_id=conversation.id,
-                user_id=user.identifier,
-                text=text,
-                command=",".join(modes) or None,
-                attachment_paths=tuple(processed),
-                image_data=tuple(images),
-            )
-            attachments.clear()
-            renderer = _Renderer(show_thinking=show_thinking)
-            turn_task = asyncio.ensure_future(_run_engine(engine, request, renderer))
-            turn_task.add_done_callback(_report_turn_failure)
+                # Turn modes compose: research, knowledge, and enhancement can
+                # all apply to one turn; none is silently dropped.
+                modes = [
+                    mode
+                    for mode, on in (
+                        ("research", research_next),
+                        ("knowledge", knowledge_next),
+                        ("enhance", enhance_next),
+                    )
+                    if on
+                ]
+                research_next = False
+                knowledge_next = False
+                enhance_next = False
+                request = TurnRequest(
+                    thread_id=conversation.id,
+                    user_id=user.identifier,
+                    text=text,
+                    command=",".join(modes) or None,
+                    attachment_paths=tuple(processed),
+                    image_data=tuple(images),
+                )
+                attachments.clear()
+                renderer = _Renderer(show_thinking=show_thinking)
+                turn_task = asyncio.ensure_future(
+                    _run_engine(engine, request, renderer)
+                )
+                turn_task.add_done_callback(_report_turn_failure)
+        finally:
+            if turn_task is not None and not turn_task.done():
+                turn_task.cancel()
+                await asyncio.gather(turn_task, return_exceptions=True)
     finally:
-        if turn_task is not None and not turn_task.done():
-            turn_task.cancel()
-            await asyncio.gather(turn_task, return_exceptions=True)
-        await engine.close()
+        # Setup failures (bad --thread, user lookup) must still tear the
+        # runtime down, not leak vLLM and the store.
+        if engine is not None:
+            await engine.close()
         await shutdown()
 
 
@@ -540,21 +560,25 @@ async def _tui_loop(
     from aria.tui import run_tui
 
     await startup(console_logs=False, progress=_startup_progress, start_background=True)
-    store = get_state().store
-    assert store is not None
-    engine = ConversationEngine(store)
-    user = await asyncio.to_thread(store.get_or_create_user, user_id)
-    conversation = await asyncio.to_thread(
-        _resolve_conversation,
-        store,
-        user,
-        thread_id=initial_thread,
-        continue_=continue_,
-    )
+    engine: ConversationEngine | None = None
     try:
+        store = get_state().store
+        assert store is not None
+        engine = ConversationEngine(store)
+        user = await asyncio.to_thread(store.get_or_create_user, user_id)
+        conversation = await asyncio.to_thread(
+            _resolve_conversation,
+            store,
+            user,
+            thread_id=initial_thread,
+            continue_=continue_,
+        )
         await run_tui(engine, store, user, conversation)
     finally:
-        await engine.close()
+        # Setup failures (bad --thread, user lookup) must still tear the
+        # runtime down, not leak vLLM and the store.
+        if engine is not None:
+            await engine.close()
         await shutdown()
 
 

@@ -16,6 +16,14 @@ class PythonRunnerError(ToolError):
     how_to_fix = "Check the Python code and try again."
 
 
+class PythonArgumentsError(PythonRunnerError):
+    """Raised when the caller passes malformed arguments to the tool."""
+
+    code = "invalid_args"
+    recoverable = True
+    how_to_fix = "Pass exactly one of 'code' or 'file' and a valid timeout."
+
+
 class PythonSecurityError(PythonRunnerError):
     """Raised when code attempts to violate security restrictions."""
 

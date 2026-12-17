@@ -154,6 +154,9 @@ class TestStopServerGuard:
         save_state(LEASE_FILE, _payload())
 
         class _FakeManager:
+            def is_running(self) -> bool:
+                return True
+
             def stop(self) -> bool:
                 return True
 

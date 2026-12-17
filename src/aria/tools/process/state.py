@@ -12,6 +12,9 @@ grace period passes, so the file and the Background list do not fill
 up with old "done" rows.
 """
 
+from __future__ import annotations
+
+import math
 import os
 import signal
 import threading
@@ -19,7 +22,8 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any
+from pathlib import Path
+from typing import Any, TypeVar
 
 from loguru import logger
 
@@ -61,7 +65,10 @@ def _state_lock() -> Iterator[None]:
                 fcntl.flock(lock_fh, fcntl.LOCK_UN)
 
 
-def _mutate_processes(mutate: Callable[[dict[str, dict]], None]) -> None:
+_T = TypeVar("_T")
+
+
+def _mutate_processes(mutate: Callable[[dict[str, dict]], _T]) -> _T:
     """Apply *mutate* to a fresh state snapshot under the state lock.
 
     Every mutation re-reads the file instead of writing back a stale
@@ -70,8 +77,9 @@ def _mutate_processes(mutate: Callable[[dict[str, dict]], None]) -> None:
     """
     with _state_lock():
         entries = dict(load_state(_STATE_FILE).get("processes", {}))
-        mutate(entries)
+        result = mutate(entries)
         save_state(_STATE_FILE, {"processes": entries})
+        return result
 
 
 # Pending auto-kill timers by process name. Both arming paths (fresh
@@ -150,7 +158,10 @@ def _load_processes() -> dict[str, dict]:
                     entries.pop(name, None)
                 continue
             if is_process_running(pid):
-                reschedule[name] = (pid, int(deadline - now))
+                # ceil + floor-of-1: a process inside its last second must
+                # still get reaped, and a 0.4s remainder must not become
+                # a "no timeout" reschedule.
+                reschedule[name] = (pid, max(1, math.ceil(deadline - now)))
                 continue
         if isinstance(pid, int) and is_process_running(pid):
             continue
@@ -229,11 +240,16 @@ def _save_processes(entries: dict[str, dict]) -> None:
 
 
 def _cleanup_logs(name: str) -> None:
-    """Remove log files for a process."""
+    """Remove log files for a process.
+
+    A name containing path separators can never have been registered, but
+    the guard keeps cleanup from unlinking anything outside the log dir.
+    """
+    if Path(name).name != name:
+        return
     for suffix in (".log", ".err"):
         log_file = _LOG_DIR / f"{name}{suffix}"
         try:
-            if log_file.exists():
-                log_file.unlink()
+            log_file.unlink(missing_ok=True)
         except OSError:
-            pass
+            logger.opt(exception=True).debug(f"Could not remove log file {log_file}")

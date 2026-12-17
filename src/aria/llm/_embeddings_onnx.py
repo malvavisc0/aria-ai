@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import platform
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,9 @@ class FastEmbedEmbedding(BaseEmbedding):
     _query_instruction: str = PrivateAttr(default="")
     _batch_size: int = PrivateAttr(default=10)
     _query_cache: dict[str, list[float]] = PrivateAttr(default_factory=dict)
+    # Query embeddings compute in worker threads (to_thread), so the cache
+    # and its FIFO eviction must be guarded against concurrent mutation.
+    _query_cache_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
 
     def __init__(
         self,
@@ -124,14 +128,16 @@ class FastEmbedEmbedding(BaseEmbedding):
         return await asyncio.to_thread(self._get_text_embeddings, texts)
 
     def _get_query_embedding(self, query: str) -> list[float]:
-        cached = self._query_cache.get(query)
+        with self._query_cache_lock:
+            cached = self._query_cache.get(query)
         if cached is not None:
             return list(cached)
         text = f"{self._query_instruction}{query}" if self._query_instruction else query
         vector = self._get_text_embedding(text)
-        if len(self._query_cache) >= 256:
-            self._query_cache.pop(next(iter(self._query_cache)))
-        self._query_cache[query] = vector
+        with self._query_cache_lock:
+            if len(self._query_cache) >= 256:
+                self._query_cache.pop(next(iter(self._query_cache)))
+            self._query_cache[query] = vector
         return list(vector)
 
     async def _aget_query_embedding(self, query: str) -> list[float]:

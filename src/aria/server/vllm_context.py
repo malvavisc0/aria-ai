@@ -13,6 +13,7 @@ from aria.helpers.vram_estimation import (
     cudagraph_reserve_mb,
     effective_weights_mb,
     estimate_per_gpu_memory_mb,
+    kv_floor_mb,
     kv_runtime_reserve_mb,
     vllm_usable_total_mb,
 )
@@ -102,11 +103,14 @@ class _VllmContextMixin:
         # vLLM budgets against its usable total (nvidia total − CUDA ctx)
         # and refuses to start when the budget exceeds its free VRAM.
         usable_total_mb = vllm_usable_total_mb(total_vram_mb)
+        # One CUDA margin, exactly like _clamp_to_free_vram in the
+        # utilization calculator: deducting it twice here made the two
+        # launch layers disagree by 256 MiB on usable free VRAM.
         vllm_free_mb = max(free_vram_mb - 256, 0)
         managed_vram_mb = int(
             min(
                 usable_total_mb * gpu_memory_utilization,
-                max(vllm_free_mb - 256, 0),
+                vllm_free_mb,
             )
         )
 
@@ -216,18 +220,31 @@ class _VllmContextMixin:
         if breakdown is None:
             return requested_context
 
-        kv_mb = _estimate_kv_cache_mb(model_path, requested_context, kv_cache_dtype)
-        if kv_mb is None or kv_mb <= 0:
+        # The "does it fit" check must use the same block-rounded, slacked
+        # floor the utilization calculator enforces (and that
+        # _max_context_for_kv inverts): the raw estimate can squeak under
+        # the budget near the boundary while the real floor exceeds it,
+        # and vLLM then refuses to start.
+        floor_mb = kv_floor_mb(model_path, requested_context, kv_cache_dtype)
+        if floor_mb is None or floor_mb <= 0:
             return requested_context
 
-        per_gpu_kv_mb = kv_mb / breakdown.tp
+        per_gpu_kv_mb = floor_mb / breakdown.tp
         if per_gpu_kv_mb <= breakdown.available_kv_mb:
             return requested_context
 
         max_context = _VllmContextMixin._max_context_for_kv(
             model_path, breakdown.available_kv_mb, breakdown.tp, kv_cache_dtype
         )
-        if max_context is None or max_context >= requested_context:
+        if max_context is None:
+            return requested_context
+        # Never clamp to 0: an empty max_model_len is falsy, the launch
+        # flag would be omitted entirely, and vLLM would fall back to the
+        # model default — the exact overflow the clamp exists to prevent.
+        # One block is the minimum a functioning server can serve; if even
+        # that cannot physically fit, vLLM fails loudly with its own error.
+        max_context = max(max_context, _KV_BLOCK_TOKENS)
+        if max_context >= requested_context:
             return requested_context
 
         per_gpu_kv_clamped_mb = _estimate_kv_cache_mb(

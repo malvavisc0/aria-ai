@@ -4,8 +4,11 @@ Implements the lifecycle actions (start, stop, status, logs, list,
 restart, signal).
 """
 
+from __future__ import annotations
+
 import os
 import signal
+import threading
 from typing import cast
 
 from loguru import logger
@@ -18,7 +21,6 @@ from aria.tools.process.launch import (
     _launch_process,
     _read_log_tail,
     _register_process,
-    _resolve_run_target,
     _resolve_working_dir,
     _start_response,
     _validate_start_preconditions,
@@ -31,6 +33,11 @@ from aria.tools.process.state import (
     _schedule_timeout,
 )
 
+# Serializes validate → launch → register (and restart's stop+start) so
+# concurrent tool calls cannot launch two processes under one name or
+# past the concurrency cap before either registers.
+_start_lock = threading.RLock()
+
 
 def _action_start(
     reason: str,
@@ -40,74 +47,87 @@ def _action_start(
     timeout: int | None,
     working_dir: str | None,
     env: dict[str, str] | None,
-    use_shell: bool | None,
 ) -> str:
     """Start a new background process."""
-    use_shell = bool(use_shell)
-    entries = _load_processes()
-    error = _validate_start_preconditions(reason, name, command, args, entries)
-    if error is not None:
-        return error
-    name = cast(str, name)
-    command = cast(str, command)
+    with _start_lock:
+        entries = _load_processes()
+        error = _validate_start_preconditions(
+            reason, name, command, args, timeout, entries
+        )
+        if error is not None:
+            return error
+        name = cast(str, name)
+        command = cast(str, command)
 
-    try:
-        resolved_dir = _resolve_working_dir(working_dir)
-    except (FileNotFoundError, NotADirectoryError) as exc:
-        return err(
-            tool="process",
-            reason=reason,
-            code="invalid_working_dir",
-            message=str(exc),
-            how_to_fix="Pass an existing absolute directory as working_dir.",
-        )
+        try:
+            resolved_dir = _resolve_working_dir(working_dir)
+        except (FileNotFoundError, NotADirectoryError) as exc:
+            return err(
+                tool="process",
+                reason=reason,
+                code="invalid_working_dir",
+                message=str(exc),
+                how_to_fix="Pass an existing absolute directory as working_dir.",
+            )
 
-    proc_env = _build_process_env(env)
-    run_target, full_command = _resolve_run_target(command, args, use_shell)
+        proc_env = _build_process_env(env)
+        cmd_list = [command] + (args or [])
+        full_command = " ".join(cmd_list)
 
-    state._LOG_DIR.mkdir(parents=True, exist_ok=True)
-    stdout_log = state._LOG_DIR / f"{name}.log"
-    stderr_log = state._LOG_DIR / f"{name}.err"
+        state._LOG_DIR.mkdir(parents=True, exist_ok=True)
+        stdout_log = state._LOG_DIR / f"{name}.log"
+        stderr_log = state._LOG_DIR / f"{name}.err"
 
-    try:
-        proc = _launch_process(
-            run_target, use_shell, resolved_dir, proc_env, stdout_log, stderr_log
-        )
-        _register_process(
-            name=name,
-            proc=proc,
-            command=command,
-            full_command=full_command,
-            args=args,
-            resolved_dir=resolved_dir,
-            use_shell=use_shell,
-            env=env,
-            timeout=timeout,
-            stdout_log=stdout_log,
-            stderr_log=stderr_log,
-        )
-        _schedule_timeout(name, proc.pid, timeout)
-        logger.info(f"Started process '{name}': {full_command} (PID: {proc.pid})")
-        return _start_response(
-            name, proc.pid, full_command, resolved_dir, use_shell, timeout, reason
-        )
-    except FileNotFoundError:
-        return err(
-            tool="process",
-            reason=reason,
-            code="command_not_found",
-            message=f"Command not found: {command}",
-            how_to_fix="Check the command name or pass its full path.",
-        )
-    except Exception as exc:
-        logger.exception(f"Failed to start process '{name}'")
-        return err(
-            tool="process",
-            reason=reason,
-            code="start_failed",
-            message=f"Failed to start process: {exc}",
-            how_to_fix="Check the command, working_dir, and env, then retry.",
-        )
+        try:
+            proc = _launch_process(
+                cmd_list, resolved_dir, proc_env, stdout_log, stderr_log
+            )
+            if not _register_process(
+                name=name,
+                proc=proc,
+                command=command,
+                args=args,
+                resolved_dir=resolved_dir,
+                env=env,
+                timeout=timeout,
+                stdout_log=stdout_log,
+                stderr_log=stderr_log,
+            ):
+                # Another invocation won the name race after validation:
+                # kill the just-launched group instead of orphaning it.
+                stop_process_group(proc.pid, timeout=2.0)
+                return err(
+                    tool="process",
+                    reason=reason,
+                    code="already_running",
+                    message=f"Process '{name}' is already running.",
+                    how_to_fix="Stop it first, or use a different name.",
+                )
+            _schedule_timeout(name, proc.pid, timeout)
+            # The command line can embed tokens; only the name and pid are
+            # generally safe at INFO.
+            logger.info(f"Started process '{name}' (PID: {proc.pid})")
+            logger.debug(f"Started process '{name}': {full_command}")
+            return _start_response(
+                name, proc.pid, full_command, resolved_dir, timeout, reason
+            )
+        except FileNotFoundError:
+            return err(
+                tool="process",
+                reason=reason,
+                code="command_not_found",
+                message=f"Command not found: {command}",
+                how_to_fix="Check the command name or pass its full path.",
+            )
+        except Exception as exc:
+            logger.opt(exception=True).error(f"Failed to start process '{name}'")
+            return err(
+                tool="process",
+                reason=reason,
+                code="start_failed",
+                message=f"Failed to start process: {exc}",
+                how_to_fix="Check the command, working_dir, and env, then retry.",
+            )
 
 
 def _action_stop(reason: str, name: str | None) -> str:
@@ -311,7 +331,6 @@ def _action_restart(
     timeout: int | None,
     working_dir: str | None,
     env: dict[str, str] | None,
-    use_shell: bool | None,
 ) -> str:
     """Restart a process (stop then start with same or new config)."""
     if not name:
@@ -323,60 +342,56 @@ def _action_restart(
             how_to_fix="Pass args.name with the process name.",
         )
 
-    entries = _load_processes()
-    entry = entries.get(name)
-    if entry is None:
-        return err(
-            tool="process",
-            reason=reason,
-            code="process_not_found",
-            message=f"Process '{name}' not found.",
-            how_to_fix="Use 'start' to create a new process.",
-        )
-
-    original_raw_command = entry.get("raw_command", entry.get("command", ""))
-    original_raw_args = entry.get("raw_args")
-    original_working_dir = entry.get("working_dir", "")
-    original_use_shell = entry.get("use_shell", False)
-    original_env = entry.get("env")
-    original_timeout = entry.get("timeout")
-
-    pid = entry.get("pid")
-    if pid and is_process_running(pid):
-        _cancel_timeout(name)
-        if not stop_process_group(pid, timeout=5) and is_process_running(pid):
+    with _start_lock:
+        entries = _load_processes()
+        entry = entries.get(name)
+        if entry is None:
             return err(
                 tool="process",
                 reason=reason,
-                code="stop_failed",
-                message=(
-                    f"Process '{name}' (PID: {pid}) did not stop; "
-                    "not restarting on top of a live process."
-                ),
-                how_to_fix="Retry the stop, or send a signal manually.",
+                code="process_not_found",
+                message=f"Process '{name}' not found.",
+                how_to_fix="Use 'start' to create a new process.",
             )
 
-    _drop_entry(name, pid)
+        original_raw_command = entry.get("raw_command", entry.get("command", ""))
+        original_raw_args = entry.get("raw_args")
+        original_working_dir = entry.get("working_dir", "")
+        original_env = entry.get("env")
+        original_timeout = entry.get("timeout")
 
-    restart_working_dir = working_dir or original_working_dir
-    restart_env = env if env is not None else original_env
-    # An explicit use_shell (True or False) overrides the stored value;
-    # None keeps it.
-    restart_shell = original_use_shell if use_shell is None else use_shell
-    # An explicit timeout overrides the stored value; None keeps it so a
-    # restart does not silently drop (or add) an auto-kill deadline.
-    restart_timeout = timeout if timeout is not None else original_timeout
+        pid = entry.get("pid")
+        if pid and is_process_running(pid):
+            _cancel_timeout(name)
+            if not stop_process_group(pid, timeout=5) and is_process_running(pid):
+                return err(
+                    tool="process",
+                    reason=reason,
+                    code="stop_failed",
+                    message=(
+                        f"Process '{name}' (PID: {pid}) did not stop; "
+                        "not restarting on top of a live process."
+                    ),
+                    how_to_fix="Retry the stop, or send a signal manually.",
+                )
 
-    return _action_start(
-        reason=reason,
-        name=name,
-        command=original_raw_command,
-        args=original_raw_args,
-        timeout=restart_timeout,
-        working_dir=restart_working_dir,
-        env=restart_env,
-        use_shell=restart_shell,
-    )
+        _drop_entry(name, pid)
+
+        restart_working_dir = working_dir or original_working_dir
+        restart_env = env if env is not None else original_env
+        # An explicit timeout overrides the stored value; None keeps it so a
+        # restart does not silently drop (or add) an auto-kill deadline.
+        restart_timeout = timeout if timeout is not None else original_timeout
+
+        return _action_start(
+            reason=reason,
+            name=name,
+            command=original_raw_command,
+            args=original_raw_args,
+            timeout=restart_timeout,
+            working_dir=restart_working_dir,
+            env=restart_env,
+        )
 
 
 _SIGNAL_MAP = {

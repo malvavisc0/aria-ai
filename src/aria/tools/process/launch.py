@@ -5,7 +5,10 @@ process launch/registration, and log reading. Timeout scheduling lives
 in :mod:`aria.tools.process.state` next to the state it guards.
 """
 
+from __future__ import annotations
+
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +26,11 @@ _MAX_LOG_BYTES = 2_000
 # Configurable concurrency limit (default: 10)
 _MAX_PROCESSES = int(os.environ.get("ARIA_MAX_PROCESSES", "10"))
 
+# Process names become log filenames, so only safe filename characters are
+# allowed; path separators would let a model-supplied name escape the log
+# directory (and _cleanup_logs would unlink the traversed path).
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
 # Blocked command names — sourced from the shell tool so both tools stay in sync.
 # The process tool does NOT maintain its own copy of the list.
 _BLOCKED_COMMANDS = BLOCKED_COMMANDS
@@ -31,9 +39,9 @@ _BLOCKED_COMMANDS = BLOCKED_COMMANDS
 def _is_command_blocked(command: str, args: list[str] | None = None) -> bool:
     """Check if a command or any of its args reference blocked command names.
 
-    Validates the executable *and* the argument list: in non-shell mode
-    ``args`` can carry the real payload (``bash -c "sudo ..."``), so both
-    are scanned with the same token-level check the shell tool uses.
+    Validates the executable *and* the argument list: ``args`` can carry
+    the real payload (``bash -c "sudo ..."``), so both are scanned with
+    the same token-level check the shell tool uses.
     """
     candidates = _candidate_command_names(command)
     for arg in args or []:
@@ -69,15 +77,6 @@ def _missing_param_response(reason: str, param: str) -> str:
     )
 
 
-def _resolve_run_target(
-    command: str, args: list[str] | None, use_shell: bool
-) -> tuple[str | list[str], str]:
-    if use_shell:
-        return command, command
-    cmd_list = [command] + (args or [])
-    return cmd_list, " ".join(cmd_list)
-
-
 def _count_running(entries: dict[str, dict]) -> int:
     return sum(
         1 for e in entries.values() if e.get("pid") and is_process_running(e["pid"])
@@ -98,7 +97,6 @@ def _start_response(
     pid: int,
     full_command: str,
     working_dir: Path,
-    use_shell: bool,
     timeout: int | None,
     reason: str,
 ) -> str:
@@ -111,7 +109,6 @@ def _start_response(
             "pid": pid,
             "command": full_command,
             "working_dir": str(working_dir),
-            "use_shell": use_shell,
             "timeout": timeout,
             "message": f"Process '{name}' started (PID: {pid})",
         },
@@ -119,30 +116,30 @@ def _start_response(
 
 
 def _launch_process(
-    run_target: str | list[str],
-    use_shell: bool,
+    cmd_list: list[str],
     resolved_dir: Path,
     proc_env: dict[str, str],
     stdout_log: Path,
     stderr_log: Path,
 ) -> subprocess.Popen:
+    """Launch the command as an argument list — never through a shell (§9)."""
     stdout_fh = open(stdout_log, "w")
     stderr_fh = open(stderr_log, "w")
     try:
         proc = subprocess.Popen(
-            run_target,
+            cmd_list,
             stdout=stdout_fh,
             stderr=stderr_fh,
             text=True,
             cwd=resolved_dir,
             env=proc_env,
-            shell=use_shell,
+            shell=False,
             close_fds=False,
             start_new_session=True,
         )
     finally:
         # The child holds its own dups; a Popen failure (e.g. command not
-        # found in shell mode) must not leak the parent's handles.
+        # found) must not leak the parent's handles.
         stdout_fh.close()
         stderr_fh.close()
     return proc
@@ -153,23 +150,40 @@ def _validate_start_preconditions(
     name: str | None,
     command: str | None,
     args: list[str] | None,
+    timeout: int | None,
     entries: dict[str, dict],
 ) -> str | None:
     """Return an error response string, or None when the start may proceed."""
     if not name:
         return _missing_param_response(reason, "name")
+    if not _NAME_RE.match(name):
+        return err(
+            tool="process",
+            reason=reason,
+            code="invalid_name",
+            message=(f"Invalid process name '{name}'."),
+            how_to_fix=(
+                "Use 1-64 characters: letters, digits, dot, underscore, "
+                "dash; it must start with a letter or digit."
+            ),
+        )
     if not command:
         return _missing_param_response(reason, "command")
+    if timeout is not None and timeout <= 0:
+        return err(
+            tool="process",
+            reason=reason,
+            code="invalid_timeout",
+            message="timeout must be a positive number of seconds.",
+            how_to_fix="Pass a timeout > 0, or omit it for no auto-kill.",
+        )
     if _is_command_blocked(command, args):
         return err(
             tool="process",
             reason=reason,
             code="blocked_command",
             message="Command contains blocked patterns.",
-            how_to_fix=(
-                "Remove the blocked shell metacharacters, or set "
-                "use_shell=true if shell syntax is intended."
-            ),
+            how_to_fix="Remove the blocked command; blocked names are never run.",
         )
     if name in entries:
         pid = entries[name].get("pid")
@@ -200,22 +214,25 @@ def _register_process(
     name: str,
     proc: subprocess.Popen,
     command: str,
-    full_command: str,
     args: list[str] | None,
     resolved_dir: Path,
-    use_shell: bool,
     env: dict[str, str] | None,
     timeout: int | None,
     stdout_log: Path,
     stderr_log: Path,
-) -> None:
+) -> bool:
+    """Register the launched process; False when the name raced to a live pid.
+
+    Registration re-reads state under the lock and refuses to overwrite
+    an entry whose pid is still alive, so a concurrent start under the
+    same name cannot silently orphan the first process.
+    """
     entry = {
         "pid": proc.pid,
-        "command": full_command,
+        "command": " ".join([command] + (args or [])),
         "raw_command": command,
         "raw_args": args,
         "working_dir": str(resolved_dir),
-        "use_shell": use_shell,
         "env": env,
         "timeout": timeout,
         "stdout_log": str(stdout_log),
@@ -223,10 +240,18 @@ def _register_process(
         "started_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    def _upsert(fresh: dict[str, dict]) -> None:
+    def _upsert(fresh: dict[str, dict]) -> bool:
+        existing = fresh.get(name)
+        if (
+            existing is not None
+            and isinstance(existing.get("pid"), int)
+            and is_process_running(existing["pid"])
+        ):
+            return False
         fresh[name] = entry
+        return True
 
-    _mutate_processes(_upsert)
+    return _mutate_processes(_upsert)
 
 
 def _read_log_tail(path: str) -> str:
@@ -245,11 +270,15 @@ def _read_log_tail(path: str) -> str:
         size = log_file.stat().st_size
         max_bytes = scaled_chars(_MAX_LOG_BYTES)
         with open(log_file, "rb") as f:
-            if size > max_bytes:
-                f.seek(size - max_bytes)
-                # Skip partial line
-                f.readline()
+            if size <= max_bytes:
                 return f.read().decode("utf-8", errors="replace")
-            return f.read().decode("utf-8", errors="replace")
+            f.seek(size - max_bytes)
+            retained = f.read()
+        # Drop the (possibly partial) first line unless it is the only
+        # one — a single-line log must not be discarded wholesale.
+        newline = retained.find(b"\n")
+        if newline >= 0:
+            retained = retained[newline + 1 :]
+        return retained.decode("utf-8", errors="replace")
     except OSError:
         return ""

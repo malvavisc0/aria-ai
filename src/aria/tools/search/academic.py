@@ -11,12 +11,13 @@ from __future__ import annotations
 import asyncio
 import re
 import xml.etree.ElementTree as ET
+from contextlib import suppress
 from typing import Any
 
 import httpx
 from loguru import logger
 
-from aria.tools import Reason, ok
+from aria.tools import Reason, err, ok
 from aria.tools._output import persist_items
 from aria.tools.decorators import log_tool_call
 
@@ -279,12 +280,22 @@ async def academic_results(
         source: asyncio.create_task(_run_source(client, source, query, per_source))
         for source in requested
     }
-    for source, task in tasks.items():
-        try:
-            results.extend(await task)
-        except Exception as exc:
-            logger.warning(f"academic search: {source} failed: {exc}")
-            errors[source] = str(exc)
+    try:
+        for source, task in tasks.items():
+            try:
+                results.extend(await task)
+            except Exception as exc:
+                logger.warning(f"academic search: {source} failed: {exc}")
+                errors[source] = str(exc)
+    finally:
+        # Outer cancellation must not leave the remaining probes running
+        # (and their exceptions unretrieved) as orphan tasks.
+        for task in tasks.values():
+            if not task.done():
+                task.cancel()
+        for task in tasks.values():
+            with suppress(asyncio.CancelledError, Exception):
+                await task
 
     seen: set[str] = set()
     unique: list[dict[str, Any]] = []
@@ -330,8 +341,6 @@ async def academic_search(
         (``missing_query``, ``unknown_source``, ``all_sources_failed``).
     """
     if not query.strip():
-        from aria.tools import err
-
         return err(
             tool="academic_search",
             reason=reason,
@@ -341,8 +350,6 @@ async def academic_search(
         )
     requested = _parse_sources(sources)
     if not requested:
-        from aria.tools import err
-
         return err(
             tool="academic_search",
             reason=reason,
@@ -356,6 +363,19 @@ async def academic_search(
     ) as client:
         data = await academic_results(client, query, sources, max_results)
     results = data.get("results", [])
+    errors = data.get("errors", {})
+    if errors and set(errors) >= set(data.get("sources_used", [])) and not results:
+        # Every requested source failed: a success envelope with an empty
+        # result list would read as a legitimate "no papers found".
+        return err(
+            tool="academic_search",
+            reason=reason,
+            code="all_sources_failed",
+            message=f"All scholarly sources failed: {errors}",
+            how_to_fix=(
+                "Retry later, or restrict 'sources' to the provider that is up."
+            ),
+        )
     preview, results_file, shortened = persist_items(
         "academic_search", "results", results, wide_preview=True
     )

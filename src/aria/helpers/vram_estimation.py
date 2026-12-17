@@ -62,8 +62,8 @@ def calculate_max_safe_context(
 ) -> int:
     """Calculate the maximum safe context size (in tokens) for a model.
 
-    See module docstring examples.  Pulled out of one function to keep
-    complexity manageable.
+    Tiered by free VRAM after reserving the model's footprint; used by
+    the context-window defaults and preflight hints.
     """
     if not _validate_context_inputs(free_vram_mb, model_size_mb):
         return 0
@@ -314,6 +314,7 @@ def _enforce_kv_floor(
     context_size: int,
     kv_cache_dtype: str,
     max_util: float,
+    enforce_eager: bool = False,
 ) -> float:
     """Raise utilization until one max-len request fits vLLM's finalizer.
 
@@ -323,6 +324,19 @@ def _enforce_kv_floor(
     the floor is satisfied; when even the ceiling cannot fit it, keep the
     ceiling and warn so the context clamp can shrink ``max_model_len``
     with an accurate model instead of a startup crash.
+
+    The availability math shares the launch budget with
+    ``_available_kv_breakdown`` (vLLM's usable total, the free-VRAM cap,
+    the runtime reserve, and the CUDA-graph reserve) so the two layers
+    cannot settle on disagreeing utilizations.
+
+    Args:
+        total_vram_mb: vLLM's USABLE total per GPU (the caller passes
+            ``vllm_usable_total_mb`` output).
+        model_size_mb: Model weights in MiB ALREADY passed through
+            :func:`effective_weights_mb` (the caller applies it).
+        enforce_eager: True in eager mode, where no CUDA-graph reserve
+            is withheld.
     """
     floor_mb = kv_floor_mb(model_path, context_size, kv_cache_dtype)
     if floor_mb is None or floor_mb <= 0 or total_vram_mb <= 0:
@@ -333,6 +347,20 @@ def _enforce_kv_floor(
     ceiling = max_util
     if free_vram_mb > 0:
         ceiling = min(ceiling, free_vram_mb / total_vram_mb)
+
+    cudagraph_mb = cudagraph_reserve_mb(total_vram_mb, enforce_eager)
+    # The free cap applies only when the probe reported free VRAM: an
+    # unset probe (0) means "no other CUDA processes detected", not
+    # "no memory free" (mirrors _available_kv_breakdown's fallback).
+    free_budget_mb = max(free_vram_mb - 256, 0) if free_vram_mb > 0 else None
+
+    def _available_at(util: float) -> int:
+        # vLLM applies the utilization to its usable total and caps the
+        # budget at (free − CUDA margin), exactly like the context clamp.
+        managed = int(total_vram_mb * util)
+        if free_budget_mb is not None:
+            managed = min(managed, free_budget_mb)
+        return managed - model_size_mb - cudagraph_mb - kv_runtime_reserve_mb(managed)
 
     candidate = min(round(utilization, 2), round(ceiling, 2))
     if candidate < utilization:
@@ -345,8 +373,7 @@ def _enforce_kv_floor(
         )
     best = candidate
     while candidate <= ceiling + 1e-9:
-        managed = int(total_vram_mb * candidate)
-        available = managed - model_size_mb - kv_runtime_reserve_mb(managed)
+        available = _available_at(candidate)
         best = candidate
         if available >= floor_mb:
             if candidate > utilization:
@@ -364,8 +391,7 @@ def _enforce_kv_floor(
             return candidate
         candidate = round(candidate + 0.01, 2)
 
-    managed = int(total_vram_mb * best)
-    available = managed - model_size_mb - kv_runtime_reserve_mb(managed)
+    available = _available_at(best)
     logger.warning(
         "KV floor for {ctx:,} tokens ({floor:,} MiB) does not fit even at "
         "gpu_memory_utilization={best:.2f} (best available {avail:,} MiB "
@@ -493,12 +519,12 @@ def _estimate_kv_cache_mb(
             if params
             else (_cfg_lookup(cfg, text_cfg, "num_hidden_layers") or 0)
         )
-        # Mirror vLLM's BailingMoeV3 layer split: one MLA layer per group.
-        mla_layers = sum(
-            1
-            for idx in range(num_layers)
-            if (idx + 1) % group == 0 or idx >= num_layers // group * group
-        )
+        # Mirror vLLM's BailingMoeV3 layer split: one MLA layer per
+        # complete group plus one for a non-empty trailing remainder —
+        # counting every layer in a trailing partial group overestimates
+        # KV for configs where num_layers % group != 0 (and marked ALL of
+        # them MLA when group > num_layers).
+        mla_layers = num_layers // group + (1 if num_layers % group else 0)
         bytes_per_elem = _kv_bytes_per_elem(kv_cache_dtype)
         kv_per_token = mla_layers * (kv_lora_rank + rope_dim) * bytes_per_elem
         total_bytes = kv_per_token * context_size
@@ -732,6 +758,7 @@ def calculate_gpu_memory_utilization(
         context_size,
         kv_cache_dtype,
         MAX_UTILIZATION,
+        enforce_eager=enforce_eager,
     )
 
     logger.info(

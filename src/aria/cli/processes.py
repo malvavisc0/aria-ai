@@ -45,12 +45,6 @@ def start_cmd(
         "-e",
         help="Environment variables as KEY=VALUE (repeatable)",
     ),
-    use_shell: bool = typer.Option(
-        False,
-        "--shell",
-        "-s",
-        help="Execute via system shell (enables pipes, redirects)",
-    ),
 ):
     """Start a new background process."""
     from pathlib import Path
@@ -69,7 +63,6 @@ def start_cmd(
         timeout=timeout,
         working_dir=working_dir or str(Path.cwd()),
         env=env_dict,
-        use_shell=use_shell,
     )
     typer.echo(result)
 
@@ -146,12 +139,6 @@ def restart_cmd(
         "-e",
         help="Environment variables as KEY=VALUE (repeatable)",
     ),
-    use_shell: bool | None = typer.Option(
-        None,
-        "--shell/--no-shell",
-        "-s",
-        help="Execute via system shell (omit to keep the previous mode)",
-    ),
 ):
     """Restart a managed process (stop then start with same config)."""
     from aria.tools.process.functions import process
@@ -164,7 +151,6 @@ def restart_cmd(
         timeout=timeout,
         working_dir=working_dir,
         env=env_dict,
-        use_shell=use_shell,
     )
     typer.echo(result)
 

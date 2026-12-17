@@ -244,7 +244,7 @@ class _VllmCommandMixin(_VllmContextMixin):
         kv_cache_dtype: str,
         gpu_mem: float,
     ) -> int | None:
-        """Explicit ``--kv-cache-memory`` (MiB) so one max-len request fits.
+        """Explicit ``--kv-cache-memory`` (MiB, per GPU) so one max-len request fits.
 
         vLLM 0.34's extensible-KV finalizer withholds a large "torch may
         reserve" allowance before sizing blocks and then refuses to start
@@ -253,7 +253,14 @@ class _VllmCommandMixin(_VllmContextMixin):
         bypasses that shrink (verified 2026-12-07: full 131072 context on a
         16 GiB card with vision enabled). Returns None when the floor does
         not physically fit — the caller then clamps ``max_model_len``.
+
+        Like every vLLM worker memory budget, the flag is per GPU: with
+        ``tensor_parallel_size > 1`` the weight share and the KV floor are
+        divided by TP before the physical check.
         """
+        # Lazy: defers config/hardware reads until the memory override is
+        # needed instead of loading them with this module.
+        from aria.config.api import Vllm as VllmConfig
         from aria.helpers.memory import get_model_file_size
         from aria.helpers.nvidia import get_per_gpu_vram_mb
         from aria.helpers.vram_estimation import (
@@ -265,9 +272,10 @@ class _VllmCommandMixin(_VllmContextMixin):
         floor_mb = kv_floor_mb(model_path, context_size, kv_cache_dtype)
         if floor_mb is None or floor_mb <= 0:
             return None
+        tp = max(1, VllmConfig.tensor_parallel_size)
         usable = vllm_usable_total_mb(get_per_gpu_vram_mb())
         managed = int(usable * gpu_mem)
-        weights = effective_weights_mb(get_model_file_size(Path(model_path)))
+        weights = effective_weights_mb(get_model_file_size(Path(model_path))) / tp
         # Real consumption is weights + activation peak + torch growth
         # (~15% of the budget at this class) — far below the finalizer's
         # reserve, which is exactly why the override helps.
@@ -275,7 +283,7 @@ class _VllmCommandMixin(_VllmContextMixin):
         # 10% over the slacked floor: covers vLLM's per-block rounding plus
         # hybrid-model block allocation (mamba states counted per block),
         # which a 3% margin under-reserved by a few MiB at 128K.
-        needed = int(floor_mb * 1.10)
+        needed = int((floor_mb / tp) * 1.10)
         if needed > physical:
             return None
         return needed

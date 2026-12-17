@@ -72,7 +72,10 @@ def _replace_known_keys(
     out: list[str] = []
     seen: set[str] = set()
     for line in raw_lines:
-        match = _LINE_RE.match(line)
+        # Match on the stripped line, exactly like parse_dotenv: an indented
+        # KEY = value line must still be replaced in place instead of being
+        # skipped and re-appended as a duplicate.
+        match = _LINE_RE.match(line.strip())
         if not match or match.group("key") not in values:
             out.append(line)
             continue

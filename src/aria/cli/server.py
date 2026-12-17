@@ -27,8 +27,6 @@ Example:
 from __future__ import annotations
 
 from typing import Callable
-from urllib.error import URLError
-from urllib.request import urlopen
 
 import typer
 from rich.box import ROUNDED
@@ -224,9 +222,18 @@ def server_run():
     if not _print_preflight_result(result):
         raise typer.Exit(1)
 
-    vllm_started_here = _ensure_endpoint_reachable(report_started=True)
-
     manager = ServerManager()
+    if manager.is_running():
+        # ServerManager.run() returns immediately when already running;
+        # printing "press Ctrl+C" here would imply a foreground process
+        # that does not exist.
+        console.print(
+            f"[yellow]Aria API is already running[/yellow] (PID {manager.pid}) — "
+            "use `aria server stop` to stop it."
+        )
+        raise typer.Exit(1)
+
+    vllm_started_here = _ensure_endpoint_reachable(report_started=True)
     _print_startup_banner(manager.host, manager.port)
     console.print("[dim]Press Ctrl+C to stop[/dim]")
     try:
@@ -349,7 +356,7 @@ def server_start(
         console.print("[dim]Stopping existing vLLM servers...[/dim]")
         vllm.stop_all()
 
-    _ensure_endpoint_reachable()
+    vllm_started_here = _ensure_endpoint_reachable(report_started=True)
 
     manager = ServerManager()
     if manager.is_running():
@@ -363,6 +370,13 @@ def server_start(
     _print_startup_banner(manager.host, manager.port, background=True)
 
     if not manager.start():
+        # The endpoint bring-up may have started a local vLLM for this
+        # attempt; leaving it running leaks the whole GPU budget.
+        if vllm_started_here:
+            # Lazy: remote/status CLI paths never need the local vLLM manager.
+            from aria.server.vllm import VllmServerManager
+
+            VllmServerManager().stop_all()
         error_console.print("[red]Failed to start server process[/red]")
         raise typer.Exit(1)
 
@@ -384,6 +398,13 @@ def server_start(
             or "Server failed to become healthy within the startup timeout."
         )
         manager.stop()
+        if vllm_started_here:
+            # The failed API attempt must not leave a vLLM it started for
+            # itself holding the GPU.
+            # Lazy: remote/status CLI paths never need the local vLLM manager.
+            from aria.server.vllm import VllmServerManager
+
+            VllmServerManager().stop_all()
         raise typer.Exit(1)
 
     # Verify vLLM is running after the API is up (safety net in case
@@ -515,16 +536,10 @@ def server_status():
         vllm_table.add_column("Status", style="green")
 
         port = Chat.get_port()
-        try:
-            with urlopen(f"http://localhost:{port}/health", timeout=2) as resp:
-                is_running = resp.status == 200
-        except (URLError, OSError):
-            is_running = False
-
         vllm_table.add_row(
             "chat",
             str(port),
-            "● Running" if is_running else "○ Stopped",
+            "● Running" if _is_vllm_healthy() else "○ Stopped",
         )
 
         console.print(vllm_table)

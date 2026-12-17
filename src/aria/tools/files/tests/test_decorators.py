@@ -55,7 +55,7 @@ class TestWithInputValidation:
     def test_decorator_validates_file_name(self):
         """Test that decorator validates file_name parameter."""
 
-        @with_input_validation()
+        @with_input_validation("test_op")
         def function_with_file_name(file_name):
             return f"Processing: {file_name}"
 
@@ -66,7 +66,7 @@ class TestWithInputValidation:
     def test_decorator_with_validation_params(self):
         """Test decorator with specific validation parameters."""
 
-        @with_input_validation(contents=True)
+        @with_input_validation("test_op", contents=True)
         def function_with_contents(file_name, contents):
             return f"Writing {len(contents)} bytes to {file_name}"
 
@@ -76,7 +76,7 @@ class TestWithInputValidation:
     def test_decorator_skips_none_values(self):
         """Test that decorator skips validation for None values."""
 
-        @with_input_validation(contents=True, offset=True)
+        @with_input_validation("test_op", contents=True, offset=True)
         def function_with_optional_params(file_name, contents=None, offset=None):
             return f"File: {file_name}"
 
@@ -88,7 +88,7 @@ class TestWithInputValidation:
         """Test decorator converts FileSecurityError to error response."""
         from unittest.mock import patch
 
-        @with_input_validation()
+        @with_input_validation("test_op")
         def function_to_test(file_name):
             return "Success"
 
@@ -104,7 +104,7 @@ class TestWithInputValidation:
     def test_decorator_with_multiple_validation_params(self):
         """Test decorator with multiple validation parameters."""
 
-        @with_input_validation(contents=True, chunk_size=True, offset=True)
+        @with_input_validation("test_op", contents=True, chunk_size=True, offset=True)
         def complex_function(file_name, contents, chunk_size, offset):
             return f"File: {file_name}, Size: {chunk_size}, Offset: {offset}"
 

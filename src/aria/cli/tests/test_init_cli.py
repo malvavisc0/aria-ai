@@ -57,6 +57,7 @@ def _no_gpu():
         has_rocm=False,
         cuda_version="",
         vram_mb=0,
+        per_gpu_vram_mb=0,
         platform="cpu",
     )
 
@@ -69,6 +70,7 @@ def _gpu(vram: int = 24576):
         has_rocm=False,
         cuda_version="12.8",
         vram_mb=vram,
+        per_gpu_vram_mb=vram,
         platform="nvidia",
     )
 
@@ -213,6 +215,36 @@ def test_init_non_interactive_no_gpu_no_remote_aborts(
     assert result.exit_code != 0
 
 
+def test_init_non_interactive_explicit_mode_remote_wins_over_gpu_local(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """``--non-interactive --mode remote`` must not fall back to local.
+
+    Explicit --mode is the user's decision: without it, a GPU box with no
+    remote env derives local; with it, env derivation is skipped even
+    when the env vars would have chosen differently.
+    """
+    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
+    _copy_template_env(tmp_path)
+    monkeypatch.delenv("ARIA_VLLM_REMOTE", raising=False)
+
+    with (
+        _isolated_reloaded_config(),
+        patch("aria.cli.init.detect_hardware", return_value=_gpu()),
+        patch("aria.cli.init._install_binaries", return_value=[]),
+        patch("aria.cli.init._download_models", return_value=[]),
+        patch(
+            "aria.preflight.run_preflight_checks",
+            return_value=_passed_preflight(),
+        ),
+    ):
+        result = runner.invoke(app, ["--non-interactive", "--mode", "remote"])
+
+    assert result.exit_code == 0, result.output
+    env = (tmp_path / ".env").read_text()
+    assert "ARIA_VLLM_REMOTE = true" in env
+
+
 def test_init_non_interactive_readonly_env_tolerated(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -274,6 +306,7 @@ def test_interactive_remote_probe_uses_prompted_values(
     with (
         _isolated_reloaded_config(),
         patch("aria.cli.init.detect_hardware", return_value=_gpu()),
+        patch("aria.cli.init_mode._stdin_is_tty", return_value=True),
         patch(
             "typer.prompt",
             side_effect=[
@@ -317,6 +350,7 @@ def test_interactive_remote_probe_failure_aborts_before_env_write(
     with (
         _isolated_reloaded_config(),
         patch("aria.cli.init.detect_hardware", return_value=_gpu()),
+        patch("aria.cli.init_mode._stdin_is_tty", return_value=True),
         patch(
             "typer.prompt",
             side_effect=[
@@ -345,6 +379,7 @@ def test_interactive_summary_notes_vision_off(monkeypatch, tmp_path: Path):
     with (
         _isolated_reloaded_config(),
         patch("aria.cli.init.detect_hardware", return_value=_gpu()),
+        patch("aria.cli.init_mode._stdin_is_tty", return_value=True),
         patch("typer.prompt", side_effect=["local"]),
         patch("aria.cli.init._install_binaries", return_value=[]),
         patch("aria.cli.init._download_models", return_value=[]),

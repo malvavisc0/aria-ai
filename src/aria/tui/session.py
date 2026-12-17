@@ -111,6 +111,9 @@ def tool_rows(groups: dict[str, list[Capability]]) -> list[Row]:
         for item in groups.get("MCP integrations", [])
         if item.status is not Status.NOT_CONFIGURED
     ]
+    # Broken integrations must be surfaced before the display cap: a fix
+    # needed on the fourth integration is invisible if truncation wins.
+    integrations.sort(key=lambda item: item.status is not Status.UNAVAILABLE)
     rows.extend(_row(item.name, item) for item in integrations[:3])
     if len(integrations) > 3:
         rows.append(Row(" ", f"+{len(integrations) - 3} integrations", "", "off"))
@@ -123,7 +126,7 @@ def attention_count(groups: dict[str, list[Capability]]) -> int:
 
 
 def job_rows(jobs: Iterable[Job]) -> list[Row]:
-    """Three-line summary of running and recently finished jobs."""
+    """Up to four rows of running and recently finished jobs."""
     rows = []
     for job in list(jobs)[:4]:
         if job.running:
@@ -190,7 +193,8 @@ class SessionPanel(Vertical):
     the full inventory.
     """
 
-    _jobs_signature: tuple[tuple[str, ...], ...] | None = None
+    _jobs_signature: tuple[tuple[str, str, str, str, str], ...] | None = None
+    _tools_signature: tuple[tuple[str, str, str, str, str], ...] | None = None
 
     def compose(self) -> ComposeResult:
         yield Label("SESSION", classes="section")
@@ -230,8 +234,13 @@ class SessionPanel(Vertical):
             label = self.query_one("#session-endpoint", Label)
         except NoMatches:
             return
-        parts = urlparse(url)
-        host = parts.netloc.rsplit("@", 1)[-1] or url
+        try:
+            parts = urlparse(url)
+            host = parts.netloc.rsplit("@", 1)[-1] or url
+        except ValueError:
+            # Malformed configured URLs (e.g. bad IPv6 brackets) must not
+            # abort the probe rendering — show the raw value muted.
+            host = url or ""
         if not url:
             content = Content.assemble(
                 ("• ", "$text-muted"),
@@ -308,6 +317,15 @@ class SessionPanel(Vertical):
         """Show only tools that need the user to fix something."""
         tools = self.query_one("#session-tools", Vertical)
         alerts = [row for row in rows if row.tone in _ATTENTION]
+        # _refresh_capabilities runs at the end of every turn: skip the
+        # remove/remount churn when the alerts did not change (the same
+        # signature guard show_jobs uses).
+        signature = tuple(
+            (row.glyph, row.name, row.state, row.tone, row.detail) for row in alerts
+        )
+        if signature == self._tools_signature:
+            return
+        self._tools_signature = signature
         async with tools.batch():
             await tools.remove_children()
             if alerts:

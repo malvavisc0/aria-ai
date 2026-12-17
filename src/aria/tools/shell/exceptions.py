@@ -3,6 +3,8 @@
 This module provides custom exception classes for shell execution errors.
 """
 
+from __future__ import annotations
+
 from aria.tools.errors import ToolError
 
 
@@ -20,6 +22,14 @@ class CommandBlockedError(ShellExecutionError):
     code = "COMMAND_BLOCKED"
     recoverable = False
     how_to_fix = "This command is not allowed. Use a different command."
+
+
+class InvalidCommandError(ShellExecutionError):
+    """Raised when the command string itself is malformed."""
+
+    code = "INVALID_COMMAND"
+    recoverable = True
+    how_to_fix = "Pass a non-empty command within the length limit."
 
 
 class WorkingDirectoryError(ShellExecutionError):

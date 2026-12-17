@@ -6,6 +6,8 @@ Reuses the lazy descriptor and model-path resolver from
 
 from pathlib import Path
 
+from loguru import logger
+
 from aria.config import get_optional_env
 from aria.config.folders import Venvs
 from aria.config.models import _Lazy, _resolve_model_path
@@ -52,8 +54,14 @@ class Pdf:
 
             cached = try_to_load_from_cache(cls.vlm_model_id, "config.json")
         except Exception:
+            logger.opt(exception=True).debug(
+                f"HF cache lookup failed for {cls.vlm_model_id}"
+            )
             return False
-        return cached not in (None, "not-found")
+        # try_to_load_from_cache returns an opaque _CACHED_NO_EXIST sentinel
+        # object when it knows the file is absent, None when it cannot say,
+        # and a real snapshot path (str) only on an actual hit.
+        return isinstance(cached, str)
 
 
 class DoclingVenv:

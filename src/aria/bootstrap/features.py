@@ -59,14 +59,13 @@ def _is_stock_or_unset(value: str, stock: str) -> bool:
     return value.strip() == stock
 
 
-def _resolve_vision_value(current: str, choices: FeatureChoices) -> str | None:
+def _resolve_vision_value(choices: FeatureChoices) -> str | None:
     """Resolve the ``ARIA_VLLM_VISION_ENABLED`` value, or None to skip.
 
-    Never overwrites a user-set value; only writes the user's stated choice
-    when the current value is unset.
+    An explicit ``--with-vision`` / ``--no-vision`` choice on THIS run is
+    the user's most recent decision and always wins (a previous init may
+    have written the opposite). No explicit choice leaves the value as-is.
     """
-    if current.strip().lower() in ("true", "false"):
-        return None  # user already decided
     if choices.vision is None:
         return None
     return "true" if choices.vision else "false"
@@ -153,13 +152,17 @@ def apply_mode_to_env(
     else:
         _apply_local_tier_env(values, hardware, tier, _set)
 
-    # --- Docling device: independent of chat mode ---
-    _set("ARIA_DOCLING_DEVICE", "auto" if hardware.has_nvidia_gpu else "cpu")
+    # --- Docling device: independent of chat mode, only when unset/stock ---
+    # An explicit user ARIA_DOCLING_DEVICE (cpu/cuda) must survive a re-run
+    # of init; only derive it when nothing usable is set yet.
+    docling_device = "auto" if hardware.has_nvidia_gpu else "cpu"
+    if not values.get("ARIA_DOCLING_DEVICE", "").strip() or (
+        values.get("ARIA_DOCLING_DEVICE", "").strip().lower() == "auto"
+    ):
+        _set("ARIA_DOCLING_DEVICE", docling_device)
 
-    # --- Vision: user choice, never overwrite an explicit value ---
-    vision_value = _resolve_vision_value(
-        values.get("ARIA_VLLM_VISION_ENABLED", ""), choices
-    )
+    # --- Vision: explicit choice wins; no flag keeps the stored value ---
+    vision_value = _resolve_vision_value(choices)
     if vision_value is not None:
         _set("ARIA_VLLM_VISION_ENABLED", vision_value)
 
@@ -184,10 +187,15 @@ def vision_enabled_for_config(
 
 
 def small_gpu_warning(hardware: HardwareProfile) -> str | None:
-    """Return the VRAM-contention advisory for small GPUs, or None."""
-    if not hardware.has_nvidia_gpu or hardware.vram_mb >= 12288:
+    """Return the VRAM-contention advisory for small GPUs, or None.
+
+    Uses per-GPU VRAM (with the total as a fallback): chat + docling share
+    ONE card's budget at the default tensor-parallel size.
+    """
+    effective_vram = hardware.per_gpu_vram_mb or hardware.vram_mb
+    if not hardware.has_nvidia_gpu or effective_vram >= 12288:
         return None
-    gb = hardware.vram_mb / 1024
+    gb = effective_vram / 1024
     return (
         f"Small GPU detected ({gb:.0f} GB VRAM). Local chat + CUDA docling "
         "share the VRAM budget and may OOM when used concurrently. "

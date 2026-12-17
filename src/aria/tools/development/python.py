@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from loguru import logger
 
-from aria.tools import Reason
+from aria.tools import Reason, tool_error_response
 from aria.tools.constants import DEFAULT_TIMEOUT
 from aria.tools.decorators import tool_function
 from aria.tools.development._internals import (
@@ -19,7 +19,7 @@ from aria.tools.development._internals import (
     _validate_timeout,
 )
 from aria.tools.development.decorators import with_runner_error_handling
-from aria.tools.development.exceptions import PythonSecurityError
+from aria.tools.development.exceptions import PythonArgumentsError
 
 
 def _has_content(file_path: str) -> bool:
@@ -50,7 +50,12 @@ def python(
     timeout: int | None = DEFAULT_TIMEOUT,
     check_only: bool = False,
 ) -> str:
-    """Execute or validate Python code with sandboxed output capture.
+    """Execute or validate Python code with captured output.
+
+    Code runs in-process with Aria's own privileges; the restricted
+    builtins (eval/exec/compile) are a convenience guard, not a security
+    boundary. In a worker thread (the ax dispatcher) a hung snippet runs
+    until it returns — the timeout is reported after the fact.
 
     When to use:
         - Run Python code snippets, scripts, or test files.
@@ -69,9 +74,9 @@ def python(
         JSON with result data (stdout_file, stderr_file, traceback, etc.).
     """
     if code is None and file is None:
-        raise PythonSecurityError("Provide exactly one of 'code' or 'file'.")
+        raise PythonArgumentsError("Provide exactly one of 'code' or 'file'.")
     if code is not None and file is not None:
-        raise PythonSecurityError("Provide exactly one of 'code' or 'file', not both.")
+        raise PythonArgumentsError("Provide exactly one of 'code' or 'file', not both.")
 
     if check_only:
         return _python_check(reason, code, file)
@@ -119,44 +124,50 @@ def _python_check(
 
 
 def _error_response(
+    exc: Exception,
     filename: str,
     timeout: int,
     source: str,
-    exc: Exception,
     error_type: str | None = None,
     security_note: str | None = None,
     reason: str = "",
+    stdout_file: str = "",
+    stderr_file: str = "",
 ) -> str:
-    """Build an error response for Python execution.
+    """Build the standard error envelope for a failed Python execution.
+
+    A failed execution must report ``status=error`` like every other
+    tool failure, with the run's context (files, note) attached.
 
     Args:
+        exc: The exception that occurred.
         filename: Source file or block name.
         timeout: Execution timeout in seconds.
         source: 'code' or 'file'.
-        exc: The exception that occurred.
-        error_type: Override for exception type name.
+        error_type: Override label recorded in the context.
         security_note: Optional security-related note.
+        reason: The agent's stated reason for the call.
+        stdout_file: Persisted stdout from the failed run, if any.
+        stderr_file: Persisted stderr from the failed run, if any.
 
     Returns:
         JSON response string.
     """
-    result: dict[str, Any] = {
-        "success": False,
-        "error_type": error_type or type(exc).__name__,
-        "message": str(exc),
+    context: dict[str, Any] = {
+        "filename": filename,
+        "timeout": timeout,
+        "source": source,
         "traceback": traceback.format_exc(),
     }
+    if error_type:
+        context["error_type"] = error_type
     if security_note:
-        result["security_note"] = security_note
-
-    return _build_response(
-        operation="python",
-        reason=reason,
-        result=result,
-        filename=filename,
-        timeout=timeout,
-        source=source,
-    )
+        context["security_note"] = security_note
+    if stdout_file:
+        context["stdout_file"] = stdout_file
+    if stderr_file:
+        context["stderr_file"] = stderr_file
+    return tool_error_response(tool="python", reason=reason, exc=exc, **context)
 
 
 # Exception type -> (error_type label, optional security note).
@@ -168,7 +179,11 @@ _EXECUTION_ERRORS: dict[type[Exception], tuple[str, str | None]] = {
 
 
 def _dispatch_execution_error(
-    exc: Exception, filename: str, timeout: int, source: str, reason: str = ""
+    exc: Exception,
+    filename: str,
+    timeout: int,
+    source: str,
+    reason: str = "",
 ) -> str:
     """Build the error response for a failed Python execution."""
     error_type, security_note = type(exc).__name__, None
@@ -178,13 +193,15 @@ def _dispatch_execution_error(
             break
     logger.error(f"{error_type} in {filename}: {exc}")
     return _error_response(
+        exc,
         filename,
         timeout,
         source,
-        exc,
         error_type=error_type,
         security_note=security_note,
         reason=reason,
+        stdout_file=getattr(exc, "stdout_file", ""),
+        stderr_file=getattr(exc, "stderr_file", ""),
     )
 
 

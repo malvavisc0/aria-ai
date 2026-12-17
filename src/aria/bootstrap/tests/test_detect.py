@@ -87,5 +87,6 @@ def test_detect_never_raises_on_failure(monkeypatch) -> None:
         has_rocm=False,
         cuda_version="",
         vram_mb=0,
+        per_gpu_vram_mb=0,
         platform="cpu",
     )

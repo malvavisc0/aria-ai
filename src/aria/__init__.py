@@ -1,4 +1,4 @@
-__version__ = "0.6.5"
+__version__ = "0.6.6"
 
 
 def _init_gate_should_pass() -> bool:
@@ -40,7 +40,10 @@ def main():
         run_initialization,
     )
 
-    if not is_initialized():
+    # `aria init --dry-run` must change nothing: skip first-run setup and
+    # let the command (which is exempt from the gate) print the plan.
+    argv = sys.argv[1:]
+    if not is_initialized() and not (argv[:1] == ["init"] and "--dry-run" in argv[1:]):
         run_initialization()
 
     # Entry-point gate (Decision 3): refuse to run anything but `init` /

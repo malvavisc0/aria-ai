@@ -12,7 +12,7 @@ from aria.core.memory import (
     drain_memory,
     restore_chat_history,
 )
-from aria.core.state import _state
+from aria.core.state import AppStateNotInitializedError, _state
 
 
 class FakeVectorDB:
@@ -54,7 +54,7 @@ class TestCreateMemory:
     def test_requires_vector_db(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(_state, "vector_db", None)
 
-        with pytest.raises(AssertionError):
+        with pytest.raises(AppStateNotInitializedError):
             create_memory("t1")
 
     def test_rejects_empty_thread_id(self) -> None:

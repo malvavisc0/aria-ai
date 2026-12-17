@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -114,8 +115,11 @@ class KnowledgeScreen(ModalScreen[None]):
             f"{count} {noun}  ·  {indexed} indexed  ·  {skipped} skipped"
         )
         enabled = "enabled" if KnowledgeHub.enabled else "disabled"
+        # is_installed() stats the filesystem (package glob + paths): keep
+        # the sync probe off the event loop (§6).
+        docling_ready = await asyncio.to_thread(is_installed)
         self.query_one("#knowledge-summary-context", Label).update(
-            f"Docling {'ready' if is_installed() else 'missing'}  ·  "
+            f"Docling {'ready' if docling_ready else 'missing'}  ·  "
             f"{enabled}  ·  {KnowledgeHub.dir}"
         )
 
@@ -168,6 +172,11 @@ class KnowledgeScreen(ModalScreen[None]):
         try:
             result = await action()
             error = result.get("error")
+            if not error and isinstance(result.get("reindex"), dict):
+                # add/remove wrap the indexer's result: the nested payload
+                # carries the real failure ("infra not ready", 0 chunks) and
+                # must be treated like any other error, not as clean success.
+                error = result["reindex"].get("error")
             if error:
                 self._set_status(str(error), error=True)
             else:
@@ -180,7 +189,7 @@ class KnowledgeScreen(ModalScreen[None]):
                     self._set_status(f"Done · {chunks} chunks indexed")
                 else:
                     self._set_status("Done")
-            if not result.get("error") and self.is_attached:
+            if not error and self.is_attached:
                 self.query_one("#knowledge-path", Input).value = ""
                 await self._refresh()
         except Exception as exc:

@@ -45,6 +45,28 @@ class TestMarkdownStream:
         assert stream.feed("a | b\n") == "a | b\n"
         assert stream.feed("```\n") == "```\n"
 
+    def test_split_fence_token_is_held_not_flushed(self) -> None:
+        """A fence token arriving without its newline must not be emitted.
+
+        Emitting it without recording the fence would make the closing
+        fence look like an opener, after which every following line is
+        swallowed as code and prose tails stick until flush_all.
+        """
+        stream = _MarkdownStream()
+
+        assert stream.feed("Here:\n```") == "Here:\n"
+        assert stream.feed("\n| x | y |\n```\n") == ("```\n| x | y |\n```\n")
+        assert stream.feed("After prose") == "After prose"
+
+    def test_flush_resets_an_open_fence(self) -> None:
+        """An unterminated fence must not swallow post-flush feeds."""
+        stream = _MarkdownStream()
+        stream.feed("```\ncode\n")
+
+        stream.flush()
+
+        assert stream.feed("prose after flush\n") == "prose after flush\n"
+
     def test_pipe_line_without_separator_is_prose(self) -> None:
         stream = _MarkdownStream()
 

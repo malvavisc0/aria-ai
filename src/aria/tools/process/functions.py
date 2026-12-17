@@ -1,14 +1,18 @@
 """Process manager tool for background process management.
 
 Provides full lifecycle control of background processes with support for
-shell mode (pipes/redirects), custom working directories, environment
-variables, signals, restart, and configurable concurrency limits.
+custom working directories, environment variables, signals, restart, and
+configurable concurrency limits. Commands always run as an argument list
+(``[command, *args]``) without a shell, per the coding standards; use
+``command="bash", args=["-c", "..."]`` when shell syntax is needed.
 
 Process state is persisted to ``data/processes.json`` so the manager
 can track processes started by other invocations (e.g. CLI to agent).
 stdout/stderr are redirected to log files so child processes survive
 parent exit.
 """
+
+from __future__ import annotations
 
 from aria.tools import Reason, err
 from aria.tools.decorators import log_tool_call
@@ -33,7 +37,6 @@ def process(
     timeout: int | None = None,
     working_dir: str | None = None,
     env: dict[str, str] | None = None,
-    use_shell: bool | None = None,
     signal_name: str | None = None,
 ) -> str:
     """Manage long-running background processes.
@@ -46,13 +49,10 @@ def process(
         action: Process action to perform.
         name: Process name (required for most actions).
         command: Command to execute (required for ``start``).
-        args: Optional command arguments when ``use_shell`` is False.
-        timeout: Optional auto-kill timeout in seconds.
+        args: Optional command arguments.
+        timeout: Optional auto-kill timeout in seconds (must be positive).
         working_dir: Working directory for the process.
         env: Additional environment variables.
-        use_shell: Execute through the system shell. ``None`` means
-            "unspecified": ``start`` treats it as False, ``restart`` keeps
-            the stored value, and an explicit False overrides it.
         signal_name: Signal to send for ``action="signal"``.
 
     Returns:
@@ -62,15 +62,13 @@ def process(
 
     actions = {
         "start": lambda: _action_start(
-            reason, name, command, args, timeout, working_dir, env, use_shell
+            reason, name, command, args, timeout, working_dir, env
         ),
         "stop": lambda: _action_stop(reason, name),
         "status": lambda: _action_status(reason, name),
         "logs": lambda: _action_logs(reason, name),
         "list": lambda: _action_list(reason),
-        "restart": lambda: _action_restart(
-            reason, name, timeout, working_dir, env, use_shell
-        ),
+        "restart": lambda: _action_restart(reason, name, timeout, working_dir, env),
         "signal": lambda: _action_signal(reason, name, signal_name),
     }
 

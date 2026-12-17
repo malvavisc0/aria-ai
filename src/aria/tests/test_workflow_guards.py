@@ -327,7 +327,11 @@ class TestSteering:
             assert steer_turn("t-closed", "hi") is True
             inbox.close()
             assert steer_turn("t-closed", "again") is False
-            assert inbox.drain() == ["hi"]
+            # close() drained the accepted "hi" into .drained (the engine
+            # persists from there); the queue itself is empty and "again"
+            # was rejected outright.
+            assert inbox.drained == ["hi"]
+            assert inbox.drain() == []
         finally:
             unregister_active_inbox("t-closed", inbox)
 

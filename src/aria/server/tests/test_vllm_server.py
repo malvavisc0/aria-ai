@@ -236,6 +236,25 @@ class TestKvCacheOffload:
 class TestStopAll:
     """Tests for VllmServerManager.stop_all()."""
 
+    def test_stop_all_drops_reused_pid_without_signalling(self):
+        """A PID whose start time no longer matches is never signalled."""
+        self.manager._pids = {"chat": 1234}
+        self.manager._pid_identity = {"chat": 999999}
+
+        with (
+            patch("aria.server.vllm.same_process_identity", return_value=False),
+            patch("aria.server.vllm._group_alive", return_value=True) as alive,
+            patch("aria.server.vllm.stop_process_group") as mock_stop,
+            patch("aria.server.vllm.clear_state"),
+        ):
+            killed, survivors = self.manager.stop_all()
+
+        mock_stop.assert_not_called()
+        alive.assert_not_called()
+        assert killed == set()
+        assert survivors == set()
+        assert self.manager._pids == {}
+
     def setup_method(self):
         with patch("aria.server.vllm.load_state", return_value={}):
             self.manager = VllmServerManager()
@@ -245,7 +264,9 @@ class TestStopAll:
         self.manager._pids = {"chat": 1234, "embeddings": 5678}
 
         with (
-            patch("aria.server.vllm.is_process_running", return_value=True),
+            patch("aria.server.vllm.same_process_identity", return_value=True),
+            patch("aria.server.vllm._group_alive", return_value=True),
+            patch("aria.server.vllm.pids_on_port", return_value=[]),
             patch(
                 "aria.server.vllm.VllmServerManager._find_orphan_pids",
                 return_value=[],
@@ -263,13 +284,11 @@ class TestStopAll:
         """stop_all() should clear the PID dict after stopping."""
         self.manager._pids = {"chat": 1234}
 
-        # is_process_running returns True initially (so stop is attempted),
-        # then False after kill (so it's considered dead)
+        # _group_alive returns True initially (so stop is attempted); the
+        # stop call itself reports the group dead.
         with (
-            patch(
-                "aria.server.vllm.is_process_running",
-                side_effect=[True, False],
-            ),
+            patch("aria.server.vllm.pids_on_port", return_value=[]),
+            patch("aria.server.vllm._group_alive", return_value=False),
             patch(
                 "aria.server.vllm.VllmServerManager._find_orphan_pids",
                 return_value=[],
@@ -286,7 +305,9 @@ class TestStopAll:
         self.manager._pids = {"chat": 9999}
 
         with (
-            patch("aria.server.vllm.is_process_running", return_value=False),
+            patch("aria.server.vllm.same_process_identity", return_value=True),
+            patch("aria.server.vllm._group_alive", return_value=False),
+            patch("aria.server.vllm.pids_on_port", return_value=[]),
             patch(
                 "aria.server.vllm.VllmServerManager._find_orphan_pids",
                 return_value=[],
@@ -303,7 +324,9 @@ class TestStopAll:
         self.manager._pids = {"chat": 1234}
 
         with (
-            patch("aria.server.vllm.is_process_running", return_value=True),
+            patch("aria.server.vllm.same_process_identity", return_value=True),
+            patch("aria.server.vllm._group_alive", return_value=True),
+            patch("aria.server.vllm.pids_on_port", return_value=[]),
             patch(
                 "aria.server.vllm.VllmServerManager._find_orphan_pids",
                 return_value=[],
@@ -318,6 +341,48 @@ class TestStopAll:
         assert survivors == {1234}
         assert killed == set()
         mock_save.assert_called_once()
+
+    def test_stop_all_scopes_orphans_to_own_port(self):
+        """Orphaned vLLM groups that do not hold this port are left alone."""
+        self.manager._pids = {}
+
+        with (
+            patch("aria.server.vllm.pids_on_port", return_value=[]),
+            patch(
+                "aria.server.vllm.VllmServerManager._find_orphan_pids",
+                return_value=[4321],
+            ),
+            patch("aria.server.vllm.stop_process_group") as mock_stop,
+            patch("aria.server.vllm.clear_state"),
+        ):
+            killed, survivors = self.manager.stop_all()
+
+        mock_stop.assert_not_called()
+        assert killed == set()
+        assert survivors == set()
+
+    def test_stop_all_stops_orphans_on_own_port(self):
+        """Orphaned vLLM groups listening on this port are stopped."""
+        self.manager._pids = {}
+
+        with (
+            patch("aria.server.vllm.pids_on_port", return_value=[555]),
+            patch("aria.server.vllm.os.getpgid", return_value=4321),
+            patch("aria.server.vllm._group_alive", return_value=True),
+            patch(
+                "aria.server.vllm.VllmServerManager._find_orphan_pids",
+                return_value=[4321],
+            ),
+            patch(
+                "aria.server.vllm.stop_process_group", return_value=True
+            ) as mock_stop,
+            patch("aria.server.vllm.clear_state"),
+        ):
+            killed, survivors = self.manager.stop_all()
+
+        mock_stop.assert_called_once()
+        assert killed == {4321}
+        assert survivors == set()
 
     def test_stop_all_skip_vllm(self):
         """stop_all(skip_vllm=True) should clear PIDs without killing."""

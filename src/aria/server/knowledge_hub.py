@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from aria.config.api import KnowledgeHub
 from aria.config.folders import Models
 from aria.llm.memory import _hash_node_id  # cross-boundary private import
-from aria.server.digest_lease import DigestLease
+from aria.server.digest_lease import DigestLease, DigestLeaseBusy
 from aria.tools.documents.functions import (
     _HTML_EXTENSIONS,
     _PDF_EXTENSIONS,
@@ -131,10 +131,16 @@ async def list_documents() -> list[dict[str, Any]]:
     for fp in files:
         rel = str(fp.relative_to(root))
         state = states.get(rel)
+        try:
+            size = fp.stat().st_size
+        except OSError:
+            # Deleted between _walk_files and the listing: keep it visible
+            # but do not crash the whole documents list.
+            size = 0
         docs.append(
             {
                 "path": rel,
-                "size": fp.stat().st_size,
+                "size": size,
                 "state": state.state if state else "pending",
                 "reason": state.skip_reason if state else None,
             }
@@ -193,16 +199,22 @@ class KnowledgeHubIndexer:
     async def reindex(self, force: bool = False) -> dict[str, Any]:
         from aria.core.state import _state
 
-        async with _INDEX_LOCK, DigestLease() as lease:
-            self._lease = lease
-            # Register every run (startup task and agent-tool runs alike) so
-            # the web shutdown handler can cancel whichever is in flight.
-            _state.digest_task = asyncio.current_task()
-            try:
-                return await self._run(force=force)
-            finally:
-                self._lease = None
-                _state.digest_task = None
+        try:
+            async with _INDEX_LOCK, DigestLease() as lease:
+                self._lease = lease
+                # Register every run (startup task and agent-tool runs alike)
+                # so the web shutdown handler can cancel whichever is in flight.
+                _state.digest_task = asyncio.current_task()
+                try:
+                    return await self._run(force=force)
+                finally:
+                    self._lease = None
+                    _state.digest_task = None
+        except DigestLeaseBusy as exc:
+            # Another process (CLI vs API) is already digesting: report it
+            # instead of racing it and deleting its lease.
+            logger.warning(str(exc))
+            return {"indexed": 0, "skipped": [], "error": str(exc)}
 
     async def _run(self, *, force: bool = False) -> dict[str, Any]:
         from aria.core.state import _state
@@ -210,7 +222,7 @@ class KnowledgeHubIndexer:
         early = self._preflight_errors()
         if early is not None:
             return early
-        collection = self._open_collection(force)
+        collection = await self._open_collection(force)
         splitter = SentenceSplitter(
             chunk_size=self._settings.chunk_size,
             chunk_overlap=self._settings.chunk_overlap,
@@ -218,7 +230,9 @@ class KnowledgeHubIndexer:
         root = Path(self._settings.dir)
         root.mkdir(parents=True, exist_ok=True)
 
-        state_cache = _load_state_cache()
+        # The state cache is SQLite-backed: keep its reads/writes off the
+        # event loop so digest heartbeats and API requests are not starved.
+        state_cache = await asyncio.to_thread(_load_state_cache)
         indexed = 0
         skipped: list[dict[str, Any]] = []
         walked: set[str] = set()
@@ -227,7 +241,8 @@ class KnowledgeHubIndexer:
             rel = str(fp.relative_to(root))
             walked.add(rel)
             if self._lease is not None:
-                self._lease.set_current_file(rel)
+                # set_current_file rewrites the lease file on disk.
+                await asyncio.to_thread(self._lease.set_current_file, rel)
             n, skip, did_write = await self._index_one(
                 fp,
                 rel,
@@ -242,7 +257,7 @@ class KnowledgeHubIndexer:
                 skipped.append(skip)
             dirty = dirty or did_write
         if dirty:
-            _flush_state_cache(state_cache)
+            await asyncio.to_thread(_flush_state_cache, state_cache)
         await asyncio.to_thread(_purge_removed, collection, walked)
         return {"indexed": indexed, "skipped": skipped, "forced": force}
 
@@ -256,18 +271,29 @@ class KnowledgeHubIndexer:
             return {"indexed": 0, "skipped": [], "error": "overlap > chunk_size"}
         return None
 
-    def _open_collection(self, force: bool) -> Any:
+    async def _open_collection(self, force: bool) -> Any:
         """Return the Chroma collection, rebuilding it when *force* is set."""
-        from aria.core.state import _state
 
-        vdb = _state.vector_db
-        assert vdb is not None  # guarded by _preflight_errors
-        if not force:
-            return vdb.get_or_create_collection(_COLLECTION)
-        vdb.delete_collection(_COLLECTION)
-        _clear_index_state()
-        _clear_fts()
-        return vdb.get_or_create_collection(_COLLECTION)
+        def _open_or_rebuild() -> Any:
+            def _open() -> Any:
+                from aria.core.state import _state
+
+                vdb = _state.vector_db
+                if vdb is None:
+                    # _preflight_errors guards this; keep a typed failure
+                    # for the assert-free path.
+                    raise RuntimeError("Vector database not initialized")
+                if not force:
+                    return vdb.get_or_create_collection(_COLLECTION)
+                vdb.delete_collection(_COLLECTION)
+                _clear_index_state()
+                _clear_fts()
+                return vdb.get_or_create_collection(_COLLECTION)
+
+            # ChromaDB and the FTS/state clears are blocking I/O.
+            return _open()
+
+        return await asyncio.to_thread(_open_or_rebuild)
 
     async def _index_one(
         self,
@@ -297,7 +323,11 @@ class KnowledgeHubIndexer:
         skips (too_large, unsupported_type) and successful indexes are
         cached.
         """
-        st = fp.stat()
+        try:
+            st = fp.stat()
+        except FileNotFoundError:
+            # Deleted between _walk_files and processing: nothing to index.
+            return 0, {"path": str(fp), "reason": "vanished", "size": 0}, False
         size = st.st_size
         if not force and _is_cached(state_cache, rel, st):
             return 0, None, False
@@ -418,7 +448,8 @@ class KnowledgeHubIndexer:
             os.close(fd)
             from aria.scripts.docling import resolve_device
 
-            device = resolve_device()
+            # resolve_device shells out to nvidia-smi: keep it off the loop.
+            device = await asyncio.to_thread(resolve_device)
             res = await asyncio.to_thread(
                 vlm_convert,
                 fp,
@@ -598,8 +629,14 @@ async def _fastembed_rerank(
     for raw_score, index in scored[:top_k]:
         hit = dict(hits[index])
         # Cross-encoders emit logits; expose a calibrated 0-1 relevance score
-        # so auto-grounding thresholds behave the same across backends.
-        hit["rerank_score"] = 1.0 / (1.0 + math.exp(-raw_score))
+        # so auto-grounding thresholds behave the same across backends. The
+        # numerically stable form avoids OverflowError on extreme logits.
+        if raw_score >= 0:
+            probability = 1.0 / (1.0 + math.exp(-raw_score))
+        else:
+            e = math.exp(raw_score)
+            probability = e / (1.0 + e)
+        hit["rerank_score"] = probability
         ranked.append(hit)
     return ranked
 

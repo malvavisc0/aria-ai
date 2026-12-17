@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Any, Protocol
 
 from loguru import logger
@@ -49,18 +49,23 @@ class StartupError(RuntimeError):
 ProgressFn = Callable[[str], None]
 
 
-@contextmanager
-def _startup_step(progress: ProgressFn | None, label: str) -> Iterator[None]:
-    """Report one startup phase and how long it took."""
+@asynccontextmanager
+async def _startup_step(progress: ProgressFn | None, label: str) -> AsyncIterator[None]:
+    """Report one startup phase, aborting the runtime when it fails.
+
+    A failed phase must not leak the store, log sinks, vLLM, or the
+    browser, and it must leave a ``startup_error`` debug file — so every
+    step routes its exceptions through :func:`_abort_startup`.
+    """
     if progress is not None:
         progress(f"{label}...")
     started = time.monotonic()
     try:
         yield
-    except Exception:
+    except Exception as exc:
         if progress is not None:
             progress(f"{label}: failed after {time.monotonic() - started:.1f}s")
-        raise
+        await _abort_startup(exc, label)
     else:
         if progress is not None:
             progress(f"{label}: done in {time.monotonic() - started:.1f}s")
@@ -84,10 +89,13 @@ _ADOPT_PROBE_INTERVAL = 2.0
 
 
 def _wait_for_chat_vllm_healthy() -> bool:
-    for _ in range(_ADOPT_PROBE_RETRIES):
+    for attempt in range(_ADOPT_PROBE_RETRIES):
         if _is_chat_vllm_healthy():
             return True
-        time.sleep(_ADOPT_PROBE_INTERVAL)
+        # No sleep after the final probe: a failed adopt path should not
+        # burn an extra interval before the real start_all() begins.
+        if attempt < _ADOPT_PROBE_RETRIES - 1:
+            time.sleep(_ADOPT_PROBE_INTERVAL)
     return False
 
 
@@ -134,7 +142,8 @@ async def _start_remote_vllm_with_embeddings(
     )
 
 
-async def _init_critical_infra(*, console_logs: bool) -> None:
+def _init_critical_infra_sync(*, console_logs: bool) -> None:
+    """Synchronous body of :func:`_init_critical_infra` (runs in a thread)."""
     DebugConfig.path.mkdir(parents=True, exist_ok=True)
     DebugConfig.startup_error_path.unlink(missing_ok=True)
 
@@ -144,6 +153,10 @@ async def _init_critical_infra(*, console_logs: bool) -> None:
 
     init_database()
     logger.info("Native conversation store ready")
+
+
+async def _init_critical_infra(*, console_logs: bool) -> None:
+    await asyncio.to_thread(_init_critical_infra_sync, console_logs=console_logs)
 
 
 async def _finalize_subsystems(embed_task: asyncio.Task[None]) -> None:
@@ -188,7 +201,7 @@ async def _safe_init_chat_llm() -> bool:
 async def _safe_init_vector_db() -> None:
     try:
         logger.info("Initializing vector database...")
-        init_vector_db()
+        await asyncio.to_thread(init_vector_db)
     except Exception as exc:
         logger.warning(f"Vector database failed to initialize: {exc}.")
 
@@ -196,7 +209,7 @@ async def _safe_init_vector_db() -> None:
 async def _safe_init_agent_workflows() -> None:
     try:
         logger.info("Initializing agent workflows...")
-        init_agent_workflows()
+        await asyncio.to_thread(init_agent_workflows)
     except Exception as exc:
         logger.warning(f"Agent workflows failed to initialize: {exc}.")
 
@@ -246,6 +259,11 @@ async def _stop_safely(manager: _Stoppable) -> None:
 async def _cleanup_on_failure() -> None:
     if _state.browser_manager:
         await _stop_safely(_state.browser_manager)
+        # The tools-layer contextvar must not keep pointing at the
+        # stopped browser, exactly like the normal stop path.
+        from aria.tools.browser.manager import set_browser_manager
+
+        set_browser_manager(None)
         _state.browser_manager = None
     if _state.vllm_manager:
         try:
@@ -269,14 +287,21 @@ async def _cleanup_on_failure() -> None:
 
 
 async def _abort_startup(exc: Exception, phase: str) -> None:
+    """Record the failure, tear everything down, and raise StartupError."""
+    await asyncio.to_thread(_write_startup_error, phase, exc)
+    # opt(exception=...) works inside and outside except blocks alike.
+    logger.opt(exception=exc).error(f"Failed to start Aria runtime ({phase}): {exc}")
+    await _cleanup_on_failure()
+    raise StartupError(f"{phase}: {exc}") from exc
+
+
+def _write_startup_error(phase: str, exc: Exception) -> None:
+    """Persist the failing phase and error for post-mortem inspection."""
     DebugConfig.path.mkdir(parents=True, exist_ok=True)
     DebugConfig.startup_error_path.write_text(
         f"phase={phase}\nerror={exc}\n",
         encoding="utf-8",
     )
-    logger.exception(f"Failed to start Aria runtime ({phase}): {exc}")
-    await _cleanup_on_failure()
-    raise StartupError(f"{phase}: {exc}") from exc
 
 
 async def _stop_browser() -> None:
@@ -308,7 +333,6 @@ async def _reset_app_state() -> None:
     _state.knowledge_watch_task = None
     _state.schedule_task = None
     _state.startup_complete = False
-    _state.startup_event.clear()
     if _state.store is not None:
         await asyncio.to_thread(_state.store.dispose)
         _state.store = None
@@ -356,113 +380,129 @@ async def startup(
             return
 
         startup_started = time.monotonic()
-        with _startup_step(progress, "Opening conversation database"):
-            try:
+        embed_task: asyncio.Task[None] | None = None
+        try:
+            async with _startup_step(progress, "Opening conversation database"):
                 await _init_critical_infra(console_logs=console_logs)
-            except Exception as exc:
-                await _abort_startup(exc, "critical")
 
-        warn_low_history_ratio()
+            warn_low_history_ratio()
 
-        with _startup_step(progress, "Checking local models"):
-            from aria.server.knowledge_hub import preload_reranker_sync
-            from aria.server.lifecycle import ensure_models_downloaded
+            async with _startup_step(progress, "Checking local models"):
+                from aria.server.knowledge_hub import preload_reranker_sync
+                from aria.server.lifecycle import ensure_models_downloaded
 
-            loop = asyncio.get_running_loop()
+                loop = asyncio.get_running_loop()
 
-            def _model_progress(message: str) -> None:
-                if progress is not None:
-                    loop.call_soon_threadsafe(progress, message)
+                def _model_progress(message: str) -> None:
+                    if progress is not None:
+                        loop.call_soon_threadsafe(progress, message)
 
-            await asyncio.to_thread(
-                ensure_models_downloaded,
-                _model_progress if progress is not None else None,
-            )
-            await asyncio.to_thread(preload_reranker_sync)
-
-        logger.info("Loading embeddings model (concurrent with vLLM)...")
-        embed_started = time.monotonic()
-        if progress is not None:
-            progress(
-                "Loading embeddings model on CPU (first load can take a few seconds)..."
-            )
-        embed_task = asyncio.create_task(asyncio.to_thread(load_embeddings_sync))
-
-        models_payload: dict[str, Any] | None = None
-        if VllmConfig.remote:
-            with _startup_step(progress, "Checking remote LLM endpoint"):
-                models_payload = await _start_remote_vllm_with_embeddings(embed_task)
-        else:
-            with _startup_step(progress, "Starting local vLLM"):
-                await _start_local_vllm_with_embeddings(embed_task)
-
-        if not embed_task.done() and progress is not None:
-            progress("Waiting for embeddings model...")
-        await _finalize_subsystems(embed_task)
-        if progress is not None:
-            progress(
-                f"Embeddings model ready ({time.monotonic() - embed_started:.1f}s)"
-            )
-
-        llm_ready = False
-        with _startup_step(progress, "Initializing chat client"):
-            llm_ready = await _safe_init_chat_llm()
-        if llm_ready:
-            with _startup_step(progress, "Resolving context window"):
-                await _resolve_context_window(models_payload)
-
-        with _startup_step(progress, "Opening vector database"):
-            await _safe_init_vector_db()
-        with _startup_step(progress, "Cleaning orphaned vector collections"):
-            await asyncio.to_thread(cleanup_orphaned_collections)
-
-        if llm_ready and _state.llm is not None:
-            with _startup_step(progress, "Loading agent tools"):
-                await _safe_init_agent_workflows()
-
-        with _startup_step(progress, "Starting browser"):
-            await _safe_init_browser()
-
-        if KnowledgeHub.enabled:
-            # Lazy: chromadb-backed indexer only loads when the hub is enabled.
-            from aria.server.knowledge_hub import KnowledgeHubIndexer
-            from aria.tools.database import get_tools_database
-
-            get_tools_database().create_tables()
-            logger.info(
-                f"Knowledge hub enabled — indexing '{KnowledgeHub.dir}' "
-                "in the background"
-            )
-            if progress is not None:
-                progress("Knowledge hub: indexing in background")
-            task = asyncio.create_task(KnowledgeHubIndexer().reindex())
-            task.add_done_callback(_log_reindex_result)
-            _state.digest_task = task
-            if KnowledgeHub.watch:
-                from aria.server.knowledge_watch import watch_loop
-
-                _state.knowledge_watch_task = asyncio.create_task(
-                    watch_loop(KnowledgeHub.watch_interval)
+                await asyncio.to_thread(
+                    ensure_models_downloaded,
+                    _model_progress if progress is not None else None,
                 )
-        else:
-            logger.info(
-                "Knowledge hub disabled — set ARIA_KNOWLEDGE_ENABLED=true to "
-                "index your documents for grounded answers"
-            )
+                await asyncio.to_thread(preload_reranker_sync)
+
+            logger.info("Loading embeddings model (concurrent with vLLM)...")
+            embed_started = time.monotonic()
             if progress is not None:
-                progress("Knowledge hub disabled")
+                progress(
+                    "Loading embeddings model on CPU "
+                    "(first load can take a few seconds)..."
+                )
+            embed_task = asyncio.create_task(asyncio.to_thread(load_embeddings_sync))
 
-        if start_background:
-            from aria.tools.research.scheduler import schedule_loop
+            models_payload: dict[str, Any] | None = None
+            if VllmConfig.remote:
+                async with _startup_step(progress, "Checking remote LLM endpoint"):
+                    models_payload = await _start_remote_vllm_with_embeddings(
+                        embed_task
+                    )
+            else:
+                async with _startup_step(progress, "Starting local vLLM"):
+                    await _start_local_vllm_with_embeddings(embed_task)
 
-            _state.schedule_task = asyncio.create_task(schedule_loop())
+            if not embed_task.done() and progress is not None:
+                progress("Waiting for embeddings model...")
+            await _finalize_subsystems(embed_task)
+            if progress is not None:
+                progress(
+                    f"Embeddings model ready ({time.monotonic() - embed_started:.1f}s)"
+                )
+
+            llm_ready = False
+            async with _startup_step(progress, "Initializing chat client"):
+                llm_ready = await _safe_init_chat_llm()
+            if llm_ready:
+                async with _startup_step(progress, "Resolving context window"):
+                    await _resolve_context_window(models_payload)
+
+            async with _startup_step(progress, "Opening vector database"):
+                await _safe_init_vector_db()
+            async with _startup_step(progress, "Cleaning orphaned vector collections"):
+                await asyncio.to_thread(cleanup_orphaned_collections)
+
+            if llm_ready and _state.llm is not None:
+                async with _startup_step(progress, "Loading agent tools"):
+                    await _safe_init_agent_workflows()
+
+            async with _startup_step(progress, "Starting browser"):
+                await _safe_init_browser()
+
+            if KnowledgeHub.enabled:
+                # Lazy: chromadb-backed indexer only loads when the hub is on.
+                from aria.server.knowledge_hub import KnowledgeHubIndexer
+                from aria.tools.database import get_tools_database
+
+                await asyncio.to_thread(lambda: get_tools_database().create_tables())
+                logger.info(
+                    f"Knowledge hub enabled — indexing '{KnowledgeHub.dir}' "
+                    "in the background"
+                )
+                if progress is not None:
+                    progress("Knowledge hub: indexing in background")
+                task = asyncio.create_task(KnowledgeHubIndexer().reindex())
+                task.add_done_callback(_log_reindex_result)
+                _state.digest_task = task
+                if KnowledgeHub.watch:
+                    from aria.server.knowledge_watch import watch_loop
+
+                    _state.knowledge_watch_task = asyncio.create_task(
+                        watch_loop(KnowledgeHub.watch_interval)
+                    )
+            else:
+                logger.info(
+                    "Knowledge hub disabled — set ARIA_KNOWLEDGE_ENABLED=true to "
+                    "index your documents for grounded answers"
+                )
+                if progress is not None:
+                    progress("Knowledge hub disabled")
+
+            if start_background:
+                from aria.tools.research.scheduler import schedule_loop
+
+                _state.schedule_task = asyncio.create_task(schedule_loop())
+        except StartupError:
+            # An abort inside a step already cleaned everything up.
+            raise
+        except Exception as exc:
+            # Phases outside a _startup_step (embed load, knowledge hub,
+            # scheduler) must tear the runtime down exactly like step
+            # failures, and the embed loader must not keep running.
+            if embed_task is not None:
+                await _cancel_embed_task(embed_task)
+            await _abort_startup(exc, "startup")
 
         _state.startup_complete = True
-        _state.startup_event.set()
         DebugConfig.startup_error_path.unlink(missing_ok=True)
         logger.info("Aria runtime startup complete")
         if progress is not None:
             progress(f"Startup complete in {time.monotonic() - startup_started:.1f}s")
+
+
+def _stop_vllm_servers_with_skip() -> None:
+    """Stop vLLM off the loop; the sentinel stat/unlink belongs in the thread."""
+    _stop_vllm_servers(_resolve_vllm_shutdown_skip())
 
 
 async def shutdown() -> None:
@@ -474,7 +514,7 @@ async def shutdown() -> None:
     await _cancel_task(_state.knowledge_watch_task, "Knowledge watcher")
     await _cancel_digest_task()
     await _stop_browser()
-    await asyncio.to_thread(_stop_vllm_servers, _resolve_vllm_shutdown_skip())
+    await asyncio.to_thread(_stop_vllm_servers_with_skip)
     await _reset_app_state()
     logger.info("Aria runtime shutdown complete")
     _remove_log_sinks()

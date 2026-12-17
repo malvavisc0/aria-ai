@@ -50,10 +50,17 @@ def fetch_cmd(
 
     For interactive browsing (visit -> click -> close), use ``ax browser visit``.
     """
+    from aria.tools.errors import ToolError
     from aria.tools.search import download as _download
     from aria.tools.search._url_classifier import URLType, classify_url
 
-    url_type = classify_url(url)
+    # The classifier runs the SSRF guard; translate its refusal like any
+    # other adapter error instead of leaking a traceback.
+    try:
+        url_type = classify_url(url)
+    except ToolError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
     if url_type == URLType.FILE:
         result = _download(reason="CLI fetch (auto-classified as file)", url=url)

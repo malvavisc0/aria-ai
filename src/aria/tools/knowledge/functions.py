@@ -62,17 +62,27 @@ async def knowledge_status(reason: Reason) -> str:
         ``docling_installed``, ``digesting``, ``indexed_files``,
         ``skipped`` (per-file skip reasons), and ``last_index_at``.
     """
+    # Lazy: only status calls need the docling install probe and the
+    # digest lease; is_installed() stats the filesystem and active_digest()
+    # reads a lease file, so both run in the worker thread below.
     from aria.scripts.docling import is_installed
     from aria.server.digest_lease import active_digest
+
+    def _sync_status() -> dict[str, Any]:
+        return {
+            "docling_installed": is_installed(),
+            "digesting": active_digest() is not None,
+        }
 
     data: dict[str, Any] = {
         "enabled": KnowledgeHub.enabled,
         "dir": KnowledgeHub.dir,
         "collection": "aria_knowledge",
-        "docling_installed": is_installed(),
-        "digesting": active_digest() is not None,
     }
-    data.update(_index_status())
+    # Both probes are blocking (SQL session, filesystem stats): keep them
+    # off the event loop.
+    data.update(await asyncio.to_thread(_sync_status))
+    data.update(await asyncio.to_thread(_index_status))
     return ok(tool=_TOOL, reason=reason, data=data)
 
 

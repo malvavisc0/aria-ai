@@ -1,10 +1,13 @@
 """Directory tree building helpers shared by file tools."""
 
+from __future__ import annotations
+
 import json
 from pathlib import Path
 from typing import Any
 
 from aria.core.budget import scaled_chars, scaled_items
+from aria.tools.files._internals import _is_foreign_report
 
 
 def _build_directory_tree(
@@ -13,7 +16,9 @@ def _build_directory_tree(
     """Build directory tree structure recursively.
 
     The full tree is built; callers persist large trees to a file and
-    return a bounded preview instead of truncating the data.
+    return a bounded preview instead of truncating the data. Another
+    user's research-report subtree is never listed, even when the tree
+    is rooted above ``reports/``.
 
     Args:
         path: Path to build tree from
@@ -31,6 +36,8 @@ def _build_directory_tree(
             return result
 
         for child in sorted(path.iterdir()):
+            if _is_foreign_report(child):
+                continue
             if child.is_dir():
                 result["children"].append(
                     _build_directory_tree(child, current_depth + 1, max_depth)

@@ -19,6 +19,8 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from loguru import logger
+
 from aria.config import get_optional_env, get_required_env
 from aria.config.api import Vllm as VllmConfig
 from aria.config.folders import Models
@@ -156,8 +158,8 @@ class Embeddings:
         """Compute the effective context after GPU KV cache clamping.
 
         Uses the same logic as ``VllmServerManager._clamp_context_to_gpu_kv``
-        so the memory system's token budget matches what the model actually
-        supports.
+        (including tensor-parallel and eager-mode budgets) so the memory
+        system's token budget matches what the model actually supports.
 
         Warns when the clamped size collapses below a usable threshold —
         this happens when a large model leaves too little VRAM for the KV
@@ -179,10 +181,13 @@ class Embeddings:
                 requested_context=ctx,
                 gpu_memory_utilization=gpu_mem,
                 kv_cache_dtype=VllmConfig.kv_cache_dtype,
+                tensor_parallel_size=VllmConfig.tensor_parallel_size,
+                enforce_eager=VllmConfig.enforce_eager,
             )
-            if effective < requested * 0.5:
-                from loguru import logger
-
+            # Compare against the model-cap ctx, not the requested size: a
+            # model-native cap (no GPU pressure at all) is a normal outcome
+            # and must not trigger the collapse warning.
+            if effective < ctx * 0.5:
                 logger.warning(
                     f"Context collapsed {requested:,} → {effective:,} tokens "
                     f"due to GPU KV cache limits. Memory budget will be very "
@@ -192,6 +197,11 @@ class Embeddings:
                 )
             return effective
         except Exception:
+            # Fail open with the requested size, but say why: a silently
+            # ignored estimator error hides a broken VRAM probe.
+            logger.opt(exception=True).debug(
+                "Context clamp estimate failed; using requested context size"
+            )
             return requested
 
     chat_history_token_ratio = _Lazy(

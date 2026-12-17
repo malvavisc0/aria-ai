@@ -51,6 +51,8 @@ async def utility_completion(
 
     Raises:
         httpx.HTTPStatusError: On a non-2xx response from the vLLM server.
+        ValueError: When the response body is not a chat-completion
+            payload (empty ``choices`` or unexpected shape).
     """
     payload: dict = {
         "model": ChatConfig.model,
@@ -70,7 +72,15 @@ async def utility_completion(
             response = await c.post(url, headers=headers, json=payload)
 
     response.raise_for_status()
-    return response.json()["choices"][0]["message"]["content"] or ""
+    data = response.json()
+    # A proxy or a wedged server can return a valid-JSON but
+    # empty/mis-shaped body; the docstring promises HTTPStatusError only.
+    try:
+        return data["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ValueError(
+            f"Model endpoint returned an unexpected completion payload: {exc}"
+        ) from exc
 
 
 def json_object(text: str) -> dict[str, Any]:

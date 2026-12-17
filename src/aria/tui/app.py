@@ -475,13 +475,15 @@ class AriaTUI(App[None]):
             )
 
     def on_resize(self, event: events.Resize) -> None:
+        compact = event.size.width < _COMPACT_WIDTH
         self._apply_layout(event.size.width)
-        if (
-            event.size.width < _COMPACT_WIDTH
-            and self.focused
-            and self.focused.id in {"threads", "close-threads"}
-        ):
-            self._notebook.query_one("#sidebar", Vertical).add_class("-open")
+        sidebar = self._notebook.query_one("#sidebar", Vertical)
+        if not compact:
+            # A stale drawer class from a compact session would pop the
+            # drawer open on the next resize.
+            sidebar.remove_class("-open")
+        elif self.focused and self.focused.id in {"threads", "close-threads"}:
+            sidebar.add_class("-open")
         self._set_state(self._model_state())
         if self._hint_timer is not None:
             self._hint_timer.stop()
@@ -513,8 +515,10 @@ class AriaTUI(App[None]):
     def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
         """Extend the command palette, but only on the base notebook screen.
 
-        Modal screens (evidence, capabilities) keep Textual's default
-        commands so palette entries cannot reach behind the dialog.
+        Textual's own "Keys" and "Theme" palette entries are hidden on
+        every screen (Aria provides both itself); Aria's extra commands
+        are added only on the notebook so palette entries cannot reach
+        behind a modal dialog.
         """
         for command in super().get_system_commands(screen):
             # Aria provides its own Keyboard shortcuts and Theme commands.
@@ -719,9 +723,17 @@ class AriaTUI(App[None]):
         if self._history_cursor <= 0:
             return
         start = max(0, self._history_cursor - _HISTORY_PAGE)
-        records = await asyncio.to_thread(
-            self._hydrate_history, self._history_messages[start : self._history_cursor]
-        )
+        try:
+            records = await asyncio.to_thread(
+                self._hydrate_history,
+                self._history_messages[start : self._history_cursor],
+            )
+        except Exception:
+            # A transient store failure must degrade to a status message,
+            # not exit the app through _handle_exception.
+            logger.opt(exception=True).warning("history page load failed")
+            self._set_status("Could not load earlier messages", error=True)
+            return
         transcript = self._notebook.query_one("#transcript", Vertical)
         before = next(
             (child for child in transcript.children if child.id != "load-earlier"),
@@ -829,14 +841,16 @@ class AriaTUI(App[None]):
         except Exception:
             logger.opt(exception=True).warning("could not read partial answer")
             source = ""
+        # Judge "partial" by the text that is actually rendered: history
+        # passes the stored content via `partial`, and a freshly mounted
+        # (empty) source would otherwise hide the suffix.
+        rendered = partial if partial is not None else source
         try:
-            await answer.finish_answer(
-                source if partial is None else partial, interrupted=True
-            )
+            await answer.finish_answer(rendered, interrupted=True)
         except Exception:
             logger.opt(exception=True).warning("could not finish errored answer")
         text = "Turn cancelled" if cancelled else f"Turn failed · {error}"
-        if source:
+        if rendered:
             text += " · Partial answer kept"
         try:
             children: list[Widget] = [
@@ -891,14 +905,17 @@ class AriaTUI(App[None]):
         else:
             button.tooltip = "Type a prompt to send"
 
-    def _update_enhance_button(self) -> None:
+    def _update_enhance_button(self, *, disabled: bool | None = None) -> None:
         """Disable the enhancer until there is a draft to rewrite."""
         try:
             button = self._notebook.query_one("#enhance", Button)
             prompt = self._notebook.query_one("#prompt", PromptArea)
         except NoMatches:
             return
-        button.disabled = self._enhance_running or not prompt.text.strip()
+        if disabled is not None:
+            button.disabled = disabled
+        else:
+            button.disabled = self._enhance_running or not prompt.text.strip()
 
     def _update_mode_chips(self) -> None:
         """Keep armed knowledge/enhance modes visible until the next turn."""
@@ -1099,14 +1116,23 @@ class AriaTUI(App[None]):
             self._confirm_delete(thread_id)
             return
         self._confirm_delete()
-        await self.engine.delete(thread_id)
-        if thread_id == self.conversation.id:
-            conversation = await asyncio.to_thread(
-                self.store.create_conversation, self.user.id
+        try:
+            await self.engine.delete(thread_id)
+            if thread_id == self.conversation.id:
+                conversation = await asyncio.to_thread(
+                    self.store.create_conversation, self.user.id
+                )
+                await self._show_thread(conversation)
+            else:
+                await self._refresh_threads()
+        except Exception:
+            # Deleting/creating must not exit the app on a store error;
+            # the status line keeps the user informed.
+            logger.bind(thread_id=thread_id).opt(exception=True).error(
+                "thread delete failed"
             )
-            await self._show_thread(conversation)
-        else:
-            await self._refresh_threads()
+            self._set_status("Could not delete this thread", error=True)
+            return
         self._set_status(f"deleted '{title}'")
 
     def _show_new_reply_cue(self) -> None:
@@ -1227,11 +1253,18 @@ class AriaTUI(App[None]):
             logger.opt(exception=True).warning("endpoint probe failed")
 
     def _mark_endpoint_usable(self) -> None:
-        """A completed turn proves the endpoint works; drop a stale failure."""
+        """A completed turn proves the endpoint works; drop a stale failure.
+
+        The epoch bumps unconditionally: an in-flight probe started
+        before this turn must not overwrite the just-proven status when
+        it lands, even when no status row exists yet to rewrite.
+        """
+        self._endpoint_epoch += 1
         status = self._endpoint_status
         if status is None or status.usable or not status.url:
+            # Nothing to rewrite on the panel, but probes older than
+            # this turn are still obsolete.
             return
-        self._endpoint_epoch += 1
         self._endpoint_status = EndpointStatus(
             url=status.url,
             reachable=True,
@@ -1284,7 +1317,16 @@ class AriaTUI(App[None]):
         if self._turn_active:
             self._set_status("Wait for the current turn before switching threads.")
             return
-        conversation = await asyncio.to_thread(self.store.get_conversation, thread_id)
+        try:
+            conversation = await asyncio.to_thread(
+                self.store.get_conversation, thread_id
+            )
+        except Exception:
+            logger.bind(thread_id=thread_id).opt(exception=True).warning(
+                "thread switch failed"
+            )
+            self._set_status("Could not open this thread", error=True)
+            return
         if conversation is None:
             self._set_status(f"thread not found: {thread_id}")
             return
@@ -1574,9 +1616,9 @@ class AriaTUI(App[None]):
             await answer.start_step(event.tool_id, label)
         elif isinstance(event, ToolCallFinished):
             await answer.flush()
-            await answer.finish_step(
-                event.tool_id, event.tool_id or "Tool", error=event.is_error
-            )
+            # Fallback label is the human-facing "Tool": a raw provider
+            # tool id (e.g. "call_abc123") says nothing to the user.
+            await answer.finish_step(event.tool_id, "Tool", error=event.is_error)
             self._set_status("Working · Ctrl+C to cancel")
         elif isinstance(event, ArtifactCreated):
             answer.artifacts.append(event.artifact)
@@ -1590,7 +1632,9 @@ class AriaTUI(App[None]):
             if event.thread_id == self.conversation.id:
                 self.conversation = replace(self.conversation, title=event.title)
                 self._update_title(event.title)
-            await self._refresh_threads()
+            # No sidebar refresh here: within a turn, TurnFinished always
+            # follows and refreshes once — refreshing twice rebuilds the
+            # whole thread list per turn.
         elif isinstance(event, TurnFinished):
             await answer.finish_answer(event.answer_text)
             self._active_answer = None
@@ -1603,14 +1647,22 @@ class AriaTUI(App[None]):
             self._set_status()
             self._mark_endpoint_usable()
             self.refresh_bindings()
+            # Buttons/status update before the (awaiting) thread refresh:
+            # while it runs, _turn_active must already read as false so
+            # Enter is accepted and Stop is gone.
+            self._update_send_button()
+            self._update_hints()
             await self._refresh_threads()
         elif isinstance(event, TurnFailed):
             self._active_answer = None
             if event.cancelled:
                 # A cancelled turn's notice is not retryable; keep `r` honest.
                 self._last_failed = None
+            # A user-initiated cancel is not an error state: no -error
+            # status class, no persistent error dot.
             self._set_status(
-                "Turn cancelled" if event.cancelled else "Turn failed", error=True
+                "Turn cancelled" if event.cancelled else "Turn failed",
+                error=not event.cancelled,
             )
             await self._show_turn_error(
                 answer,
@@ -1706,15 +1758,24 @@ class AriaTUI(App[None]):
         if self._turn_active:
             self._set_status("Cancel the current turn before starting a new thread.")
             return
-        conversation = await asyncio.to_thread(
-            self.store.create_conversation, self.user.id
-        )
+        try:
+            conversation = await asyncio.to_thread(
+                self.store.create_conversation, self.user.id
+            )
+        except Exception:
+            logger.opt(exception=True).warning("new thread creation failed")
+            self._set_status("Could not start a new thread", error=True)
+            return
         await self._show_thread(conversation)
 
     def _focus_threads(self) -> None:
         sidebar = self._notebook.query_one("#sidebar", Vertical)
         sidebar.remove_class("-hidden")
-        sidebar.add_class("-open")
+        # -open is a compact-drawer modifier: adding it on a wide layout
+        # leaves a stale class that re-opens the drawer on the next
+        # resize to compact.
+        if self.screen.has_class("-compact"):
+            sidebar.add_class("-open")
         self._notebook.query_one("#threads", ListView).focus()
 
     @on(Button.Pressed, "#close-threads")
@@ -1774,7 +1835,12 @@ class AriaTUI(App[None]):
         self.action_toggle_enhance()
 
     async def action_enhance_prompt(self) -> None:
-        """Rewrite the current draft in place with the prompt enhancer."""
+        """Rewrite the current draft in place with the prompt enhancer.
+
+        The enhancer call (up to 30s model round-trip) runs in a worker:
+        awaiting it inline inside a priority binding would freeze the
+        whole UI pump for its duration.
+        """
         if self.screen is not self._notebook or self._enhance_running:
             return
         prompt = self._notebook.query_one("#prompt", PromptArea)
@@ -1783,9 +1849,16 @@ class AriaTUI(App[None]):
             self._set_status("Type a prompt before enhancing.")
             return
         self._enhance_running = True
-        button = self._notebook.query_one("#enhance", Button)
-        button.disabled = True
+        self._update_enhance_button(disabled=True)
         self._set_status("Enhancing prompt…")
+        self.run_worker(
+            self._enhance(prompt, text, self.conversation.id),
+            group="enhance",
+            exclusive=True,
+        )
+
+    async def _enhance(self, prompt: PromptArea, text: str, thread_id: str) -> None:
+        """Worker body: enhance *text* and apply it while it is still current."""
         try:
             enhanced, meta = await enhance_prompt(text, "enhance")
         except asyncio.CancelledError:
@@ -1796,7 +1869,13 @@ class AriaTUI(App[None]):
             return
         finally:
             self._enhance_running = False
-            button.disabled = False
+            self._update_enhance_button()
+        # Apply only when neither the draft nor the thread changed while
+        # the enhancer ran; otherwise queued keystrokes would replay into
+        # stale text.
+        if self.conversation.id != thread_id or prompt.text.strip() != text:
+            self._set_status("Prompt changed while enhancing; original kept.")
+            return
         if meta.get("prompt_enhanced") and enhanced.strip() != text:
             prompt.load_text(enhanced)
             prompt.cursor_position = len(enhanced)
@@ -1833,11 +1912,13 @@ class AriaTUI(App[None]):
             updated = await asyncio.to_thread(
                 self.store.get_conversation, conversation_id
             )
-            if updated is not None:
+            if updated is not None and self.conversation.id == conversation_id:
+                # Only retarget the UI when the user has not switched to
+                # another thread while the DB round-trips were in flight.
                 self.conversation = updated
-            self._update_title(title)
+                self._update_title(title)
+                self._set_status(f"Renamed thread to '{title}'")
             await self._refresh_threads()
-            self._set_status(f"Renamed thread to '{title}'")
         except Exception:
             logger.bind(thread_id=conversation_id).opt(exception=True).error(
                 "thread rename failed"

@@ -57,7 +57,7 @@ def _resize_image_for_vision(
     except Exception:
         # Undecodable image: keep the original bytes so the model or a file
         # tool can still look at it; the vision path simply degrades.
-        logger.debug("Could not decode attachment as an image", exc_info=True)
+        logger.opt(exception=True).debug("Could not decode attachment as an image")
         return image_bytes
 
     # Pillow drops ``format`` on resized copies, so capture it up front to

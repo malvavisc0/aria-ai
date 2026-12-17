@@ -1,145 +1,98 @@
-"""Lazy target factories for the ax dispatcher."""
-
-
-def _web_search():
-    from aria.tools.search.webserp import web_search
-
-    return web_search
-
-
-def _academic_search():
-    from aria.tools.search.academic import academic_search
-
-    return academic_search
-
-
-def _download():
-    from aria.tools.search.download import download
-
-    return download
-
-
-def _visit_url():
-    from aria.tools.browser.functions import visit_url
-
-    return visit_url
-
-
-def _browser_click():
-    from aria.tools.browser.functions import browser_click
-
-    return browser_click
-
-
-def _browser_screenshot():
-    from aria.tools.browser.functions import browser_screenshot
-
-    return browser_screenshot
-
-
-def _research_run():
-    from aria.tools.research.functions import research_run
-
-    return research_run
-
-
-def _research_schedule_add():
-    from aria.tools.research.functions import research_schedule_add
-
-    return research_schedule_add
-
-
-def _research_schedule_list():
-    from aria.tools.research.functions import research_schedule_list
-
-    return research_schedule_list
-
-
-def _research_schedule_remove():
-    from aria.tools.research.functions import research_schedule_remove
-
-    return research_schedule_remove
-
-
-def _research_schedule_pause():
-    from aria.tools.research.functions import research_schedule_pause
-
-    return research_schedule_pause
-
-
-def _research_schedule_resume():
-    from aria.tools.research.functions import research_schedule_resume
-
-    return research_schedule_resume
-
-
-def _youtube():
-    from aria.tools.search.youtube import get_youtube_video_transcription
-
-    return get_youtube_video_transcription
-
-
-def _browser_close():
-    from aria.tools.browser.functions import browser_close
-
-    return browser_close
-
-
-def _memory():
-    from aria.tools.memory.functions import memory
-
-    return memory
-
-
-def _knowledge_status():
-    from aria.tools.knowledge.functions import knowledge_status
-
-    return knowledge_status
-
-
-def _knowledge_search():
-    from aria.tools.knowledge.functions import knowledge_search
-
-    return knowledge_search
-
-
-def _knowledge_reindex():
-    from aria.tools.knowledge.functions import knowledge_reindex
-
-    return knowledge_reindex
-
-
-def _http_request():
-    from aria.tools.http.functions import http_request
-
-    return http_request
-
-
-def _python():
-    from aria.tools.development.python import python
-
-    return python
-
-
-def _process():
-    from aria.tools.process.functions import process
-
-    return process
-
-
-def _documents_convert():
-    from aria.tools.documents.functions import convert
-
-    return convert
-
-
-def _documents_extract():
-    from aria.tools.documents.functions import extract
-
-    return extract
-
-
-def _documents_status():
-    from aria.tools.documents.functions import status
-
-    return status
+"""Lazy target table for the ax dispatcher.
+
+Each entry names a ``(module, attribute)`` pair so the dispatcher can
+build its routing table at import time without loading any tool
+implementation; a target is imported only when its command is actually
+dispatched.
+"""
+
+from collections.abc import Callable
+from importlib import import_module
+from typing import Any
+
+# family → command → (module, attribute, inject_action)
+# inject_action means the command name is passed as action= parameter.
+_TARGETS: dict[str, dict[str, tuple[str, str, bool]]] = {
+    "web": {
+        "search": ("aria.tools.search.webserp", "web_search", False),
+        "academic": ("aria.tools.search.academic", "academic_search", False),
+        "fetch": ("aria.tools.search.download", "download", False),
+        "youtube": (
+            "aria.tools.search.youtube",
+            "get_youtube_video_transcription",
+            False,
+        ),
+    },
+    "browser": {
+        "visit": ("aria.tools.browser.functions", "visit_url", False),
+        "click": ("aria.tools.browser.functions", "browser_click", False),
+        "screenshot": ("aria.tools.browser.functions", "browser_screenshot", False),
+        "close": ("aria.tools.browser.functions", "browser_close", False),
+    },
+    "memory": {
+        "store": ("aria.tools.memory.functions", "memory", True),
+        "recall": ("aria.tools.memory.functions", "memory", True),
+        "search": ("aria.tools.memory.functions", "memory", True),
+        "list": ("aria.tools.memory.functions", "memory", True),
+        "update": ("aria.tools.memory.functions", "memory", True),
+        "delete": ("aria.tools.memory.functions", "memory", True),
+    },
+    "knowledge": {
+        "status": ("aria.tools.knowledge.functions", "knowledge_status", False),
+        "search": ("aria.tools.knowledge.functions", "knowledge_search", False),
+        "reindex": ("aria.tools.knowledge.functions", "knowledge_reindex", False),
+    },
+    "research": {
+        "run": ("aria.tools.research.functions", "research_run", False),
+        "schedule_add": (
+            "aria.tools.research.functions",
+            "research_schedule_add",
+            False,
+        ),
+        "schedule_list": (
+            "aria.tools.research.functions",
+            "research_schedule_list",
+            False,
+        ),
+        "schedule_remove": (
+            "aria.tools.research.functions",
+            "research_schedule_remove",
+            False,
+        ),
+        "schedule_pause": (
+            "aria.tools.research.functions",
+            "research_schedule_pause",
+            False,
+        ),
+        "schedule_resume": (
+            "aria.tools.research.functions",
+            "research_schedule_resume",
+            False,
+        ),
+    },
+    "http": {
+        "request": ("aria.tools.http.functions", "http_request", False),
+    },
+    "python": {
+        "run": ("aria.tools.development.python", "python", False),
+    },
+    "processes": {
+        "start": ("aria.tools.process.functions", "process", True),
+        "stop": ("aria.tools.process.functions", "process", True),
+        "status": ("aria.tools.process.functions", "process", True),
+        "logs": ("aria.tools.process.functions", "process", True),
+        "list": ("aria.tools.process.functions", "process", True),
+        "restart": ("aria.tools.process.functions", "process", True),
+        "signal": ("aria.tools.process.functions", "process", True),
+    },
+    "documents": {
+        "convert": ("aria.tools.documents.functions", "convert", True),
+        "extract": ("aria.tools.documents.functions", "extract", True),
+        "status": ("aria.tools.documents.functions", "status", True),
+    },
+}
+
+
+def load_target(module: str, attribute: str) -> Callable[..., Any]:
+    """Import and return one lazily-resolved tool implementation."""
+    return getattr(import_module(module), attribute)

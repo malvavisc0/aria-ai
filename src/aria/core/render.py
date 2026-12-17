@@ -222,7 +222,7 @@ def _save_citation(
         local_path = str(path)
     except OSError:
         # Best-effort artifact: the answer text keeps the markdown link.
-        logger.debug(f"Failed to write citation body for {url}", exc_info=True)
+        logger.opt(exception=True).debug(f"Failed to write citation body for {url}")
         local_path = None
         size = None
     # The persisted URL must identify the link in the answer, even after a redirect.

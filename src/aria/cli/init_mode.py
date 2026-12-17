@@ -24,6 +24,16 @@ from aria.bootstrap import (
 console = Console()
 
 
+def _stdin_is_tty() -> bool:
+    """True when stdin is an interactive terminal.
+
+    Split out so tests (which run under Typer's CliRunner, whose piped
+    stdin object is swapped in after any attribute patch) can stub the
+    decision directly.
+    """
+    return sys.stdin.isatty()
+
+
 def _prompt_mode_interactive(hw: HardwareProfile) -> tuple[str, FeatureChoices]:
     """Interactive mode choice (default: local when GPU present).
 
@@ -60,11 +70,17 @@ def _prompt_remote_endpoint_interactive() -> FeatureChoices:
     server start. The values travel on the returned
     :class:`FeatureChoices` so the step-4 writer persists them.
     """
-    from aria.server.lifecycle import _remote_endpoint_reachable
+    from aria.server.lifecycle import (
+        remote_endpoint_reachable as _remote_endpoint_reachable,
+    )
 
     url = typer.prompt("Remote endpoint URL (e.g. https://api.openai.com/v1)")
     api_key = typer.prompt("API key", hide_input=True)
     model = typer.prompt("Model name")
+    # Normalize before probing and persisting: a trailing slash would
+    # produce "//models" (a probe against the wrong path) and trailing
+    # whitespace breaks the request outright.
+    url = url.strip().rstrip("/")
     result = _remote_endpoint_reachable(url=f"{url}/models", api_key=api_key)
     if not result.ok:
         raise typer.BadParameter(
@@ -126,15 +142,6 @@ def _validate_mode(mode: str | None, hw: HardwareProfile) -> None:
         )
 
 
-def _abort_no_gpu_no_mode(hw: HardwareProfile) -> None:
-    """Refuse a non-interactive, no-GPU, no-mode run (Decision 1)."""
-    if not hw.has_nvidia_gpu:
-        raise typer.BadParameter(
-            "No NVIDIA GPU and no --mode given (non-interactive context). "
-            "Run with --mode remote, or set ARIA_VLLM_REMOTE=true.",
-        )
-
-
 def _resolve_dry_run_mode(hw: HardwareProfile) -> tuple[str, FeatureChoices]:
     """Dry-run without ``--mode``: derive like the non-interactive path.
 
@@ -164,19 +171,22 @@ def _resolve_chat_mode(
 ) -> tuple[str, FeatureChoices]:
     """Resolve the chat mode and its endpoint choices.
 
-    Returns ``(mode, choices)``; the interactive remote prompt carries the
-    prompted endpoint fields on *choices*, every other path an empty one.
+    Precedence: explicit ``--mode`` always wins (validated by
+    :func:`_validate_mode`), then dry-run derivation, then the
+    non-interactive env derivation, then interactive prompts. A non-TTY
+    stdin never prompts: it derives like the non-interactive path instead
+    of blocking on a pipe.
     """
     _validate_mode(mode, hw)
 
-    if non_interactive:
-        return _resolve_mode_non_interactive(hw)
     if mode is not None:
         return mode, FeatureChoices()
-    if not sys.stdin.isatty() and not dry_run:
-        _abort_no_gpu_no_mode(hw)
     if dry_run:
         return _resolve_dry_run_mode(hw)
+    if non_interactive:
+        return _resolve_mode_non_interactive(hw)
+    if not _stdin_is_tty():
+        return _resolve_mode_non_interactive(hw)
     return _prompt_mode_interactive(hw)
 
 
@@ -216,7 +226,6 @@ def _remote_endpoint_fields(
 
 def _build_choices(
     resolved_mode: str,
-    hw: HardwareProfile,
     non_interactive: bool,
     remote_url: str | None,
     api_key: str | None,

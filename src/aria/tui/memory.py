@@ -140,9 +140,10 @@ class MemoryScreen(ModalScreen[None]):
         else:
             self.query_one("#knowledge-path", Input).focus()
         self._pending_delete = None
-        self._set_status(
-            "No entries match." if query and not entries else "", error=bool(query)
-        )
+        # Only a fruitless search is an error state; a successful search
+        # (or any listing) is a normal, non-error status.
+        no_match = bool(query) and not entries
+        self._set_status("No entries match." if no_match else "", error=no_match)
 
     def _selected(self) -> dict[str, Any] | None:
         option_list = self.query_one("#knowledge-list", OptionList)

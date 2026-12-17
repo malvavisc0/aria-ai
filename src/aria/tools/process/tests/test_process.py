@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Any
 
 import pytest
 
@@ -324,23 +325,47 @@ class TestProcessNewFeatures:
         logs_data = json.loads(logs)
         assert "hello_aria" in logs_data["data"]["stdout"]
 
-    def test_start_with_shell_mode(self):
-        """Test starting process with shell=True for pipes."""
+    def test_start_shell_syntax_requires_argv_list(self):
+        """Shell syntax in command is not interpreted; args carry the payload."""
         result = process(
-            "Shell mode test",
+            "Shell escape test",
             action="start",
             name="shell_test",
-            command="echo hello | tr a-z A-Z",
-            use_shell=True,
+            command="bash",
+            args=["-c", "echo hello | tr a-z A-Z"],
         )
         data = json.loads(result)
         assert data["data"]["action"] == "start"
-        assert data["data"]["use_shell"] is True
 
         time.sleep(0.5)
         logs = process("Get logs", action="logs", name="shell_test")
         logs_data = json.loads(logs)
         assert "HELLO" in logs_data["data"]["stdout"]
+
+    def test_start_rejects_invalid_name(self):
+        """A name with path separators cannot escape the log directory."""
+        result = process(
+            "Traversal test",
+            action="start",
+            name="../escape",
+            command="echo",
+            args=["hi"],
+        )
+        data = json.loads(result)
+        assert data["data"]["error"]["code"] == "invalid_name"
+
+    def test_start_rejects_non_positive_timeout(self):
+        """A zero or negative timeout must not silently disable the deadline."""
+        result = process(
+            "Timeout test",
+            action="start",
+            name="bad_timeout",
+            command="echo",
+            args=["hi"],
+            timeout=-5,
+        )
+        data = json.loads(result)
+        assert data["data"]["error"]["code"] == "invalid_timeout"
 
     def test_restart_process(self):
         """Test restarting a process."""
@@ -573,33 +598,26 @@ class TestFinishedProcessPruning:
         assert not jobs[0].running
 
 
-class TestRestartShellOverride:
-    """restart keeps the stored shell mode unless use_shell is explicit."""
+class TestRestartStoredConfig:
+    """restart keeps the stored command/args/working_dir/env/timeout."""
 
-    def _stored(self, use_shell: bool) -> dict:
-        # "true" is valid both as a shell line and as an executable, so
-        # restart succeeds whichever mode wins.
+    def _stored(self) -> dict[str, Any]:
         return {
             "pid": 999999999,  # Never a live pid; restart does not need it.
             "command": "true",
             "raw_command": "true",
             "raw_args": None,
             "working_dir": tempfile.gettempdir(),
-            "use_shell": use_shell,
             "env": None,
         }
 
-    def test_restart_defaults_to_stored_shell_mode(self):
-        _save_processes({"job": self._stored(True)})
+    def test_restart_reuses_stored_config(self):
+        _save_processes({"job": self._stored()})
         result = process("test", action="restart", name="job")
         assert json.loads(result)["status"] == "success"
-        assert _load_processes()["job"]["use_shell"] is True
-
-    def test_restart_explicit_false_overrides_stored_shell_mode(self):
-        _save_processes({"job": self._stored(True)})
-        result = process("test", action="restart", name="job", use_shell=False)
-        assert json.loads(result)["status"] == "success"
-        assert _load_processes()["job"]["use_shell"] is False
+        entry = _load_processes()["job"]
+        assert entry["command"] == "true"
+        assert "use_shell" not in entry
 
 
 class TestTimeoutTimerOwnership:

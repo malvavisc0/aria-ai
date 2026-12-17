@@ -26,6 +26,11 @@ class HardwareProfile:
         cuda_version: CUDA driver version string (e.g. ``"12.8"``), or
             ``""`` when none.
         vram_mb: Total VRAM across all NVIDIA GPUs in MiB, 0 when none.
+        per_gpu_vram_mb: Per-GPU VRAM in MiB (the most-constrained GPU),
+            0 when none. Tier selection and size warnings must use this:
+            the launch budget applies per GPU, and with the default
+            ``tensor_parallel_size=1`` a 2×8 GiB box is an 8 GiB box, not
+            a 16 GiB one.
         platform: Compute platform label: ``"nvidia"`` | ``"metal"`` |
             ``"cpu"`` (mirrors
             ``aria.preflight.checks_hardware._detect_compute_platform``).
@@ -35,6 +40,7 @@ class HardwareProfile:
     has_rocm: bool
     cuda_version: str
     vram_mb: int
+    per_gpu_vram_mb: int
     platform: str
 
 
@@ -65,11 +71,17 @@ def detect_hardware() -> HardwareProfile:
     """
     cuda_version = ""
     vram_mb = 0
+    per_gpu_vram_mb = 0
     has_nvidia = False
     try:
-        from aria.helpers.nvidia import get_cuda_version, get_total_vram_mb
+        from aria.helpers.nvidia import (
+            get_cuda_version,
+            get_per_gpu_vram_mb,
+            get_total_vram_mb,
+        )
 
         vram_mb = get_total_vram_mb()
+        per_gpu_vram_mb = get_per_gpu_vram_mb()
         has_nvidia = vram_mb > 0
         if has_nvidia:
             cuda_version = get_cuda_version()
@@ -83,5 +95,6 @@ def detect_hardware() -> HardwareProfile:
         has_rocm=_detect_rocm(),
         cuda_version=cuda_version,
         vram_mb=vram_mb,
+        per_gpu_vram_mb=per_gpu_vram_mb,
         platform=_detect_platform(has_nvidia),
     )

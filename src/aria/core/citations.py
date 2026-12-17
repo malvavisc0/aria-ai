@@ -61,16 +61,26 @@ async def _fetch_one(
     client: httpx.AsyncClient, name: str, url: str
 ) -> CitationContent | None:
     try:
-        fetched = await asyncio.wait_for(_fetch(client, url), timeout=_DEADLINE)
-        if fetched is None:
-            logger.debug(f"Citation fetch failed for {url}")
-            return None
-        final_url, body, content_type = fetched
-        content = await _to_content(name, final_url, body, content_type)
-        return replace(content, source_url=url) if content is not None else None
+        # The deadline covers fetch AND content conversion: parsing a
+        # pathological body must not blow the per-citation budget either.
+        return await asyncio.wait_for(
+            _fetch_and_convert(client, name, url), timeout=_DEADLINE
+        )
     except Exception as exc:
         logger.debug(f"Citation skipped for {url}: {exc}")
         return None
+
+
+async def _fetch_and_convert(
+    client: httpx.AsyncClient, name: str, url: str
+) -> CitationContent | None:
+    fetched = await _fetch(client, url)
+    if fetched is None:
+        logger.debug(f"Citation fetch failed for {url}")
+        return None
+    final_url, body, content_type = fetched
+    content = await _to_content(name, final_url, body, content_type)
+    return replace(content, source_url=url) if content is not None else None
 
 
 async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[str, bytes, str] | None:
@@ -134,11 +144,13 @@ async def _to_content(
             name=title or name, url=url, content_type="text/markdown", text=text
         )
     if ct.startswith("text/"):
+        # Decoding up to the 5 MB body cap is CPU work: keep it off the loop.
+        text = await asyncio.to_thread(_decode, body, content_type)
         return CitationContent(
             name=name,
             url=url,
             content_type="text/plain",
-            text=_decode(body, content_type),
+            text=text,
         )
     return None
 

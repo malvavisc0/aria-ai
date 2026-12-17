@@ -17,6 +17,7 @@ import platform
 import subprocess
 
 import typer
+from loguru import logger
 from rich.console import Console
 from rich.table import Table
 
@@ -342,7 +343,9 @@ def hardware_cmd():
             ]
     except Exception:
         # GPU detection must never fail the whole report; an empty list
-        # is the accurate answer when probing fails.
+        # is the accurate answer when probing fails — but the failure
+        # must still be diagnosable in --json output triage.
+        logger.opt(exception=True).debug("GPU detection failed for system report")
         info["gpus"] = []
 
     typer.echo(json.dumps(info, indent=2))
