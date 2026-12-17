@@ -142,35 +142,16 @@ def _worker_shim() -> Path:
     return Bin.path / "docling"
 
 
-# The 258M VLM plus the CUDA context needs roughly 2-3 GB free; below this
-# threshold a cuda launch is a guaranteed CUDA OOM (typically because vLLM
-# is already holding the card).
-_DOCLING_MIN_FREE_VRAM_MB = 2500
-
-
 def _docling_device() -> str:
-    """Resolve the docling device (auto → cuda|cpu).
+    """Resolve the docling device (auto → cuda|cpu), VRAM-aware.
 
-    ``auto`` picks cuda when a GPU exists, but falls back to cpu when the
-    GPU has too little free memory left (e.g. vLLM is serving the chat
-    model on the same card) instead of crashing with a CUDA OOM.
+    Delegates to :func:`aria.scripts.docling.resolve_device` so the
+    documents tool and the knowledge hub share one rule: with too little
+    free VRAM (vLLM holds the card) use cpu instead of a CUDA OOM.
     """
-    device = Pdf.vlm_device
-    if device == "auto":
-        from aria.scripts.docling import detect_device
+    from aria.scripts.docling import resolve_device
 
-        device = detect_device()
-    if device == "cuda":
-        from aria.helpers.nvidia import get_free_vram_per_gpu
-
-        free = get_free_vram_per_gpu()
-        if free and max(free) < _DOCLING_MIN_FREE_VRAM_MB:
-            logger.info(
-                f"Docling: only {max(free)} MiB VRAM free "
-                f"(< {_DOCLING_MIN_FREE_VRAM_MB}); using cpu"
-            )
-            return "cpu"
-    return device
+    return resolve_device()
 
 
 def _warn_if_model_uncached() -> None:

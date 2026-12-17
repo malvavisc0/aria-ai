@@ -11,8 +11,10 @@ import subprocess
 from functools import lru_cache
 from pathlib import Path
 
+from loguru import logger
+
 from aria.config.folders import Bin
-from aria.config.pdf import DoclingVenv
+from aria.config.pdf import DoclingVenv, Pdf
 from aria.helpers.nvidia import get_cuda_version, pypi_torch_supports_cuda
 from aria.scripts.vllm import _create_venv  # reuse the venv builder
 
@@ -42,6 +44,36 @@ def detect_device() -> str:
     if get_cuda_version():
         return "cuda"
     return "cpu"
+
+
+# The 258M VLM plus the CUDA context needs roughly 2-3 GB free; below this
+# threshold a cuda launch is a guaranteed CUDA OOM (typically because vLLM
+# is already holding the card).
+DOCLING_MIN_FREE_VRAM_MB = 2500
+
+
+def resolve_device() -> str:
+    """Resolve the docling device for a conversion (config-aware).
+
+    ``ARIA_DOCLING_DEVICE=auto`` picks cuda when a GPU exists, but falls
+    back to cpu when the GPU has too little free memory left (e.g. vLLM is
+    serving the chat model on the same card) instead of crashing with a
+    CUDA OOM. Used by both the documents tool and the knowledge hub.
+    """
+    from aria.helpers.nvidia import get_free_vram_per_gpu
+
+    device = Pdf.vlm_device
+    if device == "auto":
+        device = detect_device()
+    if device == "cuda":
+        free = get_free_vram_per_gpu()
+        if free and max(free) < DOCLING_MIN_FREE_VRAM_MB:
+            logger.info(
+                f"Docling: only {max(free)} MiB VRAM free "
+                f"(< {DOCLING_MIN_FREE_VRAM_MB}); using cpu"
+            )
+            return "cpu"
+    return device
 
 
 def _find_worker_dist_info() -> Path | None:

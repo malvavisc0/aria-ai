@@ -416,11 +416,9 @@ class KnowledgeHubIndexer:
         out = Path(tmp_name)
         try:
             os.close(fd)
-            device = Pdf.vlm_device
-            if device == "auto":
-                from aria.scripts.docling import detect_device
+            from aria.scripts.docling import resolve_device
 
-                device = detect_device()
+            device = resolve_device()
             res = await asyncio.to_thread(
                 vlm_convert,
                 fp,
