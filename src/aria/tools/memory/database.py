@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 
 from loguru import logger
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from aria.tools.database import get_tools_database
 
@@ -175,9 +175,17 @@ class MemoryDatabase:
         query: str,
         max_results: int = 10,
     ) -> list[dict]:
-        """Search memory entries by key or value substring."""
+        """Search memory entries by key or value substring.
+
+        The query is matched literally: ``%`` and ``_`` in user input are
+        escaped so ``%`` does not match every entry.
+        """
+        cleaned = query.strip()
+        if not cleaned:
+            return []
+        escaped = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         with self.get_session() as session:
-            pattern = f"%{query}%"
+            pattern = f"%{escaped.lower()}%"
             stmt = (
                 select(MemoryEntryModel)
                 .where(
@@ -185,8 +193,8 @@ class MemoryDatabase:
                     MemoryEntryModel.is_active.is_(True),
                 )
                 .where(
-                    MemoryEntryModel.key.ilike(pattern)
-                    | MemoryEntryModel.value.ilike(pattern)
+                    func.lower(MemoryEntryModel.key).like(pattern, escape="\\")
+                    | func.lower(MemoryEntryModel.value).like(pattern, escape="\\")
                 )
                 .order_by(MemoryEntryModel.updated_at.desc())
                 .limit(max_results)

@@ -183,7 +183,7 @@ def _action_search(
             how_to_fix="Provide the 'query' parameter.",
         )
 
-    results = db.search(agent_id, query, max_results)
+    results = db.search(agent_id, query, max(1, min(int(max_results), 100)))
     preview, results_file, shortened = persist_items(
         _TOOL, "search", results, wide_preview=True
     )
@@ -215,7 +215,9 @@ def _action_list(
 
     When multiple tags are provided, returns entries matching ALL tags.
     """
-    entries = db.list_entries(agent_id, tags=tags, max_results=max_results)
+    entries = db.list_entries(
+        agent_id, tags=tags, max_results=max(1, min(int(max_results), 100))
+    )
     preview, results_file, shortened = persist_items(_TOOL, "list", entries)
 
     data: dict[str, object] = {

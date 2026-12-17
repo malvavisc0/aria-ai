@@ -219,3 +219,18 @@ def test_search_terms_matches_key_or_value(test_db):
     results = test_db.search_terms("aria", ["APA", "citations"], 5)
     assert len(results) == 1
     assert results[0]["key"] == "citation_style"
+
+
+def test_search_treats_like_wildcards_literally(test_db):
+    """A `%` or `_` in the query must match only that character."""
+    memory("Store blue", action="store", key="color", value="blue")
+    memory("Store percent", action="store", key="rate", value="100% legit")
+
+    wildcard = json.loads(memory("Search wildcard", action="search", query="%"))
+    assert [e["key"] for e in wildcard["data"]["results"]] == ["rate"]
+
+    underscore = json.loads(memory("Search underscore", action="search", query="_"))
+    assert underscore["data"]["results_count"] == 0
+
+    blank = json.loads(memory("Search blank", action="search", query="   "))
+    assert blank["data"]["results_count"] == 0
