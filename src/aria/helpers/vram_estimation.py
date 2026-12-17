@@ -1,6 +1,7 @@
 """VRAM and context-size estimation for vLLM model serving."""
 
 import json
+import math
 from pathlib import Path
 
 from loguru import logger
@@ -400,16 +401,20 @@ def _clamp_to_free_vram(
 
     cuda_margin_mb = 256
     # Convert to vLLM's side: it budgets against the usable total, and its
-    # startup free VRAM runs ~133 MiB under the nvidia-smi figure (the
-    # 256 MiB margin covers the gap).
+    # startup free VRAM runs under the nvidia-smi figure (another CUDA
+    # process may take a few more MiB between sampling and launch; the
+    # 256 MiB margin covers that gap).
     vllm_free_mb = max(free_vram_mb - cuda_margin_mb, 0)
     safe_util = (vllm_free_mb) / vllm_usable_total_mb(total_vram_mb)
     if utilization <= safe_util:
         return utilization
 
     # The floor only raises the result when it is itself safe; below the
-    # safe bound the clamp wins, however small (never negative).
-    clamped = max(0.0, round(safe_util, 2))
+    # safe bound the clamp wins, however small (never negative). Round
+    # *down* to hundredths: round() could round 0.8879 up to 0.89 and vLLM
+    # checks ``util x usable_total <= free`` strictly, so the rounded value
+    # must never exceed the safe bound (vLLM 0.35 refused 0.89 by 2 MiB).
+    clamped = max(0.0, math.floor(safe_util * 100) / 100)
     if clamped < min_util:
         logger.warning(
             "Free VRAM ({free} MiB) is below the {min_util:.0%} floor; "

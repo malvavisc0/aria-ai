@@ -555,8 +555,20 @@ class TestClampToFreeVram:
         from aria.helpers.vram_estimation import _clamp_to_free_vram
 
         # free=15000 minus the 256 margin over vLLM's usable total
-        # (24576 − 385) → safe≈0.61; floor 0.50 < safe, so 0.90 → 0.61.
-        assert _clamp_to_free_vram(0.90, 24576, 15000, min_util=0.50) == 0.61
+        # (24576 − 385) → safe≈0.6097; rounded *down* to 0.60 so vLLM's
+        # strict `util × usable_total <= free` check cannot fail.
+        assert _clamp_to_free_vram(0.90, 24576, 15000, min_util=0.50) == 0.60
+
+    def test_rounding_never_exceeds_the_safe_bound(self):
+        from aria.helpers.vram_estimation import _clamp_to_free_vram
+
+        # Regression (v0.6.5): 14459 MiB free on a 16380 MiB card with
+        # vLLM's 15995 MiB usable total used to round 0.8879 up to 0.89;
+        # vLLM then refused to start (needed 14236 MiB, free 14234 MiB).
+        util = _clamp_to_free_vram(0.95, 16380, 14459, min_util=0.50)
+        assert util == 0.88
+        usable_total_mb = 16380 - 385
+        assert util * usable_total_mb <= 14459 - 256
 
     def test_tiny_free_vram_clamps_to_zero_not_negative(self):
         from aria.helpers.vram_estimation import _clamp_to_free_vram
