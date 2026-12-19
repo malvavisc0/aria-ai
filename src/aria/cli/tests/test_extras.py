@@ -1,7 +1,10 @@
 """Tests for the extras CLI module."""
 
+from pathlib import Path
+
 from aria.cli.extras import (
     _EXCLUDED_BINARIES,
+    _aria_managed_section,
     get_venv_extras,
     get_venv_extras_json,
 )
@@ -22,6 +25,20 @@ class TestGetVenvExtras:
         result = get_venv_extras()
         for excluded in ["`aria`", "`ax`"]:
             assert excluded not in result
+
+
+class TestAriaManagedSection:
+    """Tests for the Aria-managed binaries section."""
+
+    def test_lists_managed_binaries(self, tmp_path: Path) -> None:
+        """Should include the names of executables in ~/.aria/bin."""
+        binary = tmp_path / "whisper-server"
+        binary.write_text("#!/bin/sh\n")
+        binary.chmod(0o755)
+
+        section = "\n".join(_aria_managed_section(tmp_path))
+
+        assert "`whisper-server`" in section
 
 
 class TestGetVenvExtrasJson:

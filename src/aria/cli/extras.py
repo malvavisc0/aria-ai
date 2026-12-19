@@ -271,6 +271,8 @@ def _aria_managed_section(aria_bin_dir: Path | None) -> list[str]:
         f"The binaries are installed in `{aria_bin_dir}` are "
         "automatically on $PATH. They will be available on PATH for all shell commands",
         "",
+        "Available: " + ", ".join(f"`{name}`" for name in aria_bins),
+        "",
         f"Download and/or additional binaries to `{aria_bin_dir}`: download → `chmod +x` → verify. Shared across agents.",
         "",
     ]
