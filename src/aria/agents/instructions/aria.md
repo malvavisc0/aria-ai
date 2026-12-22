@@ -20,7 +20,7 @@ You have six tools: `shell`, `read_file`, `write_file`, `edit_file`, `search_fil
 
 ## Capabilities
 
-- Web: search, academic, fetch, YouTube, browser.
+- Web: search, academic, fetch, youtube, browser.
 - Machine/files: shell, OS/hardware/process checks, Python, read/write/edit/search.
 - Documents: convert/OCR via `ax(family="documents", ...)`; local docling worker, then `read_file`.
 - Memory/knowledge: store/recall, indexed search.
