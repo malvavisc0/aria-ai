@@ -31,7 +31,7 @@ _FAMILY_LINES: dict[str, str] = {
     "web": (
         "search {query, max_results?} | "
         "academic {query, sources?, max_results?} | "
-        "fetch {url} | youtube {url}"
+        "fetch {url} | youtube {url} (captions)"
     ),
     "browser": "visit {url} | click {selector} | screenshot | close",
     "documents": "convert {file_name} | extract {file_name} | status",
@@ -570,6 +570,45 @@ _TOP_LEVEL_TOOL_HINTS: dict[str, str] = {
     ),
 }
 
+# Models often mistake a command name for a family (e.g. youtube instead of
+# web.youtube). Route the unambiguous ones to their real target so a
+# recoverable naming slip does not send the agent down a fallback rabbit hole.
+_FAMILY_ALIASES: dict[str, tuple[str, str]] = {
+    "youtube": ("web", "youtube"),
+    "get_youtube_video_transcription": ("web", "youtube"),
+}
+
+
+def _resolve_alias(family: str, command: str) -> tuple[str, str, str | None]:
+    """Map a mistook family name to its real target.
+
+    Returns ``(family, command, note)``. ``note`` is set when the model
+    supplied a command the alias had to discard, so the response can
+    explain the reroute instead of silently dropping it.
+    """
+    if family in _DISPATCH or family not in _FAMILY_ALIASES:
+        return family, command, None
+    target_family, alias_command = _FAMILY_ALIASES[family]
+    if command == "help":
+        return target_family, command, None
+    if command in ("", alias_command):
+        return target_family, alias_command, None
+    if command in _DISPATCH.get(target_family, {}):
+        recovery = (
+            f"To run {target_family} {command} call "
+            f"ax(family='{target_family}', command='{command}')."
+        )
+    else:
+        recovery = (
+            f"ax(family='{target_family}', command='help') lists "
+            f"{target_family} commands."
+        )
+    note = (
+        f"family '{family}' is an alias for {target_family}.{alias_command}; "
+        f"command '{command}' was ignored. {recovery}"
+    )
+    return target_family, alias_command, note
+
 
 # Short verification reminders attached to research-tool results, where the
 # model actually needs them. Keeping them out of the system prompt saves
@@ -599,14 +638,16 @@ def _with_warnings_and_hints(
     *,
     family: str = "",
     command: str = "",
+    alias_note: str = "",
 ) -> str:
     """Tell the model what it got wrong without failing the call.
 
     Also attaches the family/command verification hint (if any) to a
-    successful envelope as a top-level ``hint`` field.
+    successful envelope as a top-level ``hint`` field. ``family``/``command``
+    must be the *resolved* names so hint lookup survives family aliases.
     """
     hint = _RESULT_HINTS.get((family, command))
-    if not reason_missing and not ignored and hint is None:
+    if not reason_missing and not ignored and not alias_note and hint is None:
         return response
     try:
         payload = json.loads(response)
@@ -615,6 +656,8 @@ def _with_warnings_and_hints(
     if not isinstance(payload, dict):
         return response
     warnings: list[str] = []
+    if alias_note:
+        warnings.append(alias_note)
     if reason_missing:
         warnings.append("'reason' is required on every ax call — pass it next time")
     if ignored:
@@ -645,6 +688,7 @@ async def _dispatch_ax(
     reason: str, family: str, command: str, args: dict[str, Any] | str | None
 ) -> tuple[str, list[str], list[str] | None]:
     reason, family, command = _normalize_inputs(reason, family, command)
+    family, command, _ = _resolve_alias(family, command)
     call_args, args_error = _coerce_call_args(args)
     if args_error is not None:
         return _ax_error(reason, "invalid_args", args_error), [], None
@@ -721,12 +765,16 @@ async def ax(
         )
 
     reason_missing = not (reason or "").strip()
-    response, ignored, accepted = await _dispatch_ax(reason, family, command, args)
+    family_r, command_r, alias_note = _resolve_alias(
+        (family or "").lower().strip(), (command or "").lower().strip()
+    )
+    response, ignored, accepted = await _dispatch_ax(reason, family_r, command_r, args)
     return _with_warnings_and_hints(
         response,
         reason_missing,
         ignored,
         accepted,
-        family=(family or "").lower().strip(),
-        command=(command or "").lower().strip(),
+        family=family_r,
+        command=command_r,
+        alias_note=alias_note or "",
     )

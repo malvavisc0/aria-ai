@@ -258,6 +258,12 @@ class TestReferenceParity:
         }
         assert listed == {"web", "memory"}
 
+    def test_description_labels_youtube_as_transcript_command(self):
+        from aria.tools.ax.dispatcher import build_ax_description
+
+        description = build_ax_description(("web",))
+        assert "youtube {url} (captions)" in description
+
 
 class TestDispatchFlags:
     """The inject_action flag must match each target's actual signature."""
@@ -299,6 +305,102 @@ class TestDispatch:
         )
         data = json.loads(result)
         assert data["data"]["error"]["code"] == "unknown_family"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("family", "command"),
+        [
+            ("youtube", "fetch"),
+            ("get_youtube_video_transcription", "run"),
+        ],
+    )
+    async def test_youtube_family_alias_routes_to_web_youtube(
+        self, family: str, command: str
+    ):
+        mock_response = '{"tool":"get_youtube_video_transcription","data":{}}'
+        url = "https://www.youtube.com/watch?v=0vUEBZSgQkg"
+        with patch(
+            "aria.tools.search.youtube.get_youtube_video_transcription",
+            return_value=mock_response,
+        ) as mock_fn:
+            result = await ax(
+                reason="fetch transcript",
+                family=family,
+                command=command,
+                args={"url": url},
+            )
+        mock_fn.assert_called_once_with(reason="fetch transcript", url=url)
+        payload = json.loads(result)
+        assert payload["tool"] == "get_youtube_video_transcription"
+        assert payload["data"] == {}
+        warning = payload["warning"]
+        assert f"family '{family}' is an alias for web.youtube" in warning
+        assert f"command '{command}' was ignored" in warning
+
+    @pytest.mark.asyncio
+    async def test_youtube_alias_with_matching_command_passes_response_through(self):
+        mock_response = '{"tool":"get_youtube_video_transcription","data":{}}'
+        url = "https://www.youtube.com/watch?v=0vUEBZSgQkg"
+        with patch(
+            "aria.tools.search.youtube.get_youtube_video_transcription",
+            return_value=mock_response,
+        ) as mock_fn:
+            result = await ax(
+                reason="fetch transcript",
+                family="youtube",
+                command="youtube",
+                args={"url": url},
+            )
+        mock_fn.assert_called_once_with(reason="fetch transcript", url=url)
+        assert result == mock_response
+
+    @pytest.mark.asyncio
+    async def test_youtube_alias_note_names_recovery_for_dropped_command(self):
+        mock_response = '{"tool":"get_youtube_video_transcription","data":{}}'
+        with patch(
+            "aria.tools.search.youtube.get_youtube_video_transcription",
+            return_value=mock_response,
+        ):
+            result = await ax(
+                reason="search youtube",
+                family="youtube",
+                command="search",
+                args={"query": "solid state batteries"},
+            )
+        payload = json.loads(result)
+        assert "ax(family='web', command='search')" in payload["warning"]
+
+    @pytest.mark.asyncio
+    async def test_youtube_alias_hints_use_resolved_names(self):
+        from aria.tools.ax import dispatcher
+
+        mock_response = (
+            '{"tool":"get_youtube_video_transcription","status":"success","data":{}}'
+        )
+        url = "https://www.youtube.com/watch?v=0vUEBZSgQkg"
+        with (
+            patch(
+                "aria.tools.search.youtube.get_youtube_video_transcription",
+                return_value=mock_response,
+            ),
+            patch.dict(dispatcher._RESULT_HINTS, {("web", "youtube"): "captions only"}),
+        ):
+            result = await ax(
+                reason="fetch transcript",
+                family="youtube",
+                command="youtube",
+                args={"url": url},
+            )
+        payload = json.loads(result)
+        assert payload["hint"] == "captions only"
+        assert "warning" not in payload
+
+    @pytest.mark.asyncio
+    async def test_youtube_help_alias_returns_web_commands(self):
+        result = await ax(reason="help", family="youtube", command="help")
+        data = json.loads(result)
+        assert data["data"]["family"] == "web"
+        assert "youtube" in data["data"]["commands"]
 
     @pytest.mark.asyncio
     async def test_unknown_command_returns_error(self):

@@ -701,7 +701,7 @@ Unified dispatcher that routes `family`/`command` pairs to native Python functio
 | `command` | `str` | Yes | Subcommand within the family. Use `"help"` to list available commands |
 | `args` | `Dict[str, Any]` | No | Keyword arguments for the target function (excluding `reason`) |
 
-> `reason` is always required and passed by the caller. For families with `inject_action` enabled (`memory`, `processes`, `documents`), `action` is set automatically from `command` -- do not pass it in `args`. Unknown args are not passed to the target; the response carries a `warning` naming the ignored args and the accepted ones, so the model can correct the next call. A wrong-argument `TypeError` becomes an `invalid_args` error with an `accepted_args` list.
+> `reason` is always required and passed by the caller. For families with `inject_action` enabled (`memory`, `processes`, `documents`), `action` is set automatically from `command` -- do not pass it in `args`. Unknown args are not passed to the target; the response carries a `warning` naming the ignored args and the accepted ones, so the model can correct the next call. A wrong-argument `TypeError` becomes an `invalid_args` error with an `accepted_args` list. Mistook family names are recovered too: `family="youtube"` (and the tool name `get_youtube_video_transcription`) route to `web youtube`, and when such an alias drops the model's `command`, the `warning` explains the reroute and names the recovery call.
 
 ### Command Matrix
 
