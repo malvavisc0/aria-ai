@@ -72,6 +72,7 @@ from aria.llm.health import (
     display_url,
 )
 from aria.tui.capabilities import CapabilitiesScreen
+from aria.tui.compat import install_detached_hit_guard
 from aria.tui.knowledge import KnowledgeScreen
 from aria.tui.memory import MemoryScreen
 from aria.tui.overlays import HelpScreen, RenameThreadScreen, ThemePicker
@@ -98,6 +99,8 @@ _NARROW_WIDTH = 72
 _HISTORY_PAGE = 8
 _IDLE_PLACEHOLDER = "Ask anything…   @path attaches a file"
 _NARROW_PLACEHOLDER = "Ask anything…"
+
+install_detached_hit_guard()
 
 
 class PromptArea(TextArea):
