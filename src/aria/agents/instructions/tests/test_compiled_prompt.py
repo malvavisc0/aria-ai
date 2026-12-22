@@ -89,6 +89,31 @@ def _max_jaccard(agent_md: str, base_md: str) -> tuple[float, str]:
     return max_j, desc
 
 
+# Runtime-context bullet values (sandbox paths, GPU name, OS string, date)
+# are host-dependent — the sandbox path alone grows with pytest's run
+# counter — so pin them to a fixed-width stand-in before measuring. The
+# budget then tracks the content we control (identity markdown, tool
+# descriptions, schemas) deterministically across machines/CI, matching the
+# resident-only word budgets above. 55 chars ≈ a typical real value (deep
+# tmp paths, GPU strings), so the pinned size stays representative of the
+# prefix's real token cost.
+_VOLATILE_RUNTIME_VALUE = re.compile(r"(?m)^(- \*\*[^*]+\*\*: ).*$")
+_PINNED_VALUE_WIDTH = 55
+
+
+def _pin_runtime_values(prompt: str) -> str:
+    head, sep, tail = prompt.partition("\n## Runtime Context")
+    if not sep:
+        return prompt
+    return (
+        head
+        + sep
+        + _VOLATILE_RUNTIME_VALUE.sub(
+            lambda m: m.group(1) + "x" * _PINNED_VALUE_WIDTH, tail
+        )
+    )
+
+
 @pytest.fixture(
     params=[
         ("aria", ChatterAgent, ARIA_BUDGET_WORDS),
@@ -166,9 +191,13 @@ class TestAriaBehaviorContracts:
 class TestStaticPrefixBudget:
     """The whole static prefix — prompt, extras, tools — stays under budget."""
 
-    # ~3,000 tokens at ~3.9 chars/token. Raised from 11,500 for the host
-    # conventions line (units/temperature/clock) and its one-line use rule.
-    MAX_STATIC_CHARS = 11_750
+    # ~3,000 tokens at ~3.9 chars/token. Runtime-context values are pinned
+    # to fixed-width stand-ins (see _pin_runtime_values) so the guardrail is
+    # deterministic across machines/CI, like the resident-only word budgets
+    # above. Raised from 11,500 for the host conventions line
+    # (units/temperature/clock) and its one-line use rule. Raised from
+    # 11,750 for the web youtube captions label in the ax description.
+    MAX_STATIC_CHARS = 11_800
 
     def test_static_prefix_bounded(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import json
@@ -181,7 +210,7 @@ class TestStaticPrefixBudget:
             "enabled_families",
             dispatcher.registered_families,
         )
-        prompt = ChatterAgent.get_instructions()
+        prompt = _pin_runtime_values(ChatterAgent.get_instructions())
         tools = get_tools([CORE_LITE, FILES_LITE, AX])
         payload = prompt + "".join(
             (t.metadata.description or "")
