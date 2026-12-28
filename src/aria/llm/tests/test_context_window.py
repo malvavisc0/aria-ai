@@ -1,7 +1,7 @@
 """Tests for aria.llm.context_window — served context window probing.
 
 Verifies that ``fetch_context_window`` reads the ``/models`` payload of an
-OpenAI-compatible endpoint (vLLM's ``max_model_len``, OpenRouter-style
+OpenAI-compatible endpoint (``max_model_len``, OpenRouter-style
 ``context_length``), matches the model by id or root, and degrades to
 ``None`` instead of raising when the endpoint is unreachable or silent.
 """
@@ -25,7 +25,7 @@ def _models_response(payload: dict) -> MagicMock:
     return resp
 
 
-async def test_reads_vllm_max_model_len() -> None:
+async def test_reads_max_model_len() -> None:
     client = mock_httpx_get_client(
         _models_response(
             {"data": [{"id": "qwen-test", "object": "model", "max_model_len": 32768}]}

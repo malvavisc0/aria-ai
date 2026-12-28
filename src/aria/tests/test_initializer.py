@@ -47,6 +47,38 @@ def test_is_initialized_loads_secret_from_file_into_env(
     assert os.environ["ARIA_AUTH_SECRET"] == secret
 
 
+def test_setup_env_file_backfills_blank_secret_in_existing_env(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """An .env copied from the template (blank secret) must get one persisted."""
+    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
+    monkeypatch.delenv("ARIA_AUTH_SECRET", raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text("CHAT_MODEL = test-model\nARIA_AUTH_SECRET =\n")
+    assert not is_initialized()
+
+    assert setup_env_file() is True
+
+    secret = os.environ.get("ARIA_AUTH_SECRET", "")
+    assert _has_valid_secret(secret)
+    assert secret in env_file.read_text()
+    assert is_initialized()
+
+
+def test_setup_env_file_keeps_existing_valid_secret_and_exports_it(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
+    monkeypatch.delenv("ARIA_AUTH_SECRET", raising=False)
+    secret = generate_secret()
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"ARIA_AUTH_SECRET = {secret}\n")
+
+    assert setup_env_file() is False
+    assert os.environ["ARIA_AUTH_SECRET"] == secret
+    assert secret in env_file.read_text()
+
+
 def test_setup_env_file_persists_secret_in_docker_path(
     monkeypatch, tmp_path: Path
 ) -> None:

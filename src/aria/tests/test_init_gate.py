@@ -7,41 +7,38 @@ plus help-style invocation are exempt.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
+from aria import __version__
 from aria.bootstrap import (
     _allowed_before_init,
     is_init_completed,
     marker_path,
     write_init_completed_marker,
 )
-from aria.bootstrap.defaults import TierDefaults
 
 
 def test_marker_round_trip(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("ARIA_HOME", str(tmp_path))
     assert not is_init_completed()
-    write_init_completed_marker("remote", None)
+    write_init_completed_marker()
     assert is_init_completed()
-    assert marker_path().read_text().count("remote") == 1
-
-
-def test_marker_records_tier(monkeypatch, tmp_path: Path) -> None:
-    import json
-
-    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
-    tier = TierDefaults(
-        chat_model="org/model",
-        quant="gptq",
-        context_size=131072,
-    )
-    write_init_completed_marker("local", tier)
     data = json.loads(marker_path().read_text())
-    assert data["chat_mode"] == "local"
-    assert data["tier"]["chat_model"] == "org/model"
-    assert data["tier"]["context_size"] == 131072
+    assert data["schema"] == 2
+    assert data["version"] == __version__
+    assert "timestamp" in data
+
+
+def test_stale_marker_without_schema_is_rejected(monkeypatch, tmp_path: Path) -> None:
+    """Pre-0.7.0 markers (no schema) must force re-init after breaking changes."""
+    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
+    (tmp_path / ".init-completed.json").write_text(
+        json.dumps({"version": "0.6.6", "hello": "world"})
+    )
+    assert not is_init_completed()
 
 
 def test_allowed_before_init_exempts_init_command() -> None:
@@ -113,7 +110,7 @@ def test_aria_main_allows_anything_when_marker_present(
     monkeypatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("ARIA_HOME", str(tmp_path))
-    write_init_completed_marker("local", None)
+    write_init_completed_marker()
     monkeypatch.setattr("sys.argv", ["aria", "server", "start"])
     from aria import _init_gate_should_pass
 

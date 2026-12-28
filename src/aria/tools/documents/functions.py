@@ -164,7 +164,7 @@ def _docling_device() -> str:
 
     Delegates to :func:`aria.scripts.docling.resolve_device` so the
     documents tool and the knowledge hub share one rule: with too little
-    free VRAM (vLLM holds the card) use cpu instead of a CUDA OOM.
+    free VRAM (your chat engine holds the card) use cpu instead of a CUDA OOM.
     """
     from aria.scripts.docling import resolve_device
 
@@ -227,7 +227,7 @@ def _convert_docling(
             timeout=Pdf.vlm_timeout_seconds,
         )
         if not res.get("ok") and device != "cpu" and not explicit:
-            # GPU OOM / CUDA error (often vLLM holds the card): one retry on
+            # GPU OOM / CUDA error (often the chat engine holds the card): one retry on
             # CPU is slow (tens of seconds per page) but reads the scan.
             first_error = str(res.get("error", "unknown"))
             logger.info(

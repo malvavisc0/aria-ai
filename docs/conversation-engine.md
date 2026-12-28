@@ -51,8 +51,8 @@ history, memory) is stable within a turn and across turns, so a server with
 prefix caching reuses it. Progress hints (`[State]`) and the context-pressure
 warning therefore go to the end of the scratchpad, after the tool results:
 placing a changing block between the stable history and the scratchpad would
-invalidate the cached prefix for every tool result on each step (measured on
-vLLM: 0 cached tokens vs ~2-5k with the block at the end). Steered user
+invalidate the cached prefix for every tool result on each step (measured against
+a prefix-caching engine: 0 cached tokens vs ~2-5k with the block at the end). Steered user
 messages are appended to the scratchpad for the same reason. Changing any
 part of the system prompt or tool schemas changes the shared prefix for all
 turns, so keep them deterministic.
@@ -116,7 +116,7 @@ delete the old database.
 ## Runtime
 
 `aria.core.lifecycle.startup()` initializes logging/tracing, the native store,
-embeddings, vLLM, the chat LLM, ChromaDB, the agent workflow, and the optional
+embeddings, the chat LLM endpoint, ChromaDB, the agent workflow, and the optional
 browser/knowledge services. `shutdown()` drains memory, stops services,
 and disposes the store. Both the API lifespan and the CLI call these functions.
 

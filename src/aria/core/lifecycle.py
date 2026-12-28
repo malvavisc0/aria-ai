@@ -1,7 +1,7 @@
 """Runtime startup and shutdown for CLI, TUI, and API frontends.
 
-This module owns logging/tracing, the native store, embeddings, vLLM, the
-agent workflow, and the optional browser server.
+This module owns logging/tracing, the native store, embeddings, the chat
+LLM client, the agent workflow, and the optional browser server.
 """
 
 from __future__ import annotations
@@ -15,9 +15,14 @@ from typing import Any, Protocol
 from loguru import logger
 
 from aria.config.api import KnowledgeHub
-from aria.config.api import Vllm as VllmConfig
 from aria.config.folders import Debug as DebugConfig
 from aria.config.models import Chat as ChatConfig
+from aria.core.llm_lifecycle import (
+    _cancel_embed_task,
+    _init_chat_llm,
+    _probe_endpoint,
+    _resolve_context_window,
+)
 from aria.core.logging_setup import _init_logging, _remove_log_sinks
 from aria.core.startup import (
     cleanup_orphaned_collections,
@@ -29,15 +34,6 @@ from aria.core.startup import (
 )
 from aria.core.state import _state
 from aria.core.tracing import init_tracing
-from aria.core.vllm_lifecycle import (
-    _cancel_embed_task,
-    _consume_skip_vllm_sentinel,
-    _init_chat_llm,
-    _probe_remote_vllm,
-    _resolve_context_window,
-    _stop_vllm_servers,
-)
-from aria.server.vllm import VllmServerManager
 
 _startup_lock = asyncio.Lock()
 
@@ -53,8 +49,8 @@ ProgressFn = Callable[[str], None]
 async def _startup_step(progress: ProgressFn | None, label: str) -> AsyncIterator[None]:
     """Report one startup phase, aborting the runtime when it fails.
 
-    A failed phase must not leak the store, log sinks, vLLM, or the
-    browser, and it must leave a ``startup_error`` debug file — so every
+    A failed phase must not leak the store, log sinks, the chat client, or
+    the browser, and it must leave a ``startup_error`` debug file — so every
     step routes its exceptions through :func:`_abort_startup`.
     """
     if progress is not None:
@@ -71,74 +67,17 @@ async def _startup_step(progress: ProgressFn | None, label: str) -> AsyncIterato
             progress(f"{label}: done in {time.monotonic() - started:.1f}s")
 
 
-def _is_chat_vllm_healthy(timeout: float = 2.0) -> bool:
-    """Return True if the local vLLM chat server responds 200 on /health."""
-    # Lazy: stdlib probe used only on the local-adopt path.
-    from urllib.request import urlopen
-
-    port = ChatConfig.get_port()
-    try:
-        with urlopen(f"http://localhost:{port}/health", timeout=timeout) as resp:
-            return resp.status == 200
-    except OSError:
-        return False
-
-
-_ADOPT_PROBE_RETRIES = 5
-_ADOPT_PROBE_INTERVAL = 2.0
-
-
-def _wait_for_chat_vllm_healthy() -> bool:
-    for attempt in range(_ADOPT_PROBE_RETRIES):
-        if _is_chat_vllm_healthy():
-            return True
-        # No sleep after the final probe: a failed adopt path should not
-        # burn an extra interval before the real start_all() begins.
-        if attempt < _ADOPT_PROBE_RETRIES - 1:
-            time.sleep(_ADOPT_PROBE_INTERVAL)
-    return False
-
-
-def _init_vllm_servers() -> None:
-    """Start configured vLLM servers, adopting a healthy pre-started one."""
-    _state.vllm_manager = VllmServerManager()
-    if _wait_for_chat_vllm_healthy():
-        _state.vllm_adopted = True
-        logger.info(
-            "vLLM chat server already healthy on port "
-            f"{ChatConfig.get_port()} — adopting existing process, "
-            "skipping redundant start_all()"
-        )
-        logger.info("All vLLM servers ready")
-        return
-    _state.vllm_adopted = False
-    _state.vllm_manager.start_all()
-    logger.info("All vLLM servers ready")
-
-
-async def _start_local_vllm_with_embeddings(embed_task: asyncio.Task[None]) -> None:
-    try:
-        logger.info("Starting vLLM inference servers...")
-        await asyncio.to_thread(_init_vllm_servers)
-    except Exception as exc:
-        await _cancel_embed_task(embed_task)
-        await _abort_startup(exc, "vLLM")
-
-
-async def _start_remote_vllm_with_embeddings(
+async def _check_endpoint_with_embeddings(
     embed_task: asyncio.Task[None],
 ) -> dict[str, Any] | None:
-    logger.info(
-        "Remote vLLM mode — skipping local server startup "
-        f"(endpoint: {ChatConfig.api_url})"
-    )
-    ready, models_payload = await _probe_remote_vllm(ChatConfig.api_url)
+    logger.info(f"Checking LLM endpoint at {ChatConfig.api_url}")
+    ready, models_payload = await _probe_endpoint(ChatConfig.api_url)
     if ready:
         return models_payload
     await _cancel_embed_task(embed_task)
     await _abort_startup(
-        RuntimeError(f"Remote vLLM endpoint not reachable at {ChatConfig.api_url}"),
-        "vLLM",
+        RuntimeError(f"LLM endpoint not reachable at {ChatConfig.api_url}"),
+        "LLM endpoint",
     )
 
 
@@ -265,12 +204,6 @@ async def _cleanup_on_failure() -> None:
 
         set_browser_manager(None)
         _state.browser_manager = None
-    if _state.vllm_manager:
-        try:
-            await asyncio.to_thread(_state.vllm_manager.stop_all)
-        except Exception as exc:
-            logger.warning(f"Failed to stop vLLM servers: {exc}")
-        _state.vllm_manager = None
     if _state.store is not None:
         try:
             await asyncio.to_thread(_state.store.dispose)
@@ -321,14 +254,12 @@ async def _stop_browser() -> None:
 
 async def _reset_app_state() -> None:
     """Reset state fields and dispose the store/engine off the loop."""
-    _state.vllm_manager = None
     _state.llm = None
     _state.context_window = None
     _state.embeddings = None
     _state.vector_db = None
     _state.agents_workflow = None
     _state.prompt_enhancer = None
-    _state.vllm_adopted = False
     _state.digest_task = None
     _state.knowledge_watch_task = None
     _state.schedule_task = None
@@ -387,7 +318,9 @@ async def startup(
 
             warn_low_history_ratio()
 
-            async with _startup_step(progress, "Checking local models"):
+            async with _startup_step(
+                progress, "Checking embeddings and reranker models"
+            ):
                 from aria.server.knowledge_hub import preload_reranker_sync
                 from aria.server.lifecycle import ensure_models_downloaded
 
@@ -403,7 +336,7 @@ async def startup(
                 )
                 await asyncio.to_thread(preload_reranker_sync)
 
-            logger.info("Loading embeddings model (concurrent with vLLM)...")
+            logger.info("Loading embeddings model (concurrent with endpoint probe)...")
             embed_started = time.monotonic()
             if progress is not None:
                 progress(
@@ -413,14 +346,8 @@ async def startup(
             embed_task = asyncio.create_task(asyncio.to_thread(load_embeddings_sync))
 
             models_payload: dict[str, Any] | None = None
-            if VllmConfig.remote:
-                async with _startup_step(progress, "Checking remote LLM endpoint"):
-                    models_payload = await _start_remote_vllm_with_embeddings(
-                        embed_task
-                    )
-            else:
-                async with _startup_step(progress, "Starting local vLLM"):
-                    await _start_local_vllm_with_embeddings(embed_task)
+            async with _startup_step(progress, "Checking LLM endpoint"):
+                models_payload = await _check_endpoint_with_embeddings(embed_task)
 
             if not embed_task.done() and progress is not None:
                 progress("Waiting for embeddings model...")
@@ -500,11 +427,6 @@ async def startup(
             progress(f"Startup complete in {time.monotonic() - startup_started:.1f}s")
 
 
-def _stop_vllm_servers_with_skip() -> None:
-    """Stop vLLM off the loop; the sentinel stat/unlink belongs in the thread."""
-    _stop_vllm_servers(_resolve_vllm_shutdown_skip())
-
-
 async def shutdown() -> None:
     """Stop runtime resources. Safe to call more than once."""
     if _state.store is None and not _state.startup_complete:
@@ -514,20 +436,6 @@ async def shutdown() -> None:
     await _cancel_task(_state.knowledge_watch_task, "Knowledge watcher")
     await _cancel_digest_task()
     await _stop_browser()
-    await asyncio.to_thread(_stop_vllm_servers_with_skip)
     await _reset_app_state()
     logger.info("Aria runtime shutdown complete")
     _remove_log_sinks()
-
-
-def _resolve_vllm_shutdown_skip() -> bool:
-    """Decide whether the runtime shutdown should leave vLLM running.
-
-    The ``--skip-vllm`` sentinel is one-shot: it is consumed by the first
-    shutdown that actually manages a vLLM server (otherwise a stale file
-    would silence an unrelated later session). ``vllm_adopted`` marks a
-    server this runtime did not start, so it is left for its owner to stop.
-    """
-    if not _state.vllm_manager:
-        return False
-    return _consume_skip_vllm_sentinel() or _state.vllm_adopted

@@ -1,10 +1,10 @@
 """Guard test: Aria's venv must not carry unused CUDA wheels.
 
 Aria pins torch to the CPU wheel via the ``[tool.uv]`` pytorch-cpu index in
-``pyproject.toml`` (embeddings run on CPU; vLLM owns the GPU stack in its
-isolated venv). This test asserts no ``nvidia-*``/``cuda-*``/``triton``
-packages leak into Aria's own venv, guarding against a future dependency
-reintroducing the multi-GB CUDA stack silently.
+``pyproject.toml`` (embeddings run on CPU). This test asserts no
+``nvidia-*``/``cuda-*``/``triton`` packages leak into Aria's own venv,
+guarding against a future dependency reintroducing the multi-GB CUDA stack
+silently.
 
 Skipped when ``UV_TORCH_BACKEND`` is not ``cpu`` (e.g. a developer who
 intentionally synced a CUDA torch backend for GPU embeddings).
@@ -44,6 +44,5 @@ def test_no_cuda_packages_in_aria_venv():
     leaked = [pkg for pkg in _CUDA_PKGS if _is_installed(pkg)]
     assert not leaked, (
         f"CUDA packages found in Aria's venv (should be CPU-only): {leaked}. "
-        "Aria pins CPU torch via [tool.uv] pytorch-cpu index; vLLM's GPU "
-        "stack lives in its isolated venv (~/.aria/venvs/vllm)."
+        "Aria pins CPU torch via [tool.uv] pytorch-cpu index."
     )

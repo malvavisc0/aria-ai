@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 from aria.config.api import Browser
-from aria.config.api import Vllm as VllmConfig
+from aria.config.api import Llm as LlmConfig
 from aria.config.folders import Bin, Workspace
 
 
@@ -194,7 +194,7 @@ def get_instructions_extras(agent_name: str) -> str:
     shell_name = _default_shell()
 
     # Vision support — so the agent knows if it can analyze images.
-    vision = VllmConfig.vision_enabled
+    vision = LlmConfig.vision_enabled
 
     # Browser availability — so the agent knows if browser tools work.
     browser = Browser.is_available()

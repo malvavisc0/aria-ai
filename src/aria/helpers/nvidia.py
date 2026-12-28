@@ -211,7 +211,7 @@ def get_per_gpu_vram_mb() -> int:
     Queries per-GPU VRAM directly via a single ``nvidia-smi`` call.
     For single-GPU systems this is identical to ``get_total_vram_mb()``.
     For multi-GPU systems this returns the per-GPU VRAM, which is what
-    vLLM's ``--gpu-memory-utilization`` actually applies to.
+    an engine's per-GPU memory budget applies to.
 
     Returns:
         Per-GPU VRAM in MiB, or 0 if nvidia-smi is unavailable.
@@ -397,8 +397,7 @@ def pypi_torch_supports_cuda(cuda_version: str) -> bool:
     ``False`` on empty or unparseable input so callers can fall back to
     the explicit extra index.
 
-    Used by both ``scripts/vllm.py`` and ``scripts/docling.py`` to keep
-    the CUDA-13 skip decision in one place.
+    Used by ``scripts/docling.py`` for the CUDA-13 torch index decision.
     """
     if not cuda_version:
         return False

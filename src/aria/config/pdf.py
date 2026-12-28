@@ -65,7 +65,7 @@ class Pdf:
 
 
 class DoclingVenv:
-    """Isolated docling worker venv resolution (mirrors :class:`Vllm`)."""
+    """Isolated docling worker venv resolution."""
 
     @classmethod
     def get_venv_path(cls) -> Path:

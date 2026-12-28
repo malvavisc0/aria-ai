@@ -8,199 +8,34 @@ values written to .env after import time.
 from pathlib import Path
 
 from aria.config import get_float_env, get_int_env, get_optional_env
-from aria.config.folders import Bin, Knowledge, Venvs
+from aria.config.folders import Bin, Knowledge
 
 
-class Vllm:
-    """Configuration for the vLLM inference engine.
+class Llm:
+    """Configuration for the OpenAI-compatible chat endpoint.
 
-    All settings are driven by environment variables with sensible defaults.
-    Models are loaded directly from HuggingFace Hub (safetensors) — no GGUF
-    files or llama.cpp binaries are required.
-
-    ``gpu_memory_utilization`` defaults to ``None``, which triggers
-    automatic calculation at server launch time based on detected VRAM,
-    model weight size, and a 10 % headroom.  Set the
-    ``ARIA_VLLM_GPU_MEMORY_UTILIZATION`` env var to a float (e.g.
-    ``0.85``) to override the auto-calculation.
+    Aria does not launch an inference engine; it connects to whichever
+    OpenAI-compatible server you run (vLLM, llama.cpp, MLX, SGLang, ...).
     """
 
-    # --- Remote mode ---
-    # When true, skip local vLLM process management and connect
-    # directly to whatever CHAT_OPENAI_API points to.
-    remote: bool = get_optional_env("ARIA_VLLM_REMOTE", "").lower() == "true"
-
-    # --- Isolated venv pinning ---
-    # Pinned vLLM release version (derived from the GitHub release tag,
-    # e.g. ``v0.24.0`` → ``0.24.0``).  The prebuilt PyPI wheel is
-    # installed into a separate venv at ``~/.aria/venvs/vllm`` so
-    # Aria's own dependency tree stays clean.
-    version: str = get_optional_env("ARIA_VLLM_VERSION", "0.35.0")
-
-    @classmethod
-    def get_venv_path(cls) -> Path:
-        """Resolve the isolated vLLM venv directory.
-
-        Honours the ``ARIA_VLLM_VENV`` override (e.g. pointing at a
-        pre-existing system venv like ``/opt/vllm``) so a manually
-        managed install can skip Aria's managed install path.
-        """
-        override = get_optional_env("ARIA_VLLM_VENV", "")
-        if override:
-            return Path(override).expanduser().resolve()
-        return Venvs.vllm
-
-    @classmethod
-    def is_externally_managed_venv(cls) -> bool:
-        """Whether the venv is user-provided via ``ARIA_VLLM_VENV``.
-
-        When set, the venv belongs to the user (e.g. a pre-existing
-        ``/opt/vllm``) and Aria must never create, recreate, or delete
-        it.  Destructive managed operations (install/update/uninstall)
-        refuse to touch an externally-managed venv to avoid data loss.
-        """
-        return bool(get_optional_env("ARIA_VLLM_VENV", ""))
-
-    @classmethod
-    def get_python_executable(cls) -> Path:
-        """Return the interpreter inside the isolated vLLM venv.
-
-        vLLM is Linux-only (macOS is guarded in the installer), so the
-        interpreter always lives at ``<venv>/bin/python``.
-        """
-        return cls.get_venv_path() / "bin" / "python"
-
-    @classmethod
-    def get_site_packages(cls) -> Path | None:
-        """Resolve the venv's ``site-packages`` directory, or None.
-
-        The Python minor version under the venv is not known up-front,
-        so this globs ``lib/python3.*/site-packages`` and returns the
-        last match (highest installed minor version).
-        """
-        hits = sorted(cls.get_venv_path().glob("lib/python3.*/site-packages"))
-        return hits[-1] if hits else None
-
-    # --- vLLM engine settings ---
-    # None = auto-calculate at launch; set a float to override.
-    _gpu_mem_raw = get_optional_env("ARIA_VLLM_GPU_MEMORY_UTILIZATION", "").strip()
-    gpu_memory_utilization: float | None = (
-        get_float_env("ARIA_VLLM_GPU_MEMORY_UTILIZATION", 0.0) if _gpu_mem_raw else None
-    )
-    quantization: str | None = get_optional_env("ARIA_VLLM_QUANT", "") or None
-    tensor_parallel_size: int = get_int_env("ARIA_VLLM_TP_SIZE", 1)
-    dtype: str = get_optional_env("ARIA_VLLM_DTYPE", "auto")
-    # fp8 KV cache halves the cache footprint (≈1.5 GB saved at 32K on an
-    # 8B model) at negligible quality cost — the default since 0.5.0.
-    # Set ARIA_VLLM_KV_CACHE_DTYPE=auto to restore the old fp16 cache on
-    # hardware where fp8 KV is unsupported.
-    kv_cache_dtype: str = get_optional_env("ARIA_VLLM_KV_CACHE_DTYPE", "fp8")
-    api_key: str = get_optional_env("ARIA_VLLM_API_KEY", "sk-aria")
-    tool_call_parser: str = get_optional_env(
-        "ARIA_VLLM_TOOL_CALL_PARSER", "qwen3_coder"
-    )
-    reasoning_parser: str = get_optional_env("ARIA_VLLM_REASONING_PARSER", "")
-    chat_template_kwargs: str = get_optional_env("ARIA_VLLM_CHAT_TEMPLATE_KWARGS", "")
-    attention_backend: str = get_optional_env("ARIA_VLLM_ATTENTION_BACKEND", "")
-    vision_enabled: bool = (
-        get_optional_env("ARIA_VLLM_VISION_ENABLED", "").lower() == "true"
-    )
-    data_parallel_size: int = get_int_env("ARIA_VLLM_DATA_PARALLEL_SIZE", 1)
-    expert_parallel: bool = (
-        get_optional_env("ARIA_VLLM_EXPERT_PARALLEL", "").lower() == "true"
-    )
-    mm_encoder_tp_mode: str = get_optional_env("ARIA_VLLM_MM_ENCODER_TP_MODE", "")
-    mm_processor_cache_type: str = get_optional_env(
-        "ARIA_VLLM_MM_PROCESSOR_CACHE_TYPE", ""
-    )
-    moe_backend: str = get_optional_env("ARIA_VLLM_MOE_BACKEND", "")
-    linear_backend: str = get_optional_env("ARIA_VLLM_LINEAR_BACKEND", "")
-    prefix_caching: bool = (
-        get_optional_env("ARIA_VLLM_PREFIX_CACHING", "true").lower() == "true"
-    )
-
-    # --- KV cache RAM offloading ---
-    kv_offload_mode: str = get_optional_env("ARIA_VLLM_KV_OFFLOAD_MODE", "off")
-    """KV cache offload strategy: 'off' (GPU-only), 'auto' (enable when VRAM
-    is tight), 'ram' (force RAM offload).  Default: 'off'."""
-
-    _kv_offloading_size_raw = get_optional_env(
-        "ARIA_VLLM_KV_OFFLOADING_SIZE_GB", ""
-    ).strip()
-    kv_offloading_size_gb: float | None = (
-        get_float_env("ARIA_VLLM_KV_OFFLOADING_SIZE_GB", 0.0)
-        if _kv_offloading_size_raw
-        else None
-    )
-    """Explicit KV cache offload buffer size in GiB.  When None and mode is
-    'auto' or 'ram', the size is calculated from model architecture."""
-
-    kv_offloading_backend: str = get_optional_env(
-        "ARIA_VLLM_KV_OFFLOADING_BACKEND", "native"
-    )
-    """Backend for KV cache offloading: 'native' (vLLM built-in) or
-    'lmcache'.  Default: 'native'."""
-
-    # Validate enum fields at class-load time
-    _VALID_OFFLOAD_MODES = ("off", "auto", "ram")
-    _VALID_OFFLOAD_BACKENDS = ("native", "lmcache")
-    if kv_offload_mode not in _VALID_OFFLOAD_MODES:
-        raise ValueError(
-            f"ARIA_VLLM_KV_OFFLOAD_MODE must be one of {_VALID_OFFLOAD_MODES}, "
-            f"got '{kv_offload_mode}'"
-        )
-    if kv_offloading_backend not in _VALID_OFFLOAD_BACKENDS:
-        raise ValueError(
-            f"ARIA_VLLM_KV_OFFLOADING_BACKEND must be one of "
-            f"{_VALID_OFFLOAD_BACKENDS}, got '{kv_offloading_backend}'"
-        )
-    if kv_offloading_size_gb is not None and kv_offloading_size_gb <= 0:
-        raise ValueError(
-            f"ARIA_VLLM_KV_OFFLOADING_SIZE_GB must be > 0, "
-            f"got '{kv_offloading_size_gb}'"
-        )
-
+    api_key: str = get_optional_env("CHAT_API_KEY", "sk-aria")
+    vision_enabled: bool = get_optional_env("CHAT_VISION_ENABLED", "").lower() == "true"
     max_tokens: int = get_int_env("ARIA_MAX_TOKENS", 16384)
 
     # --- LLM sampling parameters ---
-    temperature: float = get_float_env("ARIA_VLLM_TEMPERATURE", 0.1)
-    top_p: float = get_float_env("ARIA_VLLM_TOP_P", 0.95)
-    top_k: int = get_int_env("ARIA_VLLM_TOP_K", 20)
-    min_p: float = get_float_env("ARIA_VLLM_MIN_P", 0.0)
-    presence_penalty: float = get_float_env("ARIA_VLLM_PRESENCE_PENALTY", 0.0)
-    repetition_penalty: float = get_float_env("ARIA_VLLM_REPETITION_PENALTY", 1.0)
-    seed: int = get_int_env("ARIA_VLLM_SEED", 42)
-    # Reasoning effort for thinking models (vLLM request-level field).
-    # The chat template decides the effect: the froggeric Qwen3.8 template
-    # maps it to off (none/off) / low (low/minimal) / medium (default,
-    # including unknown values) / xhigh (high..extreme); the model's own
-    # bundled template ignores it. "" omits the field (template default).
-    reasoning_effort: str = get_optional_env("ARIA_VLLM_REASONING_EFFORT", "medium")
+    temperature: float = get_float_env("CHAT_TEMPERATURE", 0.1)
+    top_p: float = get_float_env("CHAT_TOP_P", 0.95)
+    top_k: int = get_int_env("CHAT_TOP_K", 20)
+    min_p: float = get_float_env("CHAT_MIN_P", 0.0)
+    presence_penalty: float = get_float_env("CHAT_PRESENCE_PENALTY", 0.0)
+    repetition_penalty: float = get_float_env("CHAT_REPETITION_PENALTY", 1.0)
+    seed: int = get_int_env("CHAT_SEED", 42)
+    # Request-level reasoning effort for thinking models; "" omits the field
+    # so the engine/template default applies.
+    reasoning_effort: str = get_optional_env("CHAT_REASONING_EFFORT", "medium")
 
-    # Context sizes for each model type
-    # Use int(v) if v is non-empty, otherwise fall back to default
+    # Fallback chat window when the endpoint's /models payload advertises none.
     chat_context_size: int = get_int_env("CHAT_CONTEXT_SIZE", 65536)
-
-    # Chat template file (Jinja2) for tool-calling format.
-    # Resolved relative to the project root (Path.cwd())
-    # Empty string = use model's built-in template.
-    _chat_template_raw = get_optional_env("CHAT_TEMPLATE_FILE", "")
-    chat_template_file: Path | None = (
-        Path.cwd() / Path(_chat_template_raw) if _chat_template_raw else None
-    )
-
-    enforce_eager: bool = (
-        get_optional_env("ARIA_VLLM_ENFORCE_EAGER", "").lower() == "true"
-    )
-
-    # Max concurrent sequences. vLLM defaults to 256, which is too many
-    # for hybrid Mamba+attention models at large context sizes (each
-    # sequence needs a Mamba cache block). Lower this if you see
-    # "max_num_seqs exceeds available Mamba cache blocks" errors.
-    _max_seqs_raw = get_optional_env("ARIA_VLLM_MAX_NUM_SEQS", "128").strip()
-    max_num_seqs: int | None = (
-        get_int_env("ARIA_VLLM_MAX_NUM_SEQS", 128) if _max_seqs_raw else None
-    )
 
 
 class KnowledgeHub:
@@ -344,9 +179,9 @@ def _extract_class_bodies() -> dict[str, str]:
     import inspect
     import textwrap
 
-    source = inspect.getsource(inspect.getmodule(Vllm) or __import__(__name__))
+    source = inspect.getsource(inspect.getmodule(Llm) or __import__(__name__))
     bodies: dict[str, str] = {}
-    for name in ("Vllm", "KnowledgeHub", "Research", "Memory", "Search", "Browser"):
+    for name in ("Llm", "KnowledgeHub", "Research", "Memory", "Search", "Browser"):
         marker = f"class {name}:"
         start = source.index(marker) + len(marker)
         rest = source[start:]

@@ -30,7 +30,7 @@ def _fake_markitdown(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
 def test_docling_auto_device_uses_cpu_when_vram_is_low(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """With vLLM holding the GPU, auto device must not pick cuda."""
+    """With the chat engine holding the GPU, auto device must not pick cuda."""
     monkeypatch.setattr(Pdf, "vlm_device", "auto")
     monkeypatch.setattr("aria.scripts.docling.detect_device", lambda: "cuda")
     monkeypatch.setattr("aria.helpers.nvidia.get_free_vram_per_gpu", lambda: [500])

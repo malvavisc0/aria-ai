@@ -9,20 +9,17 @@ this module does NOT require environment variables to be set.  This makes
 the module testable without env fixtures and avoids import-order landmines.
 
 Environment Variables:
-    CHAT_MODEL_PATH: HuggingFace repo ID or local path for the chat model.
+    CHAT_MODEL_PATH: Optional HuggingFace repo ID or local path for prefetching
+        chat weights with ``aria models download``.
     EMBED_MODEL_PATH: HuggingFace repo ID or local path for the embeddings model.
 """
 
 import os
-import random
-import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from loguru import logger
-
 from aria.config import get_optional_env, get_required_env
-from aria.config.api import Vllm as VllmConfig
+from aria.config.api import Llm as LlmConfig
 from aria.config.folders import Models
 
 _SENTINEL = object()
@@ -80,31 +77,11 @@ def _resolve_model_path(path: str) -> str:
     return str(Models.path / model_name)
 
 
-class _PortCache:
-    value: int | None = None
-
-
-_port = _PortCache()
-
-
-def _random_user_port() -> int:
-    """Generate a random port in the user/dynamic range (49152–65535).
-
-    Used as a last-resort fallback when the configured API URL has no
-    explicit port (e.g. bare hostname without :PORT). The port is cached
-    so that repeated calls return the same value, preventing the vLLM
-    command and health check from using different ports.
-    """
-    if _port.value is None:
-        _port.value = random.randint(49152, 65535)
-    return _port.value
-
-
 class Chat:
     """Chat model configuration (lazy — evaluated on first access)."""
 
-    api_url = _Lazy(lambda: get_required_env("CHAT_OPENAI_API"))
-    model = _Lazy(lambda: get_required_env("CHAT_MODEL"))
+    api_url = _Lazy(lambda: get_required_env("CHAT_OPENAI_API").strip().rstrip("/"))
+    model = _Lazy(lambda: get_required_env("CHAT_MODEL").strip())
     max_iteration = _Lazy(lambda: int(get_required_env("MAX_ITERATIONS")))
     model_path = _Lazy(
         lambda: _resolve_model_path(get_optional_env("CHAT_MODEL_PATH", ""))
@@ -112,10 +89,6 @@ class Chat:
     # Wall-clock budget for one full agent turn (stream + tool calls).
     # 0 disables the deadline.
     turn_timeout = _Lazy(lambda: float(get_optional_env("ARIA_TURN_TIMEOUT", "1800")))
-
-    @classmethod
-    def get_port(cls) -> int:
-        return urllib.parse.urlparse(cls.api_url).port or _random_user_port()
 
 
 class Embeddings:
@@ -150,60 +123,8 @@ class Embeddings:
         lambda: float(get_optional_env("TOKEN_LIMIT_RATIO", "0.85"))
     )
     token_limit = _Lazy(
-        lambda: int(Embeddings._effective_context_size() * Embeddings.token_limit_ratio)
+        lambda: int(LlmConfig.chat_context_size * Embeddings.token_limit_ratio)
     )
-
-    @staticmethod
-    def _effective_context_size() -> int:
-        """Compute the effective context after GPU KV cache clamping.
-
-        Uses the same logic as ``VllmServerManager._clamp_context_to_gpu_kv``
-        (including tensor-parallel and eager-mode budgets) so the memory
-        system's token budget matches what the model actually supports.
-
-        Warns when the clamped size collapses below a usable threshold —
-        this happens when a large model leaves too little VRAM for the KV
-        cache, silently shrinking the memory budget to near-zero.
-        """
-        requested = VllmConfig.chat_context_size
-        model_path = _resolve_model_path(get_optional_env("CHAT_MODEL_PATH", ""))
-        if not model_path or not Path(model_path).exists():
-            return requested
-        try:
-            from aria.server.vllm import VllmServerManager
-
-            ctx = VllmServerManager._resolve_max_model_len(model_path, requested)
-            gpu_mem = VllmConfig.gpu_memory_utilization
-            if gpu_mem is None:
-                gpu_mem = 0.90
-            effective = VllmServerManager._clamp_context_to_gpu_kv(
-                model_path=model_path,
-                requested_context=ctx,
-                gpu_memory_utilization=gpu_mem,
-                kv_cache_dtype=VllmConfig.kv_cache_dtype,
-                tensor_parallel_size=VllmConfig.tensor_parallel_size,
-                enforce_eager=VllmConfig.enforce_eager,
-            )
-            # Compare against the model-cap ctx, not the requested size: a
-            # model-native cap (no GPU pressure at all) is a normal outcome
-            # and must not trigger the collapse warning.
-            if effective < ctx * 0.5:
-                logger.warning(
-                    f"Context collapsed {requested:,} → {effective:,} tokens "
-                    f"due to GPU KV cache limits. Memory budget will be very "
-                    f"small (token_limit ≈ {int(effective * Embeddings.token_limit_ratio):,}). "
-                    f"Consider a smaller model or raise TOKEN_LIMIT_RATIO "
-                    f"to preserve memory budget at the cost of scratchpad."
-                )
-            return effective
-        except Exception:
-            # Fail open with the requested size, but say why: a silently
-            # ignored estimator error hides a broken VRAM probe.
-            logger.opt(exception=True).debug(
-                "Context clamp estimate failed; using requested context size"
-            )
-            return requested
-
     chat_history_token_ratio = _Lazy(
         lambda: float(get_optional_env("CHAT_HISTORY_TOKEN_RATIO", "0.50"))
     )

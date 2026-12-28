@@ -154,7 +154,9 @@ async def test_capabilities_opens_and_scrolls_without_losing_draft(
     ) -> dict[str, list[Capability]]:
         assert expected_engine is engine
         return {
-            "Runtime": [Capability("Chat model", Status.LOADED, "Remote / qwen-test")],
+            "Runtime": [
+                Capability("Chat model", Status.LOADED, "Endpoint / qwen-test")
+            ],
             "MCP integrations": [
                 Capability(
                     f"Integration [{i}]",
@@ -166,7 +168,7 @@ async def test_capabilities_opens_and_scrolls_without_losing_draft(
         }
 
     monkeypatch.setattr("aria.tui.capabilities.snapshot_capabilities", snapshot)
-    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test")
     async with app.run_test(size=size) as pilot:
         prompt = app.query_one("#prompt", PromptArea)
         prompt.value = "A draft to keep"
@@ -788,7 +790,7 @@ async def test_short_thread_reads_from_the_top_with_a_comfortable_measure(
         )
 
     monkeypatch.setattr(engine, "run_turn", fake_turn)
-    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test")
     async with app.run_test(size=size) as pilot:
         app.query_one("#prompt", PromptArea).value = "Who are you?"
         await pilot.press("enter")
@@ -859,7 +861,7 @@ async def test_session_panel_shows_model_context_tools_and_attention(
     async def snapshot(_: ConversationEngine) -> dict[str, list[Capability]]:
         return {
             "Runtime": [
-                Capability("Chat model", Status.LOADED, "Remote / qwen-test"),
+                Capability("Chat model", Status.LOADED, "Endpoint / qwen-test"),
                 Capability("Vision", Status.DISABLED, "Image input is off."),
                 Capability("Knowledge hub", Status.ENABLED, "Retrieval is enabled."),
             ],
@@ -876,8 +878,8 @@ async def test_session_panel_shows_model_context_tools_and_attention(
         }
 
     monkeypatch.setattr("aria.tui.app.snapshot_capabilities", snapshot)
-    monkeypatch.setattr("aria.tui.app.Vllm.chat_context_size", 131072)
-    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    monkeypatch.setattr("aria.config.api.Llm.chat_context_size", 131072)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test")
     async with app.run_test(size=(210, 48)) as pilot:
         await app.workers.wait_for_complete()
         await pilot.pause()
@@ -909,9 +911,9 @@ async def test_session_panel_prefers_served_context_window(
         return {}
 
     monkeypatch.setattr("aria.tui.app.snapshot_capabilities", snapshot)
-    monkeypatch.setattr("aria.tui.app.Vllm.chat_context_size", 131072)
+    monkeypatch.setattr("aria.config.api.Llm.chat_context_size", 131072)
     monkeypatch.setattr(get_state(), "context_window", 32768)
-    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test")
     async with app.run_test(size=(210, 48)) as pilot:
         await app.workers.wait_for_complete()
         await pilot.pause()
@@ -1329,14 +1331,14 @@ async def test_capability_dialog_sizes_to_its_content(
     async def snapshot(_: ConversationEngine) -> dict[str, list[Capability]]:
         return {
             "Runtime": [
-                Capability("Chat model", Status.LOADED, "Remote / qwen-test"),
+                Capability("Chat model", Status.LOADED, "Endpoint / qwen-test"),
                 Capability("Vision", Status.DISABLED, "Image input is off."),
             ]
         }
 
     monkeypatch.setattr("aria.tui.capabilities.snapshot_capabilities", snapshot)
     monkeypatch.setattr("aria.tui.app.snapshot_capabilities", snapshot)
-    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test")
     async with app.run_test(size=(140, 40)) as pilot:
         assert await pilot.click("#model")
         await app.workers.wait_for_complete()
@@ -1416,7 +1418,7 @@ async def test_numeric_table_columns_align_right() -> None:
 
 async def test_model_label_follows_the_resize_breakpoint() -> None:
     store, user, conversation, engine = _fixtures()
-    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test")
 
     async with app.run_test(size=(140, 40)) as pilot:
         label = app.query_one("#model", Button)
@@ -2257,14 +2259,14 @@ async def test_finish_answer_skips_an_identical_streamed_render(
 
 async def test_model_tooltip_names_the_model_at_any_width() -> None:
     store, user, conversation, engine = _fixtures()
-    app = AriaTUI(engine, store, user, conversation, model="qwen-test", remote=True)
+    app = AriaTUI(engine, store, user, conversation, model="qwen-test")
 
     async with app.run_test(size=(52, 20)):
         button = app.query_one("#model", Button)
         assert button.tooltip is not None
         tooltip = str(button.tooltip)
         assert "qwen-test" in tooltip
-        assert "Remote" in tooltip
+        assert "capabilities" in tooltip
 
 
 async def test_turn_streams_a_table_without_per_row_renders(

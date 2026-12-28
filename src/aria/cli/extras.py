@@ -126,7 +126,6 @@ _CATEGORIES: dict[str, list[str]] = {
         "tiny-agents",
         "llamaindex-cli",
         "llama-parse",
-        "vllm",
         "mcp",
         "torchrun",
         "numba",

@@ -279,7 +279,7 @@ def ask(
             await _run_engine(engine, request, renderer)
         finally:
             # Setup failures (bad --thread, unreadable attachment) must
-            # still tear the runtime down, not leak vLLM and the store.
+            # still tear the runtime down, not leak runtime services and the store.
             if engine is not None:
                 await engine.close()
             await shutdown()
@@ -534,7 +534,7 @@ async def _chat_loop(
                 await asyncio.gather(turn_task, return_exceptions=True)
     finally:
         # Setup failures (bad --thread, user lookup) must still tear the
-        # runtime down, not leak vLLM and the store.
+        # runtime down, not leak runtime services and the store.
         if engine is not None:
             await engine.close()
         await shutdown()
@@ -576,7 +576,7 @@ async def _tui_loop(
         await run_tui(engine, store, user, conversation)
     finally:
         # Setup failures (bad --thread, user lookup) must still tear the
-        # runtime down, not leak vLLM and the store.
+        # runtime down, not leak runtime services and the store.
         if engine is not None:
             await engine.close()
         await shutdown()

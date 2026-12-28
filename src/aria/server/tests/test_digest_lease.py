@@ -160,14 +160,7 @@ class TestStopServerGuard:
             def stop(self) -> bool:
                 return True
 
-        class _FakeVllm:
-            _pids: dict[str, int] = {}
-
-            def stop_all(self) -> tuple[set[int], set[int]]:
-                return set(), set()
-
         monkeypatch.setattr("aria.server.manager.ServerManager", _FakeManager)
-        monkeypatch.setattr("aria.server.vllm.VllmServerManager", _FakeVllm)
         monkeypatch.setattr(
             "aria.server.process_utils.stop_port_listeners", lambda *a, **k: None
         )

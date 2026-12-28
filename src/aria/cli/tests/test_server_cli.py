@@ -21,7 +21,7 @@ def _preflight_ok():
 def test_server_run_refuses_when_already_running() -> None:
     """A foreground run must not pretend to serve over a live background API."""
     with (
-        patch("aria.cli.server._ensure_endpoint_reachable", return_value=False),
+        patch("aria.cli.server._ensure_endpoint_reachable"),
         patch(
             "aria.cli.server.run_preflight_checks",
             return_value=_preflight_ok(),
@@ -42,11 +42,10 @@ def test_server_run_refuses_when_already_running() -> None:
 
 def test_server_run_shows_clean_failure_panel() -> None:
     with (
-        patch("aria.cli.server._ensure_endpoint_reachable", return_value=False),
-        patch("aria.server.vllm.VllmServerManager") as mock_vllm_cls,
+        patch("aria.cli.server._ensure_endpoint_reachable"),
         patch(
             "aria.cli.server._get_captured_startup_error",
-            return_value="vLLM startup failed: model load error",
+            return_value="API startup failed: model load error",
         ),
         patch(
             "aria.cli.server.run_preflight_checks",
@@ -54,10 +53,6 @@ def test_server_run_shows_clean_failure_panel() -> None:
         ),
         patch("aria.cli.server._print_preflight_result", return_value=True),
         patch("aria.cli.server.ServerManager") as mock_manager_cls,
-        patch(
-            "aria.scripts.vllm.is_vllm_installed",
-            return_value=True,
-        ),
     ):
         mock_manager = mock_manager_cls.return_value
         mock_manager.host = "127.0.0.1"
@@ -70,19 +65,14 @@ def test_server_run_shows_clean_failure_panel() -> None:
     assert result.exit_code == 1
     assert "Startup failed" in result.output
     assert "model load error" in result.output
-    mock_vllm_cls.assert_not_called()
-    assert "vLLM log:" in result.output
-    # vLLM was not started by this run, so no real stop must be attempted.
-    mock_vllm_cls.assert_not_called()
 
 
 def test_server_run_shows_captured_error_after_clean_return() -> None:
     with (
-        patch("aria.cli.server._ensure_endpoint_reachable", return_value=False),
-        patch("aria.server.vllm.VllmServerManager") as mock_vllm_cls,
+        patch("aria.cli.server._ensure_endpoint_reachable"),
         patch(
             "aria.cli.server._get_captured_startup_error",
-            return_value="vLLM startup failed: model load error",
+            return_value="API startup failed: model load error",
         ),
         patch(
             "aria.cli.server.run_preflight_checks",
@@ -90,10 +80,6 @@ def test_server_run_shows_captured_error_after_clean_return() -> None:
         ),
         patch("aria.cli.server._print_preflight_result", return_value=True),
         patch("aria.cli.server.ServerManager") as mock_manager_cls,
-        patch(
-            "aria.scripts.vllm.is_vllm_installed",
-            return_value=True,
-        ),
     ):
         mock_manager = mock_manager_cls.return_value
         mock_manager.host = "127.0.0.1"
@@ -106,7 +92,6 @@ def test_server_run_shows_captured_error_after_clean_return() -> None:
     assert result.exit_code == 1
     assert "Startup failed" in result.output
     assert "model load error" in result.output
-    mock_vllm_cls.assert_not_called()
 
 
 def test_server_start_shows_clean_timeout_panel() -> None:
@@ -114,7 +99,7 @@ def test_server_start_shows_clean_timeout_panel() -> None:
         patch("aria.cli.server._ensure_endpoint_reachable"),
         patch(
             "aria.cli.server._get_captured_startup_error",
-            return_value="vLLM startup failed: model load error",
+            return_value="API startup failed: model load error",
         ),
         patch(
             "aria.cli.server.run_preflight_checks",
@@ -137,18 +122,13 @@ def test_server_start_shows_clean_timeout_panel() -> None:
     assert "model load error" in result.output
 
 
-def test_lifecycle_ensure_models_downloaded_skips_chat_in_remote_mode() -> None:
-    """When ARIA_VLLM_REMOTE=true the chat model must never be downloaded.
-
-    Runtime startup calls this helper for self-healing, so it must keep the
-    remote-skip contract.
-    """
+def test_lifecycle_ensure_models_downloaded_only_downloads_embeddings() -> None:
+    """The chat model is served by the external engine and never downloaded."""
     import os
 
     from aria.server.lifecycle import ensure_models_downloaded
 
     with (
-        patch("aria.config.api.Vllm") as mock_vllm,
         patch("aria.config.models.Chat") as mock_chat,
         patch("aria.config.models.Embeddings") as mock_embed,
         patch("aria.config.huggingface.HuggingFace"),
@@ -161,49 +141,14 @@ def test_lifecycle_ensure_models_downloaded_skips_chat_in_remote_mode() -> None:
             },
         ),
     ):
-        mock_vllm.remote = True
-        # Both models configured but missing locally.
         mock_chat.model_path = "/nonexistent/chat-model"
+        mock_embed.backend = "torch"
         mock_embed.model_path = "/nonexistent/embed-model"
 
         ensure_models_downloaded()
 
-    # Only the embeddings repo id should have been downloaded — never chat.
     downloaded_repos = {call.kwargs["repo_id"] for call in mock_download.call_args_list}
-    assert "org/embed-model" in downloaded_repos
-    assert "org/chat-model" not in downloaded_repos
-
-
-def test_ensure_vllm_running_shows_clean_failure_panel() -> None:
-    with (
-        patch("aria.cli.server._ensure_endpoint_reachable"),
-        patch(
-            "aria.cli.server.run_preflight_checks",
-            return_value=_preflight_ok(),
-        ),
-        patch("aria.cli.server._print_preflight_result", return_value=True),
-        patch(
-            "aria.cli.server._get_captured_startup_error",
-            return_value="vLLM startup failed: model load error",
-        ),
-        patch("aria.cli.server._is_vllm_healthy", return_value=False),
-        patch(
-            "aria.server.vllm.VllmServerManager.start_all",
-            side_effect=RuntimeError("boom"),
-        ),
-        patch("aria.cli.server.ServerManager") as mock_manager_cls,
-    ):
-        mock_manager = mock_manager_cls.return_value
-        mock_manager.is_running.return_value = True
-        mock_manager.host = "127.0.0.1"
-        mock_manager.port = 9876
-        mock_manager.pid = 12345
-
-        result = runner.invoke(app, ["start"])
-
-    assert result.exit_code == 1
-    assert "Startup failed" in result.output
-    assert "model load error" in result.output
+    assert downloaded_repos == {"org/embed-model"}
 
 
 def _check(**kw) -> "object":

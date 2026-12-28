@@ -4,23 +4,20 @@ from aria.preflight.results import CheckResult
 
 
 def _check_llm_server(checks: list[CheckResult]) -> None:
-    """Check that the LLM server is reachable (non-blocking).
+    """Check that the LLM endpoint is reachable (non-blocking).
 
-    The LLM server starts *after* preflight, so this check always passes.
-    It reports connectivity status as details/warning for informational purposes.
+    The endpoint may be started after an interactive ``aria init``, so this
+    check always passes and reports connectivity as details for information.
     """
     try:
         import httpx
 
-        from aria.config.api import Vllm as VllmConfig
+        from aria.config.api import Llm as LlmConfig
         from aria.config.models import Chat as ChatConfig
 
         headers = {}
-        # Send the configured key in local mode too: a locally started
-        # vLLM launched with --api-key would 401 the probe otherwise and
-        # the row would misreport a running server as "not running yet".
-        if VllmConfig.api_key:
-            headers["Authorization"] = f"Bearer {VllmConfig.api_key}"
+        if LlmConfig.api_key:
+            headers["Authorization"] = f"Bearer {LlmConfig.api_key}"
         r = httpx.get(f"{ChatConfig.api_url}/models", timeout=3, headers=headers)
         models = r.json().get("data", [])
         checks.append(
@@ -32,13 +29,13 @@ def _check_llm_server(checks: list[CheckResult]) -> None:
             )
         )
     except Exception:
-        # Non-blocking: server starts after preflight
+        # Non-blocking: the endpoint is verified again at server startup.
         checks.append(
             CheckResult(
                 name="LLM server",
                 passed=True,
                 category="connectivity",
-                details="Not running yet (will start with server)",
+                details="Not reachable yet (checked at startup)",
             )
         )
 

@@ -166,14 +166,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: "CUDA/CPU"
-            base_image: "vllm/vllm-openai:latest"
-            suffix: "-cuda"
+          - label: "AMD64 (Linux)"
+            suffix: ""
             dockerfile: "Dockerfile"
+            platform: "linux/amd64"
           - label: "ARM64 (Linux)"
-            base_image: ""
             suffix: "-arm64"
-            dockerfile: "Dockerfile.debian"
+            dockerfile: "Dockerfile"
             platform: "linux/arm64"
 
     steps:
@@ -210,8 +209,6 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: ${{ matrix.platform || 'linux/amd64' }}
           push: true
-          build-args: |
-            BASE_IMAGE=${{ matrix.base_image }}
           tags: |
             ghcr.io/${{ github.repository_owner }}/aria-ai${{ matrix.suffix }}:${{ steps.version.outputs.version }}
             ghcr.io/${{ github.repository_owner }}/aria-ai${{ matrix.suffix }}:latest
@@ -280,13 +277,13 @@ jobs:
             ### Docker
 
             ```bash
-            # CUDA / CPU (local vLLM)
-            docker run --gpus all -p 9876:9876 \
+            # AMD64 (run your OpenAI-compatible engine separately)
+            docker run -p 9876:9876 \
               -v ./data:/app/data \
               --env-file .env \
-              ghcr.io/malvavisc0/aria-ai-cuda:latest
+              ghcr.io/malvavisc0/aria-ai:latest
 
-            # ARM64 — Raspberry Pi 4 (remote LLM or CPU-only)
+            # ARM64 — Raspberry Pi 4 etc.
             docker run -p 9876:9876 \
               -v ./data:/app/data \
               --env-file .env \

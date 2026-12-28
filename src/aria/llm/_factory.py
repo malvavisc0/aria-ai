@@ -30,35 +30,34 @@ def get_chat_llm(
     """Create the chat LLM client used by the application.
 
     Uses :class:`SanitizedOpenAILike` to sanitise malformed tool-call
-    arguments before they reach the vLLM API, preventing 400 errors
-    caused by invalid JSON in ``function.arguments``.
+    arguments before they reach the chat API, preventing 400 errors caused
+    by invalid JSON in ``function.arguments``.
 
     Args:
         api_base: Base URL for the OpenAI-compatible API.
         model: Model name to send in API requests (e.g. ``"Lucy-128k-gguf"``).
         api_key: API key sent in ``Authorization: Bearer`` header.
-            Must match the ``--api-key`` used to start the vLLM server.
 
     Returns:
         An :class:`OpenAILike` LLM instance configured to talk to
         ``api_base``.
     """
-    from aria.config.api import Vllm as VllmConfig
+    from aria.config.api import Llm as LlmConfig
 
     max_tokens = None
-    if VllmConfig.max_tokens > -1:
-        max_tokens = VllmConfig.max_tokens
+    if LlmConfig.max_tokens > -1:
+        max_tokens = LlmConfig.max_tokens
 
     extra_body: dict = {
-        "top_p": VllmConfig.top_p,
-        "top_k": VllmConfig.top_k,
-        "min_p": VllmConfig.min_p,
-        "presence_penalty": VllmConfig.presence_penalty,
-        "repetition_penalty": VllmConfig.repetition_penalty,
-        "seed": VllmConfig.seed,
+        "top_p": LlmConfig.top_p,
+        "top_k": LlmConfig.top_k,
+        "min_p": LlmConfig.min_p,
+        "presence_penalty": LlmConfig.presence_penalty,
+        "repetition_penalty": LlmConfig.repetition_penalty,
+        "seed": LlmConfig.seed,
     }
-    if VllmConfig.reasoning_effort:
-        extra_body["reasoning_effort"] = VllmConfig.reasoning_effort
+    if LlmConfig.reasoning_effort:
+        extra_body["reasoning_effort"] = LlmConfig.reasoning_effort
 
     llm = SanitizedOpenAILike(
         api_base=api_base,
@@ -67,8 +66,8 @@ def get_chat_llm(
         is_chat_model=True,
         is_function_calling_model=True,
         max_tokens=max_tokens,
-        context_window=VllmConfig.chat_context_size,
-        temperature=VllmConfig.temperature,
+        context_window=LlmConfig.chat_context_size,
+        temperature=LlmConfig.temperature,
         reuse_client=True,
         async_http_client=httpx.AsyncClient(
             timeout=httpx.Timeout(300.0, connect=10.0),
@@ -191,7 +190,7 @@ def get_embeddings_model(
             ``pyproject.toml``), so ``"cuda"`` will fail to find CUDA unless the
             venv is re-synced with a CUDA torch backend or embeddings are moved
             to an HTTP endpoint (``llama-index-embeddings-openai-like`` pointed
-            at a vLLM ``/v1/embeddings`` server). See ``docs/plan-cpu-torch.md``.
+            at a remote ``/v1/embeddings`` server).
         dtype: Override the model's inference dtype (``float32``, ``float16``,
             or ``bfloat16``). ``None`` reads ``ARIA_EMBEDDINGS_DTYPE``;
             ``auto`` keeps the dtype declared by the model.

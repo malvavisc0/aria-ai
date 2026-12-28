@@ -1,23 +1,19 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # docker-compose.yml — Deploy Aria from GitHub Container Registry
 #
-# Quick start (NVIDIA / CUDA):
+# Quick start:
+#   cp src/aria/.env.example .env   # set CHAT_OPENAI_API / CHAT_API_KEY / CHAT_MODEL
 #   docker compose up -d
 #
-# Prerequisites:
-#   - Copy src/aria/.env.example (or a docs/env/ preset) to .env and configure
-#   - NVIDIA: install nvidia-container-toolkit
-#
-# Note: ROCm is unsupported — local chat requires NVIDIA CUDA. The ARM64
-# service runs without a GPU, so the mounted .env MUST set
-# ARIA_VLLM_REMOTE=true together with CHAT_OPENAI_API /
-# ARIA_VLLM_API_KEY / CHAT_MODEL, or `aria init` aborts on first boot.
+# Aria connects to an external OpenAI-compatible engine (run it separately,
+# e.g. vLLM, llama.cpp, MLX, SGLang). The GPU reservation is only needed if
+# you want the optional docling worker to use an NVIDIA GPU.
 # ─────────────────────────────────────────────────────────────────────────────
 
 services:
-  # ── Aria (CUDA / CPU — local vLLM) ───────────────────────────────────────
+  # ── Aria (AMD64) ───────────────────────────────────────────────────────────
   aria:
-    image: ghcr.io/malvavisc0/aria-ai-cuda:latest
+    image: ghcr.io/malvavisc0/aria-ai:latest
     container_name: aria
     ports:
       - "${ARIA_SERVER_PORT:-9876}:9876"
@@ -33,7 +29,7 @@ services:
               capabilities: [gpu]
     restart: unless-stopped
 
-  # ── Aria ARM64 (Raspberry Pi 4 — remote LLM or CPU-only) ────────────────
+  # ── Aria ARM64 (Raspberry Pi and similar boards) ───────────────────────────
   # Usage: docker compose up -d aria-arm64
   aria-arm64:
     profiles: ["arm64"]

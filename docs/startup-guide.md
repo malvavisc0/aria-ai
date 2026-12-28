@@ -6,8 +6,8 @@ This guide covers first-run setup, the terminal assistant, and the headless API.
 
 - Python 3.12+
 - `uv` (recommended) or `pip`
+- An OpenAI-compatible inference engine (local or remote; Aria does not launch one)
 - 16 GB+ system RAM
-- GPU with 8 GB+ VRAM for local vLLM (or a remote OpenAI-compatible endpoint)
 
 ## First run
 
@@ -16,15 +16,16 @@ uv sync
 aria init
 ```
 
-`aria init` detects hardware, chooses local vLLM or a remote endpoint, installs
-the optional binaries, downloads models, writes `.env`, and creates the native
-SQLite schema. It is idempotent; re-running preserves your `.env` edits.
+`aria init` detects hardware, prompts for your OpenAI-compatible endpoint,
+installs the optional binaries, downloads models, writes `.env`, and creates
+the native SQLite schema. It is idempotent; re-running preserves your `.env`
+edits.
 
-Non-interactive and remote examples:
+Non-interactive and scripted examples:
 
 ```bash
 aria init --non-interactive
-aria init --mode remote --remote-url https://api.openai.com/v1 \
+aria init --endpoint-url https://api.openai.com/v1 \
   --api-key sk-... --model gpt-4o
 aria init --dry-run
 ```
@@ -95,13 +96,13 @@ should always send it — without it all callers share one namespace.
 `aria.core.lifecycle.startup()` performs, in order:
 
 1. Logging/tracing and the native conversation store.
-2. Embeddings load (concurrent with vLLM).
-3. Local vLLM start (or adopt an already-healthy server) / remote probe.
+2. Embeddings load (concurrent with the endpoint probe).
+3. Chat endpoint health probe (`{CHAT_OPENAI_API}/models`).
 4. Chat LLM client, ChromaDB, and orphaned-collection cleanup.
 5. Agent workflow and prompt enhancer.
 6. Browser and knowledge-hub services.
 
-`shutdown()` drains memory, stops browser/vLLM, disposes the store, and
+`shutdown()` drains memory, stops the browser, disposes the store, and
 removes log sinks. The CLI and API both call these functions.
 
 ## Data layout
@@ -110,7 +111,7 @@ removes log sinks. The CLI and API both call these functions.
 ~/.aria/
 ├── workspace/      agent workspace (uploads, reports, citations)
 ├── bin/            downloaded binaries
-├── venvs/          isolated vLLM/docling environments
+├── venvs/          isolated docling environment
 ├── logs/           runtime logs
 ├── models/         model files
 ├── db/             aria.db + chromadb
@@ -124,9 +125,9 @@ removes log sinks. The CLI and API both call these functions.
 - **Legacy database error** — the new store does not migrate the Chainlit
   schema. Delete `~/.aria/db/aria.db` and `~/.aria/db/chromadb/` (or use a
   fresh `ARIA_HOME`), then rerun `aria init`.
-- **vLLM not healthy** — run `aria llm status` / `aria llm install`, or set
-  `ARIA_VLLM_REMOTE=true` and configure `CHAT_OPENAI_API`.
-- **Logs** — `~/.aria/logs/debug.log`, `tools.log`, and the vLLM logs.
+- **LLM endpoint unreachable** — verify your engine is running and
+  `CHAT_OPENAI_API` / `CHAT_MODEL` point at it (`aria server status`).
+- **Logs** — `~/.aria/logs/debug.log` and `tools.log`.
 - **Preflight** — `ax doctor preflight`.
 
 ## Entry points

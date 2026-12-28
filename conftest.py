@@ -164,14 +164,6 @@ def _isolate_data_dirs(tmp_path, monkeypatch):
             aria_home / "server.json",
         )
 
-    _server_vllm = _get_cached_module("aria.server.vllm")
-    if _server_vllm is not None:
-        monkeypatch.setattr(
-            _server_vllm.VllmServerManager,
-            "PID_FILE",
-            aria_home / "vllm_servers.json",
-        )
-
     browser_dir = workspace_dir / "browser"
     browser_dir.mkdir(parents=True, exist_ok=True)
 

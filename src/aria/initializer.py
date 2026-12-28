@@ -74,47 +74,72 @@ def generate_secret() -> str:
 
 
 def setup_env_file() -> bool:
-    """Create .env from .env.example with generated secret and network IP.
+    """Ensure ``$ARIA_HOME/.env`` exists and carries a valid auth secret.
 
-    Creates the .env file in ARIA_HOME (defaults to ~/.aria).
-    If a .env was already loaded into the environment (Docker mount),
-    generates a missing ARIA_AUTH_SECRET and persists it to the
-    ARIA_HOME .env file (the mounted config is typically read-only) so
-    the secret survives container restarts.
+    Creates the file from the packaged template when absent. When the file
+    already exists (e.g. copied from ``.env.example``) but its
+    ``ARIA_AUTH_SECRET`` is blank/placeholder, the secret is generated and
+    persisted in place so ``is_initialized()`` and API auth stop failing.
+    A process-env secret takes precedence; the stored secret is reused
+    otherwise and also exported to ``os.environ``.
+
+    Returns:
+        True when the file was created or its secret was persisted.
     """
     import os
+
+    from aria.helpers.dotenv import parse_dotenv, write_dotenv
 
     aria_home = Path(os.environ.get("ARIA_HOME", Path.home() / ".aria"))
     aria_home.mkdir(parents=True, exist_ok=True)
     env_file = aria_home / ".env"
 
-    if env_file.exists():
-        return False
+    created = not env_file.exists()
+    if created:
+        env_example_ref = files("aria").joinpath(".env.example")
+        with as_file(env_example_ref) as env_example:
+            copyfile(env_example, env_file)
 
-    # Both paths seed from the packaged template so every key keeps a
-    # documented default; the secret is then generated into the file.
-    env_example_ref = files("aria").joinpath(".env.example")
-    with as_file(env_example_ref) as env_example:
-        copyfile(env_example, env_file)
-
-    # Pre-loaded configuration (container with a mounted .env, or an
-    # operator's shell): process env values keep winning at load time,
-    # but the file must still hold the full template — otherwise only
-    # the secret is persisted and every other default is lost on the
-    # next boot.
-    preloaded = bool(os.environ.get("CHAT_MODEL") or os.environ.get("CHAT_OPENAI_API"))
-
+    # Process env wins (Docker mount / operator shell); otherwise reuse a
+    # valid persisted secret, otherwise generate one.
     env_secret = os.environ.get("ARIA_AUTH_SECRET", "").strip()
-    secret = env_secret if _has_valid_secret(env_secret) else generate_secret()
-    if preloaded and not _has_valid_secret(env_secret):
-        # The mounted config may leave the secret blank; persist one so
-        # it survives container restarts.
+    values, raw_lines = parse_dotenv(env_file)
+    file_secret = values.get("ARIA_AUTH_SECRET", "")
+    if _has_valid_secret(env_secret):
+        secret = env_secret
+    elif _has_valid_secret(file_secret):
+        secret = file_secret
+    else:
+        secret = generate_secret()
+
+    if not created:
+        if _has_valid_secret(file_secret) and not _has_valid_secret(env_secret):
+            os.environ["ARIA_AUTH_SECRET"] = file_secret
+            return False
+        if file_secret == secret and _has_valid_secret(secret):
+            os.environ["ARIA_AUTH_SECRET"] = secret
+            return False
+        values["ARIA_AUTH_SECRET"] = secret
+        try:
+            write_dotenv(env_file, values, raw_lines)
+            env_file.chmod(0o600)
+        except OSError:
+            os.environ["ARIA_AUTH_SECRET"] = secret
+            console.print(
+                "   [yellow]⚠[/yellow] .env is read-only — "
+                "generated ARIA_AUTH_SECRET for this run only"
+            )
+            return False
         os.environ["ARIA_AUTH_SECRET"] = secret
+        console.print("   [green]✓[/green] Persisted ARIA_AUTH_SECRET")
+        return True
+
+    preloaded = bool(os.environ.get("CHAT_MODEL") or os.environ.get("CHAT_OPENAI_API"))
     content = env_file.read_text()
     content = content.replace("ARIA_AUTH_SECRET =", f"ARIA_AUTH_SECRET = {secret}")
-
     env_file.write_text(content)
     env_file.chmod(0o600)
+    os.environ["ARIA_AUTH_SECRET"] = secret
 
     if preloaded:
         console.print("   [green]✓[/green] Created .env from template")

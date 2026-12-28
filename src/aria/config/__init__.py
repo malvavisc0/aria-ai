@@ -69,7 +69,7 @@ def reload_env() -> None:
 
     from aria.config import api, models, pdf
     from aria.config.api import _ENV_CLASS_BODIES
-    from aria.config.folders import Bin, Knowledge, Models, Venvs
+    from aria.config.folders import Bin, Knowledge, Models
 
     exec_globals = {
         "get_optional_env": get_optional_env,
@@ -80,10 +80,9 @@ def reload_env() -> None:
         "Bin": Bin,
         "Knowledge": Knowledge,
         "Models": Models,
-        "Venvs": Venvs,
     }
     for cls in (
-        api.Vllm,
+        api.Llm,
         api.KnowledgeHub,
         api.Research,
         api.Memory,

@@ -1,13 +1,12 @@
-"""``aria init`` — bootstrap Aria_HOME, detect hardware, pick a chat mode,
-install binaries, and download models.
+"""``aria init`` — bootstrap Aria_HOME, detect hardware, configure the
+LLM endpoint, install binaries, and download models.
 
-Splits all initialization out of the ``aria server start`` hot path. The
-feature matrix (chat mode × GPU) lives in :mod:`aria.bootstrap`; mode and
-choice resolution lives in :mod:`aria.cli.init_mode`; this command drives
-them and prints a progress + summary report.
+Feature application lives in :mod:`aria.bootstrap`; choice resolution lives
+in :mod:`aria.cli.init_mode`; this command drives them and prints a progress
++ summary report.
 
-Flow (plan §4): bootstrap → detect → choose mode → apply features →
-install binaries → download models → small-GPU warn → preflight → summary.
+Flow: bootstrap → detect → choose endpoint/vision → apply features →
+install binaries → download models → preflight → summary.
 Any failure aborts with a non-zero exit and a hint (fail fast, no partial
 state silently kept). Idempotent: re-runs skip already-installed pieces.
 """
@@ -24,15 +23,15 @@ from rich.panel import Panel
 from rich.table import Table
 
 from aria.bootstrap import (
-    CHAT_MODE_LOCAL,
     FeatureChoices,
     HardwareProfile,
+    InitReport,
     detect_hardware,
     is_init_completed,
     run_init,
     write_init_completed_marker,
 )
-from aria.cli.init_mode import _build_choices, _resolve_chat_mode
+from aria.cli.init_mode import _resolve_choices
 
 app = typer.Typer(
     name="init",
@@ -53,15 +52,14 @@ def _print_hardware_summary(hw: HardwareProfile) -> None:
         )
     elif hw.has_rocm:
         console.print(
-            "[yellow]⚠[/yellow] AMD ROCm detected — local chat is NVIDIA-only "
-            "this iteration. Use Remote mode."
+            "[dim]AMD ROCm detected — docling will run on CPU unless configured.[/dim]"
         )
     else:
-        console.print("[dim]No NVIDIA GPU detected. Remote mode required.[/dim]")
+        console.print("[dim]No NVIDIA GPU detected — docling will run on CPU.[/dim]")
 
 
-def _install_binaries(mode: str, dry_run: bool) -> list[str]:
-    """Install binaries (plan step 5). Returns the list of installed labels."""
+def _install_binaries(dry_run: bool) -> list[str]:
+    """Install binaries. Returns the list of installed labels."""
     if dry_run:
         console.print("[dim][dry-run] would install binaries[/dim]")
         return []
@@ -76,22 +74,15 @@ def _install_binaries(mode: str, dry_run: bool) -> list[str]:
     if was_installed:
         console.print("[green]✓[/green] Obscura already installed")
 
-    if mode == CHAT_MODE_LOCAL:
-        from aria.scripts.vllm import install_vllm, is_vllm_installed
-
-        if not is_vllm_installed():
-            console.print("[cyan]→[/cyan] Installing vLLM (CUDA target)...")
-            install_vllm()
-            installed.append("vllm")
-        else:
-            console.print("[green]✓[/green] vLLM already installed")
-    else:
-        console.print("[dim]Remote mode — skipping vLLM install[/dim]")
-
+    from aria.config.pdf import Pdf
     from aria.scripts.docling import install_docling
     from aria.scripts.docling import is_installed as docling_installed
 
-    if not docling_installed():
+    if Pdf.backend == "markitdown":
+        console.print(
+            "[dim]ARIA_PDF_BACKEND=markitdown — skipping docling install[/dim]"
+        )
+    elif not docling_installed():
         console.print("[cyan]→[/cyan] Installing docling worker...")
         install_docling()
         installed.append("docling")
@@ -101,19 +92,38 @@ def _install_binaries(mode: str, dry_run: bool) -> list[str]:
     return installed
 
 
-def _download_chat_and_embeddings(mode: str) -> list[str]:
-    """Download chat (local only) + embeddings via the shared building block.
+def _download_embeddings() -> list[str]:
+    """Download the embeddings model via the shared building block.
 
-    Returns the aliases that were newly downloaded (remote-skip and
-    skip-if-present are handled by ``ensure_models_downloaded``).
+    Returns the aliases that were newly downloaded (skip-if-present is
+    handled by ``ensure_models_downloaded``). The chat model is served by
+    the external engine.
     """
-    from aria.config.models import Chat, Embeddings
+    from aria.config.models import Embeddings
+
+    if Embeddings.backend == "onnx":
+        try:
+            source = Embeddings.source
+        except ValueError:
+            return []
+        cache = Path(Embeddings.fastembed_cache)
+        if cache.is_dir() and any(cache.rglob("*.onnx")):
+            console.print("[green]✓[/green] ONNX embeddings already cached")
+            return []
+        console.print(f"[cyan]→[/cyan] Downloading ONNX embeddings ({source})...")
+        from aria.llm._embeddings_onnx import prefetch_fastembed_model
+
+        prefetch_fastembed_model(
+            source,
+            cache_dir=Embeddings.fastembed_cache,
+            threads=Embeddings.threads,
+            onnx_file=Embeddings.onnx_file,
+        )
+        return ["embeddings"]
+
     from aria.server.lifecycle import ensure_models_downloaded
 
-    candidates: list[tuple[str, str]] = []
-    if mode == CHAT_MODE_LOCAL:
-        candidates.append(("chat", Chat.model_path))
-    candidates.append(("embeddings", Embeddings.model_path))
+    candidates: list[tuple[str, str]] = [("embeddings", Embeddings.model_path)]
     present_before = {alias: bool(p and Path(p).is_dir()) for alias, p in candidates}
     ensure_models_downloaded(progress=lambda m: console.print(f"[dim]{m}[/dim]"))
     return [
@@ -128,6 +138,11 @@ def _download_docling_model() -> str | None:
     from aria.config.huggingface import HuggingFace
     from aria.config.pdf import Pdf
 
+    if Pdf.backend == "markitdown":
+        console.print(
+            "[dim]ARIA_PDF_BACKEND=markitdown — skipping docling model download[/dim]"
+        )
+        return None
     if Pdf.is_model_cached():
         console.print("[green]✓[/green] Docling model already downloaded")
         return None
@@ -138,14 +153,12 @@ def _download_docling_model() -> str | None:
     return "docling"
 
 
-def _download_models(
-    mode: str, dry_run: bool, preload_reranker: bool = False
-) -> list[str]:
-    """Download models (plan step 6). Returns the list of downloaded labels."""
+def _download_models(dry_run: bool, preload_reranker: bool = False) -> list[str]:
+    """Download models. Returns the list of downloaded labels."""
     if dry_run:
         console.print("[dim][dry-run] would download models[/dim]")
         return []
-    downloaded = _download_chat_and_embeddings(mode)
+    downloaded = _download_embeddings()
     if (label := _download_docling_model()) is not None:
         downloaded.append(label)
     if preload_reranker and (label := _download_reranker_model()) is not None:
@@ -182,13 +195,6 @@ def _download_reranker_model() -> str | None:
         return None
 
 
-def _add_tier_rows(table: Table, report) -> None:
-    if report.tier and report.tier.chat_model:
-        table.add_row("Tier model", report.tier.chat_model)
-        table.add_row("Tier context", str(report.tier.context_size))
-        table.add_row("Tier quant", report.tier.quant or "")
-
-
 def _vision_note(interactive: bool, choices: FeatureChoices) -> str | None:
     """Make off-by-default vision discoverable in interactive mode."""
     if interactive and not choices.vision:
@@ -197,7 +203,7 @@ def _vision_note(interactive: bool, choices: FeatureChoices) -> str | None:
 
 
 def _print_summary(
-    report,
+    report: InitReport,
     installed: list[str],
     downloaded: list[str],
     interactive: bool,
@@ -206,9 +212,11 @@ def _print_summary(
     table = Table(title="Aria init complete", show_header=True)
     table.add_column("Property", style="cyan", width=18)
     table.add_column("Value", style="green")
-    table.add_row("Chat mode", report.chat_mode)
     table.add_row("NVIDIA GPU", "yes" if report.hardware.has_nvidia_gpu else "no")
-    _add_tier_rows(table, report)
+    if choices.endpoint_url:
+        table.add_row("LLM endpoint", choices.endpoint_url)
+    if choices.model:
+        table.add_row("Chat model", choices.model)
     note = _vision_note(interactive, choices)
     if note:
         table.add_row("Vision", note)
@@ -240,32 +248,14 @@ def _print_preflight_failures(out: Console, failures) -> None:
 
 
 def _verify_preflight(dry_run: bool) -> None:
-    """Run preflight (step 8); exit 1 on a hard failure.
-
-    Hardware-fit findings (KV-cache / memory budget) are advisories in the
-    init context: init does not run ``aria config optimize`` (tier values
-    are the defaults) and vLLM clamps the context at runtime
-    (``_clamp_context_to_gpu_kv``), so a fresh GPU container must not be
-    killed by them. Everything else init itself installs or writes
-    (environment, binaries, models, storage, tools, …) still hard-fails.
-    """
+    """Run preflight; exit 1 on any failure."""
     if dry_run:
         return
     from aria.preflight import run_preflight_checks
 
     result = run_preflight_checks()
-    hardware_failures = [f for f in result.failures if f.category == "hardware"]
-    hard_failures = [f for f in result.failures if f.category != "hardware"]
-
-    if hardware_failures:
-        console.print(
-            "[yellow]⚠ Hardware-fit advisories (non-fatal — tune with "
-            "`aria config optimize`; vLLM clamps context at runtime):[/yellow]"
-        )
-        _print_preflight_failures(console, hardware_failures)
-
-    if hard_failures:
-        _print_preflight_failures(error_console, hard_failures)
+    if result.failures:
+        _print_preflight_failures(error_console, result.failures)
         raise typer.Exit(1)
 
     console.print("[green]✓[/green] Preflight passed")
@@ -273,26 +263,25 @@ def _verify_preflight(dry_run: bool) -> None:
 
 def _bootstrap_aria_home() -> None:
     """Step 1 — env file, dirs, DB, logs (idempotent)."""
+    from aria.bootstrap import env_path
     from aria.initializer import (
         is_initialized,
         run_initialization,
     )
 
-    if not is_initialized():
+    if not is_initialized() or not env_path().exists():
         console.print("[cyan]→[/cyan] Bootstrapping ARIA_HOME...")
         run_initialization()
 
 
 def _apply_features(
-    resolved_mode: str,
     hw: HardwareProfile,
     choices: FeatureChoices,
     dry_run: bool,
-):
-    """Step 4 — write the feature matrix, then reload env from disk."""
-    console.print("[cyan]→[/cyan] Applying feature matrix...")
+) -> InitReport:
+    """Write init choices to .env, then reload env from disk."""
+    console.print("[cyan]→[/cyan] Applying configuration...")
     report = run_init(
-        resolved_mode,
         hw,
         choices,
         dry_run=dry_run,
@@ -306,10 +295,10 @@ def _apply_features(
     return report
 
 
-def _finalize(report, resolved_mode: str, dry_run: bool) -> None:
-    """Steps 7-9 tail — warning, marker, sanity check.
+def _finalize(report: InitReport, dry_run: bool) -> None:
+    """Warning, marker, and sanity check tail.
 
-    The marker lands only after a fully successful init (Decision 3):
+    The marker lands only after a fully successful init:
     ``run_init`` deferred it (``write_marker=False``) so install/download/
     preflight failures abort before the entry-point gate passes.
     """
@@ -317,26 +306,38 @@ def _finalize(report, resolved_mode: str, dry_run: bool) -> None:
         return
     if report.warning:
         console.print(f"[yellow]⚠ {report.warning}[/yellow]")
-    write_init_completed_marker(resolved_mode, report.tier)
+    write_init_completed_marker()
     if not is_init_completed():
         error_console.print("[red]✗[/red] Init completed but marker missing")
         raise typer.Exit(1)
 
 
+def _restore_env_snapshot(env_file: Path, snapshot: bytes | None) -> None:
+    """Roll back init's ``.env`` writes after a later step fails."""
+    if snapshot is None:
+        if env_file.exists():
+            env_file.unlink()
+        return
+    if env_file.exists() and env_file.read_bytes() == snapshot:
+        return
+    try:
+        env_file.write_bytes(snapshot)
+    except OSError:
+        # Read-only mount was never written anyway; nothing to roll back.
+        pass
+
+
 @app.callback(invoke_without_command=True)
 def init_command(
-    mode: Annotated[
+    endpoint_url: Annotated[
         str | None,
-        typer.Option("--mode", help="Chat mode: local or remote."),
-    ] = None,
-    remote_url: Annotated[
-        str | None, typer.Option("--remote-url", help="Remote endpoint URL.")
+        typer.Option("--endpoint-url", help="OpenAI-compatible endpoint URL."),
     ] = None,
     api_key: Annotated[
-        str | None, typer.Option("--api-key", help="Remote endpoint API key.")
+        str | None, typer.Option("--api-key", help="Endpoint API key.")
     ] = None,
     model: Annotated[
-        str | None, typer.Option("--model", help="Remote model name.")
+        str | None, typer.Option("--model", help="Chat model name.")
     ] = None,
     with_vision: Annotated[
         bool, typer.Option("--with-vision", help="Enable vision/image uploads.")
@@ -356,7 +357,7 @@ def init_command(
         typer.Option("--dry-run", help="Print the plan, change nothing."),
     ] = False,
 ) -> None:
-    """Bootstrap ARIA_HOME, detect hardware, install binaries, download models."""
+    """Bootstrap ARIA_HOME, configure the LLM endpoint, install binaries, download models."""
     if dry_run:
         # A dry run changes nothing: bootstrapping (env file, dirs, DB,
         # logs) would violate that contract on a fresh ARIA_HOME.
@@ -364,43 +365,46 @@ def init_command(
     else:
         _bootstrap_aria_home()
 
-    # Step 2 — detect hardware
+    # Detect hardware
     hw = detect_hardware()
     _print_hardware_summary(hw)
 
-    # Step 3 — choose chat mode + build choices
-    resolved_mode, prompted = _resolve_chat_mode(mode, hw, non_interactive, dry_run)
-    choices = _build_choices(
-        resolved_mode,
-        non_interactive,
-        prompted.remote_url or remote_url,
-        prompted.remote_api_key or api_key,
-        prompted.remote_model or model,
-        with_vision,
-        no_vision,
+    # Resolve endpoint + vision choices
+    choices = _resolve_choices(
+        non_interactive=non_interactive,
+        dry_run=dry_run,
+        endpoint_url=endpoint_url,
+        api_key=api_key,
+        model=model,
+        with_vision=with_vision,
+        no_vision=no_vision,
     )
 
-    # Step 4 — apply features + reload env
-    report = _apply_features(resolved_mode, hw, choices, dry_run)
+    from aria.bootstrap import env_path
 
-    # Steps 5 & 6 — install binaries + download models
-    installed = _install_binaries(resolved_mode, dry_run)
-    preload_reranker = (
-        sys.stdin.isatty() and not non_interactive and not dry_run and mode is None
-    )
-    downloaded = _download_models(
-        resolved_mode, dry_run, preload_reranker=preload_reranker
-    )
+    env_file = env_path()
+    env_snapshot = env_file.read_bytes() if env_file.exists() else None
+    try:
+        # Apply choices + reload env
+        report = _apply_features(hw, choices, dry_run)
 
-    # Step 8 — verify (preflight); hardware-fit findings are advisory only
-    _verify_preflight(dry_run)
+        # Install binaries + download models
+        installed = _install_binaries(dry_run)
+        preload_reranker = sys.stdin.isatty() and not non_interactive and not dry_run
+        downloaded = _download_models(dry_run, preload_reranker=preload_reranker)
 
-    # Step 9 — summary, then the completion marker on success only
-    _print_summary(
-        report,
-        installed,
-        downloaded,
-        interactive=mode is None and not non_interactive and not dry_run,
-        choices=choices,
-    )
-    _finalize(report, resolved_mode, dry_run)
+        # Verify (preflight)
+        _verify_preflight(dry_run)
+
+        # Summary, then the completion marker on success only
+        _print_summary(
+            report,
+            installed,
+            downloaded,
+            interactive=not non_interactive and not dry_run,
+            choices=choices,
+        )
+        _finalize(report, dry_run)
+    except BaseException:
+        _restore_env_snapshot(env_file, env_snapshot)
+        raise

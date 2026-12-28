@@ -30,7 +30,7 @@ This guide walks through deploying Aria on a Raspberry Pi (ARM64) using Docker. 
 | **Network** | Ethernet or Wi-Fi | Ethernet (for stability) |
 | **OS** | 64-bit Raspberry Pi OS / Ubuntu / DietPi | Raspberry Pi OS Lite (64-bit) |
 
-> **No GPU required.** The Pi ARM64 image connects to a remote LLM endpoint or runs in CPU-only mode. Local model inference on the Pi is not practical — you must point Aria at a remote vLLM, OpenAI-compatible, or OpenRouter API.
+> **No GPU required.** The Pi ARM64 image connects to a remote LLM endpoint or runs in CPU-only mode. Local model inference on the Pi is not practical — you must point Aria at a self-hosted OpenAI-compatible engine or a remote API such as OpenRouter.
 
 ---
 
@@ -189,13 +189,12 @@ ARIA_AUTH_SECRET = <your-generated-secret>
 MAX_ITERATIONS = 50
 TOKEN_LIMIT_RATIO = 0.90
 
-# ── LLM backend (remote — no GPU required) ──────────────────────────────────
+# ── LLM endpoint (OpenAI-compatible engine) ────────────────────────────────
 CHAT_OPENAI_API = https://freellm.getalife.foundation/v1
 CHAT_MODEL = auto
 CHAT_CONTEXT_SIZE = 262144
 ARIA_MAX_TOKENS = 8192
-ARIA_VLLM_API_KEY = <your-api-key>
-ARIA_VLLM_REMOTE = true
+CHAT_API_KEY = <your-api-key>
 
 # ── Embeddings model (loaded in-process via HuggingFace) ────────────────────
 # Use a lightweight model for Raspberry Pi to avoid OOM.
@@ -222,17 +221,15 @@ The example above uses a free OpenAI-compatible endpoint. You can replace it wit
 ```bash
 CHAT_OPENAI_API = https://freellm.getalife.foundation/v1
 CHAT_MODEL = auto
-ARIA_VLLM_API_KEY = <your-api-key>
-ARIA_VLLM_REMOTE = true
+CHAT_API_KEY = <your-api-key>
 ```
 
-**Option B — Remote vLLM server (self-hosted GPU machine):**
+**Option B — Self-hosted engine on a GPU machine:**
 
 ```bash
 CHAT_OPENAI_API = http://YOUR-GPU-SERVER:9090/v1
 CHAT_MODEL = <model-name>
-ARIA_VLLM_API_KEY = sk-aria
-ARIA_VLLM_REMOTE = true
+CHAT_API_KEY = sk-aria
 ```
 
 **Option C — OpenRouter (cloud API):**
@@ -241,8 +238,7 @@ ARIA_VLLM_REMOTE = true
 CHAT_OPENAI_API = https://openrouter.ai/api/v1
 CHAT_MODEL = anthropic/claude-sonnet-4
 CHAT_CONTEXT_SIZE = 131072
-ARIA_VLLM_API_KEY = sk-or-YOUR-KEY
-ARIA_VLLM_REMOTE = true
+CHAT_API_KEY = sk-or-YOUR-KEY
 ```
 
 ### Key Configuration Notes
@@ -252,7 +248,6 @@ ARIA_VLLM_REMOTE = true
 | `ARIA_HOME = /app` | Must match the container volume mount path |
 | `ARIA_SERVER_HOST = 0.0.0.0` | Must bind to all interfaces inside Docker |
 | `BYPARR_API_URL = http://byparr:8191` | Uses Docker hostname `byparr` |
-| `ARIA_VLLM_REMOTE = true` | Required for remote LLM endpoints (no local GPU) |
 | `TOKEN_LIMIT_RATIO = 0.90` | Fraction of context window reserved for memory (0.90 = 90%) |
 | `EMBEDDINGS_CONTEXT_SIZE` | Chat-history token flush budget per overflow cycle — not the model's input window |
 
@@ -470,7 +465,6 @@ uv tool upgrade aria-ai
 ### Aria can't reach the remote LLM
 
 1. Verify the endpoint from the Pi: `curl -H "Authorization: Bearer YOUR_KEY" http://YOUR-SERVER/v1/models`
-2. Ensure `ARIA_VLLM_REMOTE = true` is set in Aria's `.env`
 3. Check the Aria logs: `docker compose logs aria`
 
 ### Aria fails to bind on an address

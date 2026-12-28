@@ -25,7 +25,7 @@ from sqlalchemy.pool import StaticPool
 from textual.widgets import Label
 
 import aria.tui.app as app_module
-from aria.config.api import Vllm
+from aria.config.api import Llm
 from aria.core.capabilities import Capability, Status
 from aria.core.engine import ConversationEngine
 from aria.core.render import sources_footer
@@ -50,7 +50,7 @@ SESSION_GRID = (150, 50)  # cells, matching the session scene size
 def _fake_healthy_runtime() -> None:
     """Make the session panel show a healthy machine.
 
-    The headless run has no live vLLM endpoint and no tool services, so the
+    The headless run has no live LLM endpoint and no tool services, so the
     real probes would paint error chrome (red endpoint, "tools not loaded").
     Patch the two probes at their app-module names: the UI code stays real.
     """
@@ -193,7 +193,7 @@ def _convert(
 
 async def _shoot(name: str, size: tuple[int, int], theme: str, scene: str) -> None:
     store, user, conversation, engine = _build()
-    Vllm.chat_context_size = 131072
+    Llm.chat_context_size = 131072
     app = AriaTUI(
         engine, store, user, conversation, model="Qwen3.6-35B-A3B", remote=True
     )

@@ -4,9 +4,12 @@ Verifies that all required dependencies are in place before starting
 the Aria runtime:
   - Required environment variables are set
   - Data folder exists
-  - vLLM is installed (Python package)
-  - All required models are configured (chat, embeddings)
-  - Model paths exist (local dirs or HF snapshots)
+  - Browser and optional docling worker are installed
+  - Vision state is reported
+  - Embeddings model is configured and available
+  - Token limit is within context bounds
+  - LLM endpoint connectivity is reported
+  - Knowledge database and agent tools are available
 
 Example:
     ```python
@@ -22,16 +25,11 @@ Example:
 
 from aria.preflight.checks_basic import (
     REQUIRED_ENV_VARS,
-    _check_binaries,
     _check_browser,
     _check_data_folder,
     _check_docling,
     _check_env_vars,
     _check_vision,
-)
-from aria.preflight.checks_hardware import (
-    _check_kv_cache_memory,
-    _check_memory_requirements,
 )
 from aria.preflight.checks_models import (
     _check_models,
@@ -58,18 +56,14 @@ def run_preflight_checks() -> PreflightResult:
     Checks performed (all run before returning so every failure is reported):
         1. All required environment variables are set
         2. Data folder exists
-        3. vLLM is installed
-        4. Browser is installed
-        5. Docling worker is installed
-        6. Vision (image upload) state — informational, never blocks
-        7. Chat model is configured and downloaded
-        8. Embeddings model is configured and downloaded
-        9. Token limit is within context bounds
-       10. Memory requirements fit available hardware
-       11. KV cache memory fits VRAM or can be offloaded to RAM
-       12. LLM server connectivity (informational)
-       13. Knowledge database access
-       14. Tool loading
+        3. Browser is installed
+        4. Docling worker is installed
+        5. Vision (image upload) state — informational, never blocks
+        6. Embeddings model is configured and downloaded
+        7. Token limit is within context bounds
+        8. LLM endpoint connectivity (informational)
+        9. Knowledge database access
+       10. Tool loading
 
     Returns:
         PreflightResult with pass/fail status and all check details.
@@ -78,14 +72,11 @@ def run_preflight_checks() -> PreflightResult:
 
     _check_env_vars(checks)
     _check_data_folder(checks)
-    _check_binaries(checks)
     _check_browser(checks)
     _check_docling(checks)
     _check_vision(checks)
     _check_models(checks)
     _check_token_limit(checks)
-    _check_memory_requirements(checks)
-    _check_kv_cache_memory(checks)
     _check_llm_server(checks)
     _check_memory_db(checks)
     _check_tool_loading(checks)

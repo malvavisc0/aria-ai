@@ -1,4 +1,4 @@
-"""Tests for aria.core.vllm_lifecycle — served context window resolution."""
+"""Tests for aria.core.llm_lifecycle — endpoint probe and context window."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from aria.core import vllm_lifecycle
+from aria.core import llm_lifecycle
 from aria.core.state import get_state
 from aria.llm.tests.helpers import patch_llm_config
 
@@ -24,8 +24,8 @@ async def test_resolve_context_window_records_served_size(
     async def fake_fetch(*args: object, **kwargs: object) -> int | None:
         return 32768
 
-    monkeypatch.setattr(vllm_lifecycle, "fetch_context_window", fake_fetch)
-    await vllm_lifecycle._resolve_context_window()
+    monkeypatch.setattr(llm_lifecycle, "fetch_context_window", fake_fetch)
+    await llm_lifecycle._resolve_context_window()
     assert get_state().context_window == 32768
     assert llm.context_window == 32768
 
@@ -41,8 +41,8 @@ async def test_resolve_context_window_keeps_llm_window_when_unadvertised(
     async def fake_fetch(*args: object, **kwargs: object) -> int | None:
         return None
 
-    monkeypatch.setattr(vllm_lifecycle, "fetch_context_window", fake_fetch)
-    await vllm_lifecycle._resolve_context_window()
+    monkeypatch.setattr(llm_lifecycle, "fetch_context_window", fake_fetch)
+    await llm_lifecycle._resolve_context_window()
     assert get_state().context_window is None
     assert llm.context_window == 131072
 
@@ -56,8 +56,8 @@ async def test_resolve_context_window_reuses_preloaded_probe_payload(
     async def fail_fetch(*args: object, **kwargs: object) -> int | None:
         raise AssertionError("preloaded payload must skip the HTTP probe")
 
-    monkeypatch.setattr(vllm_lifecycle, "fetch_context_window", fail_fetch)
-    await vllm_lifecycle._resolve_context_window(
+    monkeypatch.setattr(llm_lifecycle, "fetch_context_window", fail_fetch)
+    await llm_lifecycle._resolve_context_window(
         {"data": [{"id": "test-model", "max_model_len": 8192}]}
     )
     assert get_state().context_window == 8192
@@ -89,7 +89,7 @@ class _FakeClient:
 
 
 class _FakeHealthOnlyClient:
-    """Answers ``/health`` with 200 (vLLM-style endpoint, no payload)."""
+    """Answers ``/health`` with 200 (root health route, no payload)."""
 
     async def __aenter__(self) -> _FakeHealthOnlyClient:
         return self
@@ -102,21 +102,21 @@ class _FakeHealthOnlyClient:
         return _FakeResp(200)
 
 
-async def test_probe_remote_vllm_returns_models_payload(
+async def test_probe_endpoint_returns_models_payload(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     patch_llm_config(monkeypatch)
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: _FakeClient())
-    ready, payload = await vllm_lifecycle._probe_remote_vllm("http://host/v1")
+    ready, payload = await llm_lifecycle._probe_endpoint("http://host/v1")
     assert ready
     assert payload == {"data": [{"id": "m", "max_model_len": 4096}]}
 
 
-async def test_probe_remote_vllm_health_first_has_no_payload(
+async def test_probe_endpoint_health_first_has_no_payload(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     patch_llm_config(monkeypatch)
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: _FakeHealthOnlyClient())
-    ready, payload = await vllm_lifecycle._probe_remote_vllm("http://host/v1")
+    ready, payload = await llm_lifecycle._probe_endpoint("http://host/v1")
     assert ready
     assert payload is None

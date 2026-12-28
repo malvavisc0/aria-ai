@@ -12,7 +12,7 @@ Sub-commands:
     Setup & diagnostics:
         config, init, storage, system
     Models & services:
-        browser, documents, llm, models, server
+        browser, documents, models, server
     Workspace & data:
         knowledge, mcp, threads, users
 
@@ -50,9 +50,6 @@ from aria.cli import (
 from aria.cli import (
     documents as documents_cli,
 )
-from aria.cli import (
-    llm as llm_cli,
-)
 from aria.cli.chat import ask, chat
 
 app = typer.Typer(
@@ -74,7 +71,6 @@ app.add_typer(storage.app, name="storage", rich_help_panel="Setup & diagnostics"
 app.add_typer(system.app, name="system", rich_help_panel="Setup & diagnostics")
 app.add_typer(browser.app, name="browser", rich_help_panel="Models & services")
 app.add_typer(documents_cli.app, name="documents", rich_help_panel="Models & services")
-app.add_typer(llm_cli.app, name="llm", rich_help_panel="Models & services")
 app.add_typer(models.app, name="models", rich_help_panel="Models & services")
 app.add_typer(server.app, name="server", rich_help_panel="Models & services")
 app.add_typer(knowledge.app, name="knowledge", rich_help_panel="Workspace & data")

@@ -1,9 +1,9 @@
-"""Chat-mode and feature-choice resolution for ``aria init``.
+"""Endpoint and feature-choice resolution for ``aria init``.
 
 Everything that turns flags / env vars / interactive prompts into a
-``(chat_mode, FeatureChoices)`` pair lives here so ``init.py`` stays a thin
-command driver. The interactive prompts use Typer; the non-interactive and
-dry-run paths are pure derivation.
+``FeatureChoices`` instance lives here so ``init.py`` stays a thin command
+driver. The interactive prompts use Typer; the non-interactive and dry-run
+paths are pure derivation.
 """
 
 from __future__ import annotations
@@ -14,14 +14,11 @@ import sys
 import typer
 from rich.console import Console
 
-from aria.bootstrap import (
-    CHAT_MODE_LOCAL,
-    CHAT_MODE_REMOTE,
-    FeatureChoices,
-    HardwareProfile,
-)
+from aria.bootstrap import FeatureChoices
 
 console = Console()
+
+_ENDPOINT_ENV_VARS = ("CHAT_OPENAI_API", "CHAT_API_KEY", "CHAT_MODEL")
 
 
 def _stdin_is_tty() -> bool:
@@ -34,84 +31,38 @@ def _stdin_is_tty() -> bool:
     return sys.stdin.isatty()
 
 
-def _prompt_mode_interactive(hw: HardwareProfile) -> tuple[str, FeatureChoices]:
-    """Interactive mode choice (default: local when GPU present).
+def _probe_endpoint_or_raise(url: str, api_key: str) -> None:
+    """Probe *url* and abort init when the endpoint is unreachable."""
+    from aria.server.lifecycle import endpoint_reachable
 
-    Returns ``(mode, choices)`` — a remote choice carries the prompted
-    endpoint fields on *choices* (the step-4 writer persists them); a
-    local choice carries an empty one.
-    """
-    if not hw.has_nvidia_gpu:
-        console.print(
-            "[red]No NVIDIA GPU detected — local chat is not available.[/red]"
+    result = endpoint_reachable(url=f"{url}/models", api_key=api_key)
+    if not result.ok:
+        raise typer.BadParameter(
+            result.error or "LLM endpoint unreachable",
+            param_hint="--endpoint-url / CHAT_OPENAI_API",
         )
-        return CHAT_MODE_REMOTE, _prompt_remote_endpoint_interactive()
-    choice = (
-        typer.prompt(
-            "Chat mode",
-            default="local",
-            prompt_suffix=" [local/remote]: ",
-        )
-        .strip()
-        .lower()
-    )
-    if choice == "local":
-        return CHAT_MODE_LOCAL, FeatureChoices()
-    if choice == "remote":
-        return CHAT_MODE_REMOTE, _prompt_remote_endpoint_interactive()
-    raise typer.BadParameter("mode must be 'local' or 'remote'")
+    console.print("[green]✓[/green] LLM endpoint reachable")
 
 
-def _prompt_remote_endpoint_interactive() -> FeatureChoices:
-    """Prompt for remote endpoint fields and probe their reachability.
+def _prompt_endpoint_interactive() -> FeatureChoices:
+    """Prompt for endpoint fields and probe their reachability.
 
     The probe targets the prompted values directly (no ``os.environ``
     mutation, no ``reload_env()``) — fail fast at init, not at first
     server start. The values travel on the returned
-    :class:`FeatureChoices` so the step-4 writer persists them.
+    :class:`FeatureChoices` so the writer persists them.
     """
-    from aria.server.lifecycle import (
-        remote_endpoint_reachable as _remote_endpoint_reachable,
-    )
-
-    url = typer.prompt("Remote endpoint URL (e.g. https://api.openai.com/v1)")
+    url = typer.prompt("OpenAI-compatible endpoint URL (e.g. http://localhost:9090/v1)")
     api_key = typer.prompt("API key", hide_input=True)
     model = typer.prompt("Model name")
     # Normalize before probing and persisting: a trailing slash would
     # produce "//models" (a probe against the wrong path) and trailing
     # whitespace breaks the request outright.
     url = url.strip().rstrip("/")
-    result = _remote_endpoint_reachable(url=f"{url}/models", api_key=api_key)
-    if not result.ok:
-        raise typer.BadParameter(
-            result.error or "Remote endpoint unreachable",
-            param_hint="--remote-url / CHAT_OPENAI_API",
-        )
-    console.print("[green]✓[/green] Remote endpoint reachable")
-    return FeatureChoices(remote_url=url, remote_api_key=api_key, remote_model=model)
-
-
-def _resolve_mode_non_interactive(hw: HardwareProfile) -> tuple[str, FeatureChoices]:
-    """Derive chat mode from env vars (Docker path). No prompts, no TTY."""
-    remote = os.environ.get("ARIA_VLLM_REMOTE", "").strip().lower() == "true"
-    has_remote_env = all(
-        os.environ.get(k)
-        for k in ("CHAT_OPENAI_API", "ARIA_VLLM_API_KEY", "CHAT_MODEL")
-    )
-    if remote and not has_remote_env:
-        raise typer.BadParameter(
-            "ARIA_VLLM_REMOTE=true but CHAT_OPENAI_API / ARIA_VLLM_API_KEY / "
-            "CHAT_MODEL are not all set",
-        )
-    if remote:
-        return CHAT_MODE_REMOTE, FeatureChoices()
-    if not hw.has_nvidia_gpu:
-        raise typer.BadParameter(
-            "No NVIDIA GPU detected and ARIA_VLLM_REMOTE is not true. "
-            "Local vLLM requires NVIDIA CUDA. Set ARIA_VLLM_REMOTE=true "
-            "and configure a remote OpenAI-compatible endpoint.",
-        )
-    return CHAT_MODE_LOCAL, FeatureChoices()
+    api_key = api_key.strip()
+    model = model.strip()
+    _probe_endpoint_or_raise(url, api_key)
+    return FeatureChoices(endpoint_url=url, api_key=api_key, model=model)
 
 
 def _resolve_vision_choice(no_vision: bool, with_vision: bool) -> bool | None:
@@ -119,7 +70,7 @@ def _resolve_vision_choice(no_vision: bool, with_vision: bool) -> bool | None:
         return True
     if no_vision:
         return False
-    current = os.environ.get("ARIA_VLLM_VISION_ENABLED", "").strip().lower()
+    current = os.environ.get("CHAT_VISION_ENABLED", "").strip().lower()
     if current == "true":
         return True
     if current == "false":
@@ -127,125 +78,82 @@ def _resolve_vision_choice(no_vision: bool, with_vision: bool) -> bool | None:
     return None
 
 
-def _validate_mode(mode: str | None, hw: HardwareProfile) -> None:
-    """Validate an explicit --mode value (Decision 1: local needs NVIDIA)."""
-    if mode is None:
-        return
-    if mode not in (CHAT_MODE_LOCAL, CHAT_MODE_REMOTE):
-        raise typer.BadParameter("mode must be 'local' or 'remote'")
-    if mode == CHAT_MODE_LOCAL and not hw.has_nvidia_gpu:
-        # Same message as lifecycle._ensure_local_endpoint (Decision 1).
-        raise typer.BadParameter(
-            "No CUDA-capable GPU detected. Local vLLM requires NVIDIA CUDA "
-            "drivers.\nSet ARIA_VLLM_REMOTE=true to connect to a remote "
-            "OpenAI-compatible endpoint.",
-        )
-
-
-def _resolve_dry_run_mode(hw: HardwareProfile) -> tuple[str, FeatureChoices]:
-    """Dry-run without ``--mode``: derive like the non-interactive path.
-
-    The would-abort case (no GPU, no remote env) prints the Decision-1
-    outcome as the plan result and exits 0 — a dry run never exits
-    non-zero.
-    """
-    remote = os.environ.get("ARIA_VLLM_REMOTE", "").strip().lower() == "true"
-    if remote:
-        return CHAT_MODE_REMOTE, FeatureChoices()
-    if hw.has_nvidia_gpu:
-        return CHAT_MODE_LOCAL, FeatureChoices()
-    console.print(
-        "[yellow]would abort:[/yellow] No NVIDIA GPU detected and "
-        "ARIA_VLLM_REMOTE is not true — local chat requires NVIDIA CUDA. "
-        "Set ARIA_VLLM_REMOTE=true and configure a remote "
-        "OpenAI-compatible endpoint."
-    )
-    raise typer.Exit(0)
-
-
-def _resolve_chat_mode(
-    mode: str | None,
-    hw: HardwareProfile,
-    non_interactive: bool,
-    dry_run: bool,
-) -> tuple[str, FeatureChoices]:
-    """Resolve the chat mode and its endpoint choices.
-
-    Precedence: explicit ``--mode`` always wins (validated by
-    :func:`_validate_mode`), then dry-run derivation, then the
-    non-interactive env derivation, then interactive prompts. A non-TTY
-    stdin never prompts: it derives like the non-interactive path instead
-    of blocking on a pipe.
-    """
-    _validate_mode(mode, hw)
-
-    if mode is not None:
-        return mode, FeatureChoices()
-    if dry_run:
-        return _resolve_dry_run_mode(hw)
-    if non_interactive:
-        return _resolve_mode_non_interactive(hw)
-    if not _stdin_is_tty():
-        return _resolve_mode_non_interactive(hw)
-    return _prompt_mode_interactive(hw)
-
-
-def _default_none_to_false(non_interactive: bool, choice: bool | None) -> bool | None:
-    """In non-interactive mode, an unset choice defaults to False."""
-    if non_interactive and choice is None:
-        return False
-    return choice
-
-
-def _remote_endpoint_fields(
+def _endpoint_fields(
     url: str | None, api_key: str | None, model: str | None
 ) -> tuple[str, str, str]:
-    """Resolve the remote endpoint fields — all-or-nothing.
+    """Resolve the endpoint fields — all-or-nothing.
 
-    If any endpoint value is given (flag or prompted), all three are
-    required: a partial set would silently mix given values with the
-    stock template ones. When none are given the existing ``.env``
-    values win (the never-overwrite contract in ``apply_mode_to_env``).
+    If any endpoint flag is given, all three are required: a partial set
+    would silently mix given values with the stock template ones. When none
+    are given the existing ``.env`` values win. Values are stripped and the
+    URL loses any trailing slash so probes/runtime ``/models`` joins are clean.
     """
-    present = (url, api_key, model)
+    present = tuple((value or "").strip() for value in (url, api_key, model))
     if any(present) and not all(present):
         missing = [
             flag
             for flag, value in (
-                ("--remote-url", url),
-                ("--api-key", api_key),
-                ("--model", model),
+                ("--endpoint-url", present[0]),
+                ("--api-key", present[1]),
+                ("--model", present[2]),
             )
             if not value
         ]
         raise typer.BadParameter(
-            "Remote endpoint setup is all-or-nothing — missing: " + ", ".join(missing)
+            "Endpoint setup is all-or-nothing — missing: " + ", ".join(missing)
         )
-    return url or "", api_key or "", model or ""
+    normalized_url = present[0].rstrip("/")
+    return normalized_url, present[1], present[2]
 
 
-def _build_choices(
-    resolved_mode: str,
+def _missing_endpoint_env() -> list[str]:
+    return [name for name in _ENDPOINT_ENV_VARS if not os.environ.get(name, "").strip()]
+
+
+def _resolve_endpoint(
     non_interactive: bool,
-    remote_url: str | None,
+    dry_run: bool,
+    endpoint_url: str | None,
+    api_key: str | None,
+    model: str | None,
+) -> FeatureChoices:
+    """Resolve endpoint choices from flags, prompts, or existing env."""
+    if any((endpoint_url, api_key, model)):
+        url, key, name = _endpoint_fields(endpoint_url, api_key, model)
+        if not dry_run:
+            _probe_endpoint_or_raise(url, key)
+        return FeatureChoices(endpoint_url=url, api_key=key, model=name)
+    if dry_run:
+        return FeatureChoices()
+    if non_interactive or not _stdin_is_tty():
+        missing = _missing_endpoint_env()
+        if missing:
+            raise typer.BadParameter(
+                "Endpoint is not configured — set "
+                + ", ".join(_ENDPOINT_ENV_VARS)
+                + f" (missing: {', '.join(missing)}) or pass "
+                "--endpoint-url / --api-key / --model"
+            )
+        return FeatureChoices()
+    return _prompt_endpoint_interactive()
+
+
+def _resolve_choices(
+    *,
+    non_interactive: bool,
+    dry_run: bool,
+    endpoint_url: str | None,
     api_key: str | None,
     model: str | None,
     with_vision: bool,
     no_vision: bool,
 ) -> FeatureChoices:
-    """Assemble the FeatureChoices from flags / env / mode."""
-    remote_url_v, remote_key_v, remote_model_v = ("", "", "")
-    if resolved_mode == CHAT_MODE_REMOTE:
-        remote_url_v, remote_key_v, remote_model_v = _remote_endpoint_fields(
-            remote_url, api_key, model
-        )
-
-    vision = _default_none_to_false(
-        non_interactive, _resolve_vision_choice(no_vision, with_vision)
-    )
+    """Assemble the FeatureChoices from flags / env / prompts."""
+    endpoint = _resolve_endpoint(non_interactive, dry_run, endpoint_url, api_key, model)
+    vision = _resolve_vision_choice(no_vision, with_vision)
     return FeatureChoices(
         vision=vision,
-        remote_url=remote_url_v,
-        remote_api_key=remote_key_v,
-        remote_model=remote_model_v,
+        endpoint_url=endpoint.endpoint_url,
+        api_key=endpoint.api_key,
+        model=endpoint.model,
     )

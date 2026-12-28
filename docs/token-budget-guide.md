@@ -1,4 +1,4 @@
-# Token Budget & VRAM Configuration Guide
+# Token Budget Configuration Guide
 
 ## How the Token Budget Works
 
@@ -38,7 +38,7 @@ in a single request:
 ### The Key Formula
 
 ```
-Effective context = GPU-KV-clamped CHAT_CONTEXT_SIZE
+Effective context = served window from endpoint /models (fallback: CHAT_CONTEXT_SIZE)
 
 Memory token_limit = Effective context × TOKEN_LIMIT_RATIO
 
@@ -51,20 +51,18 @@ Available for scratchpad = Effective context
                          - Output (max_tokens = 8,192)
 ```
 
-> ⚠️ **`CHAT_CONTEXT_SIZE` is a request, not a guarantee.** vLLM clamps
-> it to what the GPU KV cache can hold. A large model (e.g. 30B+ on
-> 24 GB VRAM) can collapse `CHAT_CONTEXT_SIZE=262,144` down to
-> ~12,000 tokens — shrinking `token_limit` to ~3,000 and the buffer
-> to ~300 tokens (less than one message pair). This causes **total
-> amnesia**: every turn is flushed to the vector store, and the
-> retrieved content is then dropped by truncation on the next turn.
-> A startup warning is logged when the clamp exceeds 50%.
+> ⚠️ **`CHAT_CONTEXT_SIZE` is a fallback, not a guarantee.** Aria reads
+> the window your engine actually serves from its `/models` payload and
+> uses that for the context meter, scratchpad pressure, and memory budget.
+> If your engine serves a smaller window than expected (model cap, GPU
+> KV-cache limit, or remote provider limit), set `CHAT_CONTEXT_SIZE` and
+> `TOKEN_LIMIT_RATIO` so the memory budget stays usable.
 
 ### How to Avoid Budget Collapse
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Agent forgets the previous turn | `token_limit` < ~3k (GPU clamp) | Use a smaller model, or raise `TOKEN_LIMIT_RATIO` to prioritize memory over scratchpad |
+| Agent forgets the previous turn | `token_limit` < ~3k | Check the served context window, raise `TOKEN_LIMIT_RATIO`, or use a larger-context model |
 | Buffer < 1 message pair (~500 tok) | `token_limit × CHAT_HISTORY_TOKEN_RATIO` too small | Increase `CHAT_HISTORY_TOKEN_RATIO` to 0.50 or higher, or use a smaller model |
 | Retrieved context dropped entirely | Retrieved tokens > `token_limit` → `atruncate()` returns `None` | Ensure `token_limit` comfortably exceeds expected retrieval size (~5k+) |
 
@@ -153,100 +151,36 @@ goes to raw recent text vs. the vector block.
 
 ---
 
-## VRAM Scenarios
+## Context Budget Examples
 
-> The models and context sizes below are **illustrative** — the budgets show
-> how the ratios behave at each scale. The shipped per-VRAM defaults live in
-> `docs/env/.env.*gb.example` (`Qwen3.8-4B-Distill` up to 16 GB,
-> `Qwen3.6-35B-A3B` at 24–32 GB); `aria init` installs one of those.
+> Context sizes below are illustrative — your engine determines the window it
+> serves. Aria records the served window from `GET /models` at startup and
+> falls back to `CHAT_CONTEXT_SIZE` only when it advertises none.
 
-### Understanding VRAM Usage
-
-```
-VRAM = Model Weights + KV Cache + Overhead
-```
-
-| Component | Description |
-|---|---|
-| **Model weights** | Fixed cost — depends on model size and quantization |
-| **KV cache** | Grows with context size — this is the main variable |
-| **Overhead** | CUDA kernels, activations, fragmentation (~1-2 GB) |
-
-**KV cache formula** (approximate):
-
-```
-KV cache ≈ 2 × num_layers × num_kv_heads × head_dim × context_size × dtype_bytes
-```
-
-For Qwen3.5-9B (GPTQ 4-bit):
-- Model weights: **~5.5 GB**
-- KV cache per 1k tokens: **~0.5 MB** (with `auto` dtype)
-- Overhead: **~1.5 GB**
-
----
-
-### Scenario 1: 16 GB VRAM
-
-**Example model:** Qwen3.5-9B (GPTQ 4-bit)
+### Example: 131k context
 
 | Parameter | Value | Notes |
 |---|---|---|
-| `CHAT_CONTEXT_SIZE` | `131072` | 131k tokens — model's native max |
-| `TOKEN_LIMIT_RATIO` | `0.85` | Default — large memory budget |
-| `CHAT_HISTORY_TOKEN_RATIO` | `0.50` | Keeps ~8-10 interactions as raw text — avoids per-turn flush |
-| `ARIA_VLLM_GPU_MEMORY_UTILIZATION` | `0.90` | Leave 10% headroom for CUDA |
-
-**Token budget:**
+| `CHAT_CONTEXT_SIZE` | `131072` | Fallback if the endpoint advertises none |
+| `TOKEN_LIMIT_RATIO` | `0.50` | Balanced — room for memory and scratchpad |
+| `CHAT_HISTORY_TOKEN_RATIO` | `0.50` | Keeps ~8-10 interactions as raw text |
 
 | Component | Tokens | % |
 |---|---|---|
-| Memory (`token_limit`) | 111,411 | 85% |
-| ↳ Chat history buffer | ~55,705 | ~50% of memory |
-| ↳ Vector memory block | ~55,705 | ~50% of memory |
+| Memory (`token_limit`) | 65,536 | 50% |
+| ↳ Chat history buffer | ~32,768 | ~50% of memory |
+| ↳ Vector memory block | ~32,768 | ~50% of memory |
 | System prompt + tools | ~10,000 | 8% |
 | Output (`max_tokens`) | 8,192 | 6% |
-| **Scratchpad (available)** | **~1,469** | **1%** |
+| **Scratchpad (available)** | **~47,344** | **36%** |
 
-> ⚠️ With `TOKEN_LIMIT_RATIO=0.85`, scratchpad room is very limited.
-> For tool-heavy workflows, lower the ratio to `0.50`:
->
-> | Component | Tokens | % |
-> |---|---|---|
-> | Memory (`token_limit`) | 65,536 | 50% |
-> | ↳ Chat history buffer | ~32,768 | ~50% of memory |
-> | ↳ Vector memory block | ~32,768 | ~50% of memory |
-> | System prompt + tools | ~10,000 | 8% |
-> | Output (`max_tokens`) | 8,192 | 6% |
-> | **Scratchpad (available)** | **~47,344** | **36%** |
-
-**VRAM breakdown:**
-
-| Component | Size |
-|---|---|
-| Model weights (GPTQ 4-bit) | ~5.5 GB |
-| KV cache (131k tokens) | ~6.5 GB |
-| Overhead | ~1.5 GB |
-| **Total** | **~13.5 GB** ✅ fits in 16 GB |
-
-**What to expect:**
-- **~8-10 recent interactions** as raw text in context
-- Older context retrieved via semantic search (vector embeddings)
-- Comfortable room for tool calls (with lower `TOKEN_LIMIT_RATIO`)
-
----
-
-### Scenario 2: 24 GB VRAM
-
-**Example model:** Qwen3.5-9B (GPTQ 4-bit) with extended context
+### Example: 262k context
 
 | Parameter | Value | Notes |
 |---|---|---|
-| `CHAT_CONTEXT_SIZE` | `262144` | 262k tokens — 2× the native max |
-| `TOKEN_LIMIT_RATIO` | `0.50` | Balanced — room for memory and scratchpad |
-| `CHAT_HISTORY_TOKEN_RATIO` | `0.50` | Keeps ~8-10 interactions as raw text — avoids per-turn flush |
-| `ARIA_VLLM_GPU_MEMORY_UTILIZATION` | `0.92` | Slightly more aggressive |
-
-**Token budget:**
+| `CHAT_CONTEXT_SIZE` | `262144` | Fallback if the endpoint advertises none |
+| `TOKEN_LIMIT_RATIO` | `0.50` | Balanced |
+| `CHAT_HISTORY_TOKEN_RATIO` | `0.50` | Keeps ~8-10 interactions as raw text |
 
 | Component | Tokens | % |
 |---|---|---|
@@ -256,77 +190,6 @@ For Qwen3.5-9B (GPTQ 4-bit):
 | System prompt + tools | ~10,000 | 4% |
 | Output (`max_tokens`) | 8,192 | 3% |
 | **Scratchpad (available)** | **~112,880** | **43%** |
-
-**VRAM breakdown:**
-
-| Component | Size |
-|---|---|
-| Model weights (GPTQ 4-bit) | ~5.5 GB |
-| KV cache (262k tokens) | ~13.0 GB |
-| Overhead | ~1.5 GB |
-| **Total** | **~20.0 GB** ✅ fits in 24 GB |
-
-**What to expect:**
-- ~8-10 recent interactions as raw text, extensive vector retrieval
-- Very long conversations without losing context (via embeddings)
-- Can handle 10-20 tool calls per agent turn comfortably
-- Suitable for extended coding sessions, research, multi-file projects
-
-**Alternative:** Use Qwen3.5-14B (GPTQ 4-bit) with 131k context for
-better reasoning at the cost of shorter conversations.
-
----
-
-### Scenario 3: 32 GB VRAM
-
-**Example model:** Qwen3.5-14B (GPTQ 4-bit) with extended context
-
-| Parameter | Value | Notes |
-|---|---|---|
-| `CHAT_CONTEXT_SIZE` | `262144` | 262k tokens |
-| `TOKEN_LIMIT_RATIO` | `0.50` | Balanced |
-| `CHAT_HISTORY_TOKEN_RATIO` | `0.50` | Keeps ~8-10 interactions as raw text — avoids per-turn flush |
-| `ARIA_VLLM_GPU_MEMORY_UTILIZATION` | `0.95` | Aggressive — plenty of headroom |
-
-**Token budget:**
-
-| Component | Tokens | % |
-|---|---|---|
-| Memory (`token_limit`) | 131,072 | 50% |
-| ↳ Chat history buffer | ~65,536 | ~50% of memory |
-| ↳ Vector memory block | ~65,536 | ~50% of memory |
-| System prompt + tools | ~12,000 | 5% |
-| Output (`max_tokens`) | 8,192 | 3% |
-| **Scratchpad (available)** | **~110,880** | **42%** |
-
-**VRAM breakdown (14B model):**
-
-| Component | Size |
-|---|---|
-| Model weights (GPTQ 4-bit, 14B) | ~8.5 GB |
-| KV cache (262k tokens) | ~16.0 GB |
-| Overhead | ~2.0 GB |
-| **Total** | **~26.5 GB** ✅ fits in 32 GB |
-
-**What to expect:**
-- ~8-10 recent interactions as raw text, extensive vector retrieval
-- Near-unlimited conversation length with vector retrieval
-- 14B model provides significantly better reasoning
-- Can handle 15-30 tool calls per agent turn
-- Suitable for complex multi-agent workflows, large codebases
-
-**Alternative:** Use Qwen3.5-32B (GPTQ 4-bit) with 131k context for
-the best reasoning, but shorter conversations.
-
----
-
-## Quick Reference
-
-| VRAM | Model | Context | `TOKEN_LIMIT_RATIO` | `CHAT_HISTORY_TOKEN_RATIO` | Buffer (interactions) | Scratchpad |
-|---|---|---|---|---|---|---|
-| 16 GB | 9B GPTQ | 131k | 0.50 | 0.50 | 8-10 | ~47k |
-| 24 GB | 9B GPTQ | 262k | 0.50 | 0.50 | 8-10 | ~113k |
-| 32 GB | 14B GPTQ | 262k | 0.50 | 0.50 | 8-10 | ~111k |
 
 ---
 
@@ -357,46 +220,30 @@ the best reasoning, but shorter conversations.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `400: context length exceeded` | Total tokens > model limit | Lower `TOKEN_LIMIT_RATIO` or `CHAT_CONTEXT_SIZE` |
-| Agent forgets the previous turn | GPU KV clamp collapsed `token_limit` below ~3k | Use a smaller model so KV cache fits; check startup warning |
+| `400: context length exceeded` | Total tokens > model limit | Lower `TOKEN_LIMIT_RATIO` or `CHAT_CONTEXT_SIZE` and match your engine's served window |
+| Agent forgets the previous turn | Served context / `token_limit` too small | Check `aria server status` / endpoint window; raise `TOKEN_LIMIT_RATIO` |
 | Agent loses old context | `token_limit` too small → retrieved content dropped by `atruncate()` | Increase `token_limit` (smaller model or higher `TOKEN_LIMIT_RATIO`) |
 | Agent loops on tool calls | Scratchpad overflow | Lower `MAX_ITERATIONS`, add tool output truncation |
-| Slow responses | Context too large for GPU | Lower `CHAT_CONTEXT_SIZE` or use smaller model |
+| Slow responses | Context too large for your engine | Lower `CHAT_CONTEXT_SIZE` or use a smaller model/engine config |
 
 ---
 
-## How `CHAT_CONTEXT_SIZE` Interacts with vLLM
+## How `CHAT_CONTEXT_SIZE` Interacts with Your Engine
 
-The `CHAT_CONTEXT_SIZE` value is passed to vLLM as `--max-model-len`.
-vLLM will **clamp** this to the model's actual maximum from `config.json`:
-
-```
-.env:  CHAT_CONTEXT_SIZE = 262144
-  → vLLM: --max-model-len 262144
-  → Model config.json: max_position_embeddings = 131072
-  → vLLM clamps to: 131072
-```
-
-If you set `CHAT_CONTEXT_SIZE` higher than the model supports, vLLM
-will silently cap it. Check the vLLM startup logs for the actual value:
+Your engine chooses its own `max_model_len` / context setting. Aria reads
+the window the endpoint actually serves from its `GET {CHAT_OPENAI_API}/models`
+payload at startup and records it:
 
 ```
-INFO: max_model_len = 131072
+.env: CHAT_CONTEXT_SIZE = 262144
+  → engine serves max_model_len = 131072
+  → Aria records 131072 and uses it for budget calculations
+  → CHAT_CONTEXT_SIZE remains the fallback only if /models advertises nothing
 ```
 
-**Always verify** that `CHAT_CONTEXT_SIZE` matches what vLLM actually
-uses. A mismatch causes the Memory to overfill (it thinks it has more
-room than the model allows).
-
-Aria performs this check automatically at startup: it reads the
-endpoint's `GET /v1/models` payload and records the window the model
-actually serves (after model caps and GPU KV clamping, and for remote
-endpoints their own limits). The context meter, the scratchpad pressure
-warning, and the Memory budget (clamped to the served window) all use
-that value; `CHAT_CONTEXT_SIZE` is only the fallback when the endpoint
-advertises nothing. A mismatch therefore no longer overfills Memory —
-but keep `CHAT_CONTEXT_SIZE` accurate anyway so the preflight estimates
-stay honest.
+**Always keep `CHAT_CONTEXT_SIZE` aligned** with what your engine serves so
+preflight estimates stay honest. A mismatch no longer overfills Memory,
+because Aria clamps the budget to the advertised served window.
 
 ---
 
@@ -404,7 +251,6 @@ stay honest.
 
 | Variable | Default | Description |
 |---|---|---|
-| `CHAT_CONTEXT_SIZE` | `65536` | Total context window size (passed to vLLM as `--max-model-len`) |
-| `TOKEN_LIMIT_RATIO` | `0.85` | Fraction of context window reserved for Memory (history + blocks) |
+| `CHAT_CONTEXT_SIZE` | `65536` | Fallback context window when the endpoint advertises none |
+| `TOKEN_LIMIT_RATIO` | `0.25` | Fraction of context window reserved for Memory (history + blocks) |
 | `CHAT_HISTORY_TOKEN_RATIO` | `0.50` | Fraction of Memory budget for recent raw messages (~8-10 interactions) |
-| `ARIA_VLLM_GPU_MEMORY_UTILIZATION` | `0.90` | vLLM GPU memory fraction |

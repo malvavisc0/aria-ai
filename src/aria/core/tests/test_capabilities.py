@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from aria.config.api import Browser, KnowledgeHub, Vllm
+from aria.config.api import Browser, KnowledgeHub, Llm
 from aria.config.folders import Bin, Data
 from aria.config.pdf import Pdf
 from aria.core import capabilities
@@ -22,8 +22,7 @@ from aria.tools.ax.dispatcher import registered_families
 def runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(Data, "path", tmp_path)
     monkeypatch.setattr(Bin, "path", tmp_path)
-    monkeypatch.setattr(Vllm, "remote", False)
-    monkeypatch.setattr(Vllm, "vision_enabled", False)
+    monkeypatch.setattr(Llm, "vision_enabled", False)
     monkeypatch.setattr(KnowledgeHub, "enabled", False)
     monkeypatch.setattr(Pdf, "backend", "auto")
     monkeypatch.setattr(capabilities, "get_browser_manager", lambda: None)
@@ -43,8 +42,7 @@ async def test_snapshot_reads_actual_tool_set_and_dependency_states(
     monkeypatch.setattr(llm, "model", "qwen-test")
     monkeypatch.setattr(_state, "agents_workflow", get_agent_workflow(llm))
     monkeypatch.setattr(_state, "llm", llm)
-    monkeypatch.setattr(Vllm, "remote", True)
-    monkeypatch.setattr(Vllm, "vision_enabled", True)
+    monkeypatch.setattr(Llm, "vision_enabled", True)
     monkeypatch.setattr(KnowledgeHub, "enabled", True)
     monkeypatch.setattr(
         capabilities.shutil,
@@ -69,7 +67,7 @@ async def test_snapshot_reads_actual_tool_set_and_dependency_states(
     rows = {row.name: row for group in groups.values() for row in group}
 
     assert rows["Chat model"].status is Status.LOADED
-    assert rows["Chat model"].detail == "Remote / qwen-test"
+    assert rows["Chat model"].detail == "Endpoint / qwen-test"
     assert rows["Vision"].status is Status.ENABLED
     assert "hasn't been checked" in rows["Vision"].detail
     assert rows["Knowledge hub"].status is Status.UNAVAILABLE

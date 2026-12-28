@@ -19,7 +19,7 @@ from loguru import logger
 
 from aria.agents.prompt_enhancer import PromptEnhancementResult
 from aria.config.api import KnowledgeHub
-from aria.config.api import Vllm as VllmConfig
+from aria.config.api import Llm as LlmConfig
 from aria.core.events import ImageInput, TurnRequest
 from aria.core.mcp import current_registry
 from aria.core.state import _state
@@ -204,7 +204,7 @@ def append_memory_block(
 
 async def append_images_block(prompt: str, image_data: Sequence[ImageInput]) -> str:
     """Append an ``[Attached images]`` block with vision descriptions."""
-    if not image_data or not VllmConfig.vision_enabled:
+    if not image_data or not LlmConfig.vision_enabled:
         return prompt
 
     async with httpx.AsyncClient(timeout=30.0) as client:

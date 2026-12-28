@@ -74,9 +74,9 @@ def display_url(url: str) -> str:
 def _auth_headers() -> dict[str, str]:
     """Bearer header for the configured chat endpoint, when one is set."""
     try:
-        from aria.config.api import Vllm as VllmConfig
+        from aria.config.api import Llm as LlmConfig
 
-        api_key = VllmConfig.api_key
+        api_key = LlmConfig.api_key
     except Exception:
         return {}
     return {"Authorization": f"Bearer {api_key}"} if api_key else {}
@@ -97,7 +97,7 @@ async def check_endpoint(
     probe-side errors (malformed URL, missing configuration) are reported as
     inconclusive so a slow probe never blocks a turn by itself.
 
-    The configured ``ARIA_VLLM_API_KEY`` is sent as a bearer token so the
+    The configured ``CHAT_API_KEY`` is sent as a bearer token so the
     probe can distinguish "server up, credentials rejected" from "server
     down". A 401/403 response sets ``authorized=False``.
 

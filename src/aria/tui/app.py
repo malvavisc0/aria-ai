@@ -37,7 +37,6 @@ from textual.widgets import (
 )
 
 from aria import __version__
-from aria.config.api import Vllm
 from aria.core.attachments import process_attachments
 from aria.core.capabilities import Capability, snapshot_capabilities
 from aria.core.engine import ConversationEngine
@@ -327,7 +326,6 @@ class AriaTUI(App[None]):
         conversation: ConversationRecord,
         *,
         model: str | None = None,
-        remote: bool = False,
         locale_hint: bool = False,
     ) -> None:
         super().__init__()
@@ -339,7 +337,6 @@ class AriaTUI(App[None]):
         self.user = user
         self.conversation = conversation
         self._model = model
-        self._mode = "Remote" if remote else "Local"
         self._locale_hint = locale_hint
         self._thread_ids: list[str] = []
         self._thread_titles: list[str] = []
@@ -934,7 +931,7 @@ class AriaTUI(App[None]):
 
     def _model_tooltip(self) -> str:
         """Name the active model even when narrow chrome hides the label."""
-        return f"{self._model or 'no model'} · {self._mode} — capabilities"
+        return f"{self._model or 'no model'} — capabilities"
 
     @on(TextArea.Changed, "#prompt")
     def _prompt_changed(self) -> None:
@@ -1157,7 +1154,7 @@ class AriaTUI(App[None]):
         return self._notebook.query_one("#session", SessionPanel)
 
     def _model_label(self, state: str = "idle", attention: int = 0) -> Content:
-        """``● qwen3.8-flash · Remote  ▲ 1 fix  ▾`` — dot, model, and fixes due."""
+        """``● qwen3.8-flash  ▲ 1 fix  ▾`` — dot, model, and fixes due."""
         dot = {"busy": ("◌ ", "$warning"), "error": ("● ", "$error")}.get(
             state, ("● ", "$success")
         )
@@ -1171,8 +1168,6 @@ class AriaTUI(App[None]):
         parts = [
             dot,
             self._model or "no model",
-            (" · ", "$text-muted"),
-            self._mode,
         ]
         if attention:
             noun = "fix" if attention == 1 else "fixes"
@@ -1994,7 +1989,6 @@ async def run_tui(
         user,
         conversation,
         model=state.llm.model if state.llm else None,
-        remote=Vllm.remote,
         locale_hint=locale_hint,
     )
     await app.run_async()

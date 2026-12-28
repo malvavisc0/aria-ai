@@ -12,20 +12,20 @@ import pytest
 
 
 def patch_llm_config(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Patch ChatConfig/VllmConfig for tests (bypasses _Lazy descriptors).
+    """Patch ChatConfig/LlmConfig for tests (bypasses _Lazy descriptors).
 
     Sets ``ChatConfig.api_url``, ``ChatConfig.model``, and
-    ``VllmConfig.api_key`` to deterministic test values without requiring
+    ``LlmConfig.api_key`` to deterministic test values without requiring
     environment variables.
     """
-    from aria.config.api import Vllm as VllmConfig
+    from aria.config.api import Llm as LlmConfig
     from aria.config.models import Chat as ChatConfigCls
 
     monkeypatch.setattr(
         ChatConfigCls.__dict__["api_url"], "_value", "http://test:9090/v1"
     )
     monkeypatch.setattr(ChatConfigCls.__dict__["model"], "_value", "test-model")
-    monkeypatch.setattr(VllmConfig, "api_key", "sk-test")
+    monkeypatch.setattr(LlmConfig, "api_key", "sk-test")
 
 
 def mock_httpx_client(response: MagicMock) -> AsyncMock:

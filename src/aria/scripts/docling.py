@@ -8,6 +8,7 @@ dependency tree never imports these packages.
 
 import shutil
 import subprocess
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -16,11 +17,35 @@ from loguru import logger
 from aria.config.folders import Bin
 from aria.config.pdf import DoclingVenv, Pdf
 from aria.helpers.nvidia import get_cuda_version, pypi_torch_supports_cuda
-from aria.scripts.vllm import _create_venv  # reuse the venv builder
 
 # Large torch wheels make the install slow, but a wedged download must
 # fail instead of hanging `aria documents install` forever.
 _INSTALL_TIMEOUT = 3600.0
+
+
+def _create_venv(venv: Path) -> None:
+    """Create the isolated venv (prefer ``uv``, fallback to ``venv``).
+
+    The venv is pinned to the same interpreter Aria runs on
+    (``sys.executable``) so the worker always uses a compatible Python
+    version.
+    """
+    venv.parent.mkdir(parents=True, exist_ok=True)
+    if venv.exists():
+        shutil.rmtree(venv)
+    if shutil.which("uv"):
+        subprocess.run(
+            ["uv", "venv", "--python", sys.executable, str(venv)],
+            check=True,
+            timeout=_INSTALL_TIMEOUT,
+        )
+    else:
+        subprocess.run(
+            [sys.executable, "-m", "venv", str(venv)],
+            check=True,
+            timeout=_INSTALL_TIMEOUT,
+        )
+
 
 # Heavy deps installed into the isolated venv (immutable — never mutate).
 _PACKAGES: tuple[str, ...] = (
@@ -31,8 +56,8 @@ _PACKAGES: tuple[str, ...] = (
 
 _EXTRA_INDEX = "https://download.pytorch.org/whl/"
 
-# CUDA 13+ ships CUDA-13 torch wheels on PyPI by default (same as
-# scripts/vllm.py); only CUDA 12.x needs the cu126 extra index.
+# CUDA 13+ ships CUDA-13 torch wheels on PyPI by default; only CUDA 12.x
+# needs the cu126 extra index.
 _CUDA13_INDEX: str | None = None
 
 
@@ -41,9 +66,8 @@ def detect_device() -> str:
     """Resolve the inference device: ``"cuda"`` if NVIDIA, else ``"cpu"``.
 
     Cached per process — the GPU presence rarely changes during a session.
-    Cheap: shells out to ``nvidia-smi`` at most (no torch import),
-    matching ``scripts/vllm.py``'s contract. ROCm/Intel iGPU fall through
-    to ``"cpu"``.
+    Cheap: shells out to ``nvidia-smi`` at most (no torch import).
+    ROCm/Intel iGPU fall through to ``"cpu"``.
     """
     if get_cuda_version():
         return "cuda"
@@ -51,8 +75,8 @@ def detect_device() -> str:
 
 
 # The 258M VLM plus the CUDA context needs roughly 2-3 GB free; below this
-# threshold a cuda launch is a guaranteed CUDA OOM (typically because vLLM
-# is already holding the card).
+# threshold a cuda launch is a guaranteed CUDA OOM (typically because another
+# chat engine is already holding the card).
 DOCLING_MIN_FREE_VRAM_MB = 2500
 
 
@@ -60,9 +84,9 @@ def resolve_device() -> str:
     """Resolve the docling device for a conversion (config-aware).
 
     ``ARIA_DOCLING_DEVICE=auto`` picks cuda when a GPU exists, but falls
-    back to cpu when the GPU has too little free memory left (e.g. vLLM is
-    serving the chat model on the same card) instead of crashing with a
-    CUDA OOM. Used by both the documents tool and the knowledge hub.
+    back to cpu when the GPU has too little free memory left (e.g. the chat
+    engine is serving on the same card) instead of crashing with a CUDA OOM.
+    Used by both the documents tool and the knowledge hub.
     """
     from aria.helpers.nvidia import get_free_vram_per_gpu
 
@@ -88,10 +112,7 @@ def _find_worker_dist_info() -> Path | None:
 
 
 def is_installed() -> bool:
-    """Pure filesystem check — no subprocess, no torch import.
-
-    Mirrors ``is_vllm_installed`` (scripts/vllm.py).
-    """
+    """Pure filesystem check — no subprocess, no torch import."""
     return (
         DoclingVenv.get_python_executable().exists()
         and _find_worker_dist_info() is not None
@@ -140,7 +161,7 @@ def install_docling() -> None:
     Uses ``detect_device()`` to pick the torch wheel: CPU torch from the
     pytorch-cpu index when no GPU, or the cu126 index when CUDA is
     detected. ``--no-config`` isolates the install from Aria's own
-    [tool.uv] (mirrors scripts/vllm.py).
+    [tool.uv].
     """
     if DoclingVenv.is_externally_managed_venv():
         raise RuntimeError(
@@ -155,12 +176,10 @@ def install_docling() -> None:
     # Editable install of the worker package + heavy runtime deps.
     worker_src = Path(__file__).resolve().parents[2] / "worker"
     # _create_venv falls back to stdlib venv when uv is absent, so the
-    # install must fall back to that venv's pip the same way (mirrors
-    # install_vllm).
+    # install must fall back to that venv's pip the same way.
     torch_index = _resolve_torch_index()
     if shutil.which("uv"):
-        # `--no-config` isolates this install from Aria's own [tool.uv]
-        # (mirrors scripts/vllm.py).
+        # `--no-config` isolates this install from Aria's own [tool.uv].
         cmd = [
             "uv",
             "--no-config",

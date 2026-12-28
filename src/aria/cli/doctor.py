@@ -137,14 +137,13 @@ def preflight():
     Performs comprehensive preflight checks:
     1. Required environment variables are set
     2. Data folder exists
-    3. vLLM is installed
-    4. All required models are configured and downloaded
-    5. Token limit is within context bounds
-    6. Memory requirements fit available hardware
-    7. LLM server connectivity (informational)
+    3. Browser and docling binaries are installed
+    4. Vision state is reported
+    5. Embeddings model is configured and downloaded
+    6. Token limit is within context bounds
+    7. LLM endpoint connectivity (informational)
     8. Knowledge database access
     9. Tool loading
-    10. Database connectivity and write permissions
 
     Example:
         ```bash

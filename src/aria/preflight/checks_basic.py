@@ -9,7 +9,6 @@ REQUIRED_ENV_VARS = [
     "ARIA_DB_FILENAME",
     "CHROMADB_PERSISTENT_PATH",
     "CHAT_MODEL",
-    "CHAT_MODEL_PATH",
     "EMBED_MODEL_PATH",
     "CHAT_OPENAI_API",
     "MAX_ITERATIONS",
@@ -21,16 +20,8 @@ REQUIRED_ENV_VARS = [
 
 def _check_env_vars(checks: list[CheckResult]) -> None:
     """Check that all required environment variables are set."""
-    from aria.config.api import Vllm as VllmConfig
-
-    required = list(REQUIRED_ENV_VARS)
-    if VllmConfig.remote:
-        # CHAT_MODEL_PATH is not required in remote mode —
-        # the model is served by the remote endpoint.
-        required = [v for v in required if v != "CHAT_MODEL_PATH"]
-
-    passed = sum(1 for var in required if os.getenv(var))
-    total = len(required)
+    passed = sum(1 for var in REQUIRED_ENV_VARS if os.getenv(var))
+    total = len(REQUIRED_ENV_VARS)
 
     if passed == total:
         checks.append(
@@ -42,10 +33,7 @@ def _check_env_vars(checks: list[CheckResult]) -> None:
             )
         )
     else:
-        # Report only the mode-appropriate list: listing an exempt var
-        # (e.g. CHAT_MODEL_PATH in remote mode) as failed would block a
-        # valid remote configuration.
-        for var in required:
+        for var in REQUIRED_ENV_VARS:
             if os.getenv(var):
                 continue
             checks.append(
@@ -81,45 +69,6 @@ def _check_data_folder(checks: list[CheckResult]) -> None:
                 category="storage",
                 error=f"does not exist: {data_path}",
                 hint=f"Create the directory: mkdir -p {data_path}",
-            )
-        )
-
-
-def _check_binaries(checks: list[CheckResult]) -> None:
-    """Check that vLLM is installed (skipped in remote mode)."""
-    from aria.config.api import Vllm as VllmConfig
-
-    if VllmConfig.remote:
-        checks.append(
-            CheckResult(
-                name="vLLM",
-                passed=True,
-                category="binaries",
-                details="Remote mode — local install not required",
-            )
-        )
-        return
-
-    from aria.scripts.vllm import get_vllm_version, is_vllm_installed
-
-    if is_vllm_installed():
-        version = get_vllm_version()
-        checks.append(
-            CheckResult(
-                name="vLLM",
-                passed=True,
-                category="binaries",
-                details=f"v{version}",
-            )
-        )
-    else:
-        checks.append(
-            CheckResult(
-                name="vLLM",
-                passed=False,
-                category="binaries",
-                error="vLLM is not installed",
-                hint="Run: aria init  (or aria llm install)",
             )
         )
 
@@ -199,15 +148,15 @@ def _check_docling(checks: list[CheckResult]) -> None:
 def _check_vision(checks: list[CheckResult]) -> None:
     """Report the vision (image upload) state as an informational row.
 
-    Vision is opt-in (``ARIA_VLLM_VISION_ENABLED=true``) and gates
+    Vision is opt-in (``CHAT_VISION_ENABLED=true``) and gates
     ``image/*`` attachments in the CLI, TUI, and API. It has no installable
     artifact — it depends on the chat model supporting vision — so the
     row is purely informational and never blocks or offers a download.
     ``ax doctor preflight`` renders it.
     """
-    from aria.config.api import Vllm as VllmConfig
+    from aria.config.api import Llm as LlmConfig
 
-    if VllmConfig.vision_enabled:
+    if LlmConfig.vision_enabled:
         checks.append(
             CheckResult(
                 name="vision",
@@ -223,7 +172,7 @@ def _check_vision(checks: list[CheckResult]) -> None:
                 name="vision",
                 passed=True,
                 category="binaries",
-                details="Disabled (enable with ARIA_VLLM_VISION_ENABLED=true)",
+                details="Disabled (enable with CHAT_VISION_ENABLED=true)",
                 informational=True,
             )
         )

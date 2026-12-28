@@ -109,7 +109,7 @@ Rules for **new code** (`aria.core`, `aria.tui`, `aria.api`, new tools, new publ
 | `aria.cli` | Typer management commands and plain REPL |
 | `aria.api` | Optional FastAPI/SSE service |
 | `aria.tools` | Agent tools and `ax` dispatcher |
-| `aria.server` | vLLM, browser, process lifecycle |
+| `aria.server` | browser, API, process lifecycle |
 | `aria.config` | Environment-driven configuration |
 
 ### Dependency direction

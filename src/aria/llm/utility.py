@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from aria.config.api import Vllm as VllmConfig
+from aria.config.api import Llm as LlmConfig
 from aria.config.models import Chat as ChatConfig
 
 
@@ -37,8 +37,8 @@ async def utility_completion(
             ``/chat/completions`` ``messages`` field).
         max_tokens: Token limit for the response.
         temperature: Sampling temperature. When ``None`` (default) the field
-            is omitted from the request body so the vLLM server uses its
-            own default. Pass an explicit float to override per-request.
+            is omitted from the request body so the server uses its own
+            default. Pass an explicit float to override per-request.
         client: Pre-created ``httpx`` client for connection reuse (e.g.
             when describing multiple images concurrently).  When ``None``
             a short-lived client is created and closed.
@@ -50,7 +50,7 @@ async def utility_completion(
         returned ``null``.
 
     Raises:
-        httpx.HTTPStatusError: On a non-2xx response from the vLLM server.
+        httpx.HTTPStatusError: On a non-2xx response from the server.
         ValueError: When the response body is not a chat-completion
             payload (empty ``choices`` or unexpected shape).
     """
@@ -62,7 +62,7 @@ async def utility_completion(
     }
     if temperature is not None:
         payload["temperature"] = temperature
-    headers = {"Authorization": f"Bearer {VllmConfig.api_key}"}
+    headers = {"Authorization": f"Bearer {LlmConfig.api_key}"}
     url = f"{ChatConfig.api_url}/chat/completions"
 
     if client is not None:

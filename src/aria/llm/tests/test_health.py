@@ -19,9 +19,9 @@ from aria.llm.tests.helpers import mock_httpx_get_client
 
 
 def _headers() -> dict[str, str]:
-    from aria.config.api import Vllm as VllmConfig
+    from aria.config.api import Llm as LlmConfig
 
-    return {"Authorization": f"Bearer {VllmConfig.api_key}"}
+    return {"Authorization": f"Bearer {LlmConfig.api_key}"}
 
 
 class TestCheckEndpoint:

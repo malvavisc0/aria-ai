@@ -24,7 +24,6 @@ class TestAriaCliRegistration:
             "server",
             "users",
             "models",
-            "llm",
             "config",
             "system",
             "browser",

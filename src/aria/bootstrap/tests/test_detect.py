@@ -45,7 +45,7 @@ def test_detect_rocm_reporting_only(monkeypatch) -> None:
         patch("aria.bootstrap.detect.platform.system", return_value="Linux"),
     ):
         profile = detect_hardware()
-    # ROCm is reported but does not enable local chat (NVIDIA-only this iteration).
+    # ROCm is reported but does not enable CUDA docling (NVIDIA-only).
     assert profile.has_rocm is True
     assert profile.has_nvidia_gpu is False
     assert profile.platform == "cpu"
@@ -63,9 +63,8 @@ def test_detect_metal_platform(monkeypatch) -> None:
     assert profile.has_nvidia_gpu is False
 
 
-def test_detect_vram_tiers_preserved(monkeypatch) -> None:
-    """VRAM is reported verbatim so tier boundaries (12288, 16384, 24576)
-    resolve correctly downstream."""
+def test_detect_vram_preserved(monkeypatch) -> None:
+    """VRAM is reported verbatim for hardware-aware init decisions."""
     for vram in (0, 1, 8192, 12288, 16384, 24576):
         _patch_nvidia(monkeypatch, vram=vram, cuda="12.8")
         with patch("aria.bootstrap.detect._detect_rocm", return_value=False):

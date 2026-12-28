@@ -4,9 +4,10 @@ This module provides CLI commands to manage the Aria API service:
 - run: Run the server in foreground (blocking)
 - start: Start the server in background
 - stop: Stop the server
-- status: Show server status (API and vLLM servers)
+- status: Show server status (API and chat endpoint)
 
-vLLM servers are managed internally by the API lifecycle.
+Aria connects to an external OpenAI-compatible engine configured via
+``CHAT_OPENAI_API``; it does not launch one itself.
 
 Example:
     ```bash
@@ -39,7 +40,7 @@ from aria.preflight import run_preflight_checks
 from aria.server import ServerManager
 from aria.server.lifecycle import (
     ensure_endpoint_reachable,
-    is_vllm_healthy,
+    is_endpoint_healthy,
     stop_server,
     wait_for_web_health,
 )
@@ -52,7 +53,7 @@ console = Console()
 error_console = Console(stderr=True, style="bold red")
 
 # Health check settings
-HEALTH_CHECK_TIMEOUT = 180  # seconds (vLLM model loading can take 30s+)
+HEALTH_CHECK_TIMEOUT = 180  # seconds (API startup can take a while)
 
 
 def _print_startup_banner(host: str, port: int, background: bool = False) -> None:
@@ -71,19 +72,11 @@ def _print_startup_banner(host: str, port: int, background: bool = False) -> Non
 
 
 def _print_startup_failure(message: str) -> None:
-    from aria.scripts.vllm import is_vllm_installed
-
-    vllm_line = ""
-    if is_vllm_installed():
-        vllm_line = (
-            f"\n[dim]vLLM log:[/dim] {DebugConfig.logs_path.parent / 'vllm.log'}"
-        )
-
     error_console.print()
     error_console.print(
         Panel(
             f"[bold red]Startup failed[/bold red]\n{message}\n\n"
-            f"[dim]See logs:[/dim] {DebugConfig.logs_path}{vllm_line}",
+            f"[dim]See logs:[/dim] {DebugConfig.logs_path}",
             border_style="red",
             expand=False,
             padding=(0, 2),
@@ -94,12 +87,6 @@ def _print_startup_failure(message: str) -> None:
 def _get_captured_startup_error() -> str | None:
     # seam for tests
     return ServerManager.get_startup_error()
-
-
-def _print_vllm_startup_failure(exc: Exception) -> None:
-    _print_startup_failure(
-        _get_captured_startup_error() or f"Failed to start vLLM: {exc}"
-    )
 
 
 def _get_startup_failure_message(exc: Exception | None = None) -> str:
@@ -139,7 +126,6 @@ def _print_preflight_result(result) -> bool:
     grouped = result.group_by_category()
 
     category_config = {
-        "hardware": "Hardware",
         "environment": "Environment",
         "models": "Models",
         "binaries": "Binaries",
@@ -212,7 +198,7 @@ def _wait_for_health(
 def server_run():
     """Run the Aria API service in foreground (blocking).
 
-    vLLM server processes are started automatically by the API lifecycle.
+    Connects to the OpenAI-compatible engine at ``CHAT_OPENAI_API``.
     Press Ctrl+C to stop.
 
     Preflight verifies binaries and models are present — run ``aria init``
@@ -233,7 +219,7 @@ def server_run():
         )
         raise typer.Exit(1)
 
-    vllm_started_here = _ensure_endpoint_reachable(report_started=True)
+    _ensure_endpoint_reachable()
     _print_startup_banner(manager.host, manager.port)
     console.print("[dim]Press Ctrl+C to stop[/dim]")
     try:
@@ -243,13 +229,6 @@ def server_run():
     except Exception as e:
         _print_startup_failure(_get_startup_failure_message(e))
         raise typer.Exit(1)
-    finally:
-        # The API shutdown treats a pre-started vLLM as adopted and leaves it
-        # running; a vLLM started for this foreground session must not leak.
-        if vllm_started_here:
-            from aria.server.vllm import VllmServerManager
-
-            VllmServerManager().stop_all()
 
     post_run_error = _get_captured_startup_error()
     if post_run_error:
@@ -257,89 +236,29 @@ def server_run():
         raise typer.Exit(1)
 
 
-def _is_vllm_healthy() -> bool:
-    """Check if the vLLM chat server is responding to health checks."""
+def _is_endpoint_healthy() -> bool:
+    """Check if the chat endpoint is responding."""
     # seam for tests
-    return is_vllm_healthy()
+    return is_endpoint_healthy()
 
 
-def _ensure_endpoint_reachable(*, report_started: bool = False) -> bool:
-    """Verify the OpenAI-compatible endpoint is reachable before serving.
-
-    Delegates to the shared lifecycle: remote mode validates the
-    configured endpoint (fail-fast); local mode requires CUDA, starts
-    vLLM if unhealthy, and waits for health.
-
-    With ``report_started``, returns whether this call started a local
-    vLLM server (True) or found one already healthy (False); exits on
-    failure either way. The foreground ``run`` command uses the flag to
-    stop a vLLM it started when the foreground server exits.
-    """
-    from aria.config.api import Vllm as VllmConfig
-
-    was_healthy = not VllmConfig.remote and _is_vllm_healthy()
+def _ensure_endpoint_reachable() -> None:
+    """Verify the OpenAI-compatible endpoint is reachable before serving."""
     result = ensure_endpoint_reachable(
         progress=lambda m: console.print(f"[dim]{m}[/dim]")
     )
     if result.ok:
-        console.print("[green]✓[/green] OpenAI endpoint ready")
-        if report_started:
-            return not VllmConfig.remote and not was_healthy
-        return False
+        console.print("[green]✓[/green] LLM endpoint ready")
+        return
     error_console.print(f"[red]✗[/red] {result.error}")
     raise typer.Exit(1)
 
 
-def _ensure_vllm_running() -> None:
-    """Start vLLM servers if they are not already running.
-
-    This is a safety net for two scenarios:
-    1. The API is already running but vLLM crashed or was never started.
-    2. The API just started but its lifecycle hook failed to start vLLM.
-
-    In remote mode, just verifies the remote endpoint is reachable.
-    """
-    from aria.config.api import Vllm as VllmConfig
-
-    if VllmConfig.remote:
-        if _is_vllm_healthy():
-            console.print("[green]✓[/green] Remote vLLM endpoint reachable")
-        else:
-            from aria.config.models import Chat
-
-            error_console.print(
-                f"[red]✗[/red] Remote vLLM endpoint not reachable: {Chat.api_url}"
-            )
-            raise typer.Exit(1)
-        return
-
-    if _is_vllm_healthy():
-        console.print("[green]✓[/green] vLLM servers running")
-        return
-
-    from aria.server.vllm import VllmServerManager
-
-    console.print("[dim]vLLM not running — starting...[/dim]")
-    try:
-        vllm = VllmServerManager()
-        vllm.start_all()
-        console.print("[green]✓[/green] vLLM servers started")
-    except Exception as e:
-        _print_vllm_startup_failure(e)
-        raise typer.Exit(1)
-
-
 @app.command("start")
-def server_start(
-    force_restart_vllm: bool = typer.Option(
-        False,
-        "--force-restart-vllm",
-        help="Stop any running vLLM servers before starting the API.",
-    ),
-):
+def server_start():
     """Start the Aria API service in background.
 
-    vLLM server processes are started automatically by the API lifecycle.
+    Connects to the OpenAI-compatible engine at ``CHAT_OPENAI_API``.
 
     Preflight verifies binaries and models are present — run ``aria init``
     first to install and download them.
@@ -348,35 +267,18 @@ def server_start(
     if not _print_preflight_result(result):
         raise typer.Exit(1)
 
-    # Stop vLLM first if requested (before endpoint validation)
-    if force_restart_vllm:
-        from aria.server.vllm import VllmServerManager
-
-        vllm = VllmServerManager()
-        console.print("[dim]Stopping existing vLLM servers...[/dim]")
-        vllm.stop_all()
-
-    vllm_started_here = _ensure_endpoint_reachable(report_started=True)
+    _ensure_endpoint_reachable()
 
     manager = ServerManager()
     if manager.is_running():
         console.print(
             f"[yellow]Aria API is already running[/yellow] (PID {manager.pid})"
         )
-        # Still verify vLLM in case it crashed independently.
-        _ensure_vllm_running()
         return
 
     _print_startup_banner(manager.host, manager.port, background=True)
 
     if not manager.start():
-        # The endpoint bring-up may have started a local vLLM for this
-        # attempt; leaving it running leaks the whole GPU budget.
-        if vllm_started_here:
-            # Lazy: remote/status CLI paths never need the local vLLM manager.
-            from aria.server.vllm import VllmServerManager
-
-            VllmServerManager().stop_all()
         error_console.print("[red]Failed to start server process[/red]")
         raise typer.Exit(1)
 
@@ -398,27 +300,11 @@ def server_start(
             or "Server failed to become healthy within the startup timeout."
         )
         manager.stop()
-        if vllm_started_here:
-            # The failed API attempt must not leave a vLLM it started for
-            # itself holding the GPU.
-            # Lazy: remote/status CLI paths never need the local vLLM manager.
-            from aria.server.vllm import VllmServerManager
-
-            VllmServerManager().stop_all()
         raise typer.Exit(1)
-
-    # Verify vLLM is running after the API is up (safety net in case
-    # the API lifecycle failed to start it).
-    _ensure_vllm_running()
 
 
 @app.command("stop")
 def server_stop(
-    skip_vllm: bool = typer.Option(
-        False,
-        "--skip-vllm",
-        help="Keep vLLM servers running (only stop the API).",
-    ),
     force_stop: bool = typer.Option(
         False,
         "--force-stop",
@@ -427,17 +313,12 @@ def server_stop(
 ):
     """Stop the Aria API service.
 
-    Also stops all vLLM server processes managed by the API,
-    unless --skip-vllm is specified.
+    The external chat engine is left running.
 
     Refuses to stop while the knowledge hub is digesting documents,
     unless --force-stop is specified.
     """
-    if skip_vllm:
-        console.print("[dim]vLLM servers will be left running[/dim]")
-
     result = stop_server(
-        skip_vllm=skip_vllm,
         progress=lambda m: console.print(f"[dim]{m}[/dim]"),
         force=force_stop,
     )
@@ -450,29 +331,12 @@ def server_stop(
         console.print("[green]✓[/green] Aria API stopped")
     else:
         console.print("[yellow]Aria API is not running[/yellow]")
-
-    if not result.vllm_skipped:
-        from aria.config.api import Vllm as VllmConfig
-
-        if VllmConfig.remote:
-            console.print(
-                "[dim]Remote vLLM mode — local server management skipped[/dim]"
-            )
-        elif result.vllm_killed_any:
-            console.print("[green]✓[/green] vLLM servers stopped")
-        else:
-            console.print("[dim]No vLLM servers were running[/dim]")
-
-    # Work was done when the API stopped or any vLLM (including orphans
-    # absent from the PID file) was killed — not merely when PID entries
-    # existed.
-    if not result.web_stopped and not result.vllm_killed_any:
         raise typer.Exit(1)
 
 
 @app.command("status")
 def server_status():
-    """Show the current status of the Aria API and vLLM servers."""
+    """Show the current status of the Aria API and chat endpoint."""
     from aria.config.models import Chat
 
     manager = ServerManager()
@@ -512,34 +376,15 @@ def server_status():
 
     console.print(table)
 
-    # vLLM servers status (always show, not just when the API is running)
+    # Chat endpoint status (always show, not just when the API is running)
     console.print()
-    from aria.config.api import Vllm as VllmConfig
-
-    if VllmConfig.remote:
-        # Remote mode — show endpoint info instead of local processes
-        vllm_table = Table(title="vLLM (Remote)", show_header=True)
-        vllm_table.add_column("Setting", style="cyan", width=16)
-        vllm_table.add_column("Value", style="green")
-        vllm_table.add_row("Mode", "Remote")
-        vllm_table.add_row("Endpoint", Chat.api_url)
-        healthy = _is_vllm_healthy()
-        vllm_table.add_row(
-            "Status",
-            "● Reachable" if healthy else "○ Unreachable",
-        )
-        console.print(vllm_table)
-    else:
-        vllm_table = Table(title="vLLM Servers", show_header=True)
-        vllm_table.add_column("Role", style="cyan", width=12)
-        vllm_table.add_column("Port", style="yellow")
-        vllm_table.add_column("Status", style="green")
-
-        port = Chat.get_port()
-        vllm_table.add_row(
-            "chat",
-            str(port),
-            "● Running" if _is_vllm_healthy() else "○ Stopped",
-        )
-
-        console.print(vllm_table)
+    endpoint_table = Table(title="LLM Endpoint", show_header=True)
+    endpoint_table.add_column("Setting", style="cyan", width=16)
+    endpoint_table.add_column("Value", style="green")
+    endpoint_table.add_row("Endpoint", Chat.api_url)
+    endpoint_table.add_row("Model", Chat.model)
+    endpoint_table.add_row(
+        "Status",
+        "● Reachable" if _is_endpoint_healthy() else "○ Unreachable",
+    )
+    console.print(endpoint_table)

@@ -1,9 +1,7 @@
 """Hardware detection for ``aria init`` (NVIDIA-only).
 
-Detection is intentionally **not** a compute-mode decision: hardware is an
-independent axis from the chat-mode choice (see the plan's feature matrix).
-``detect_hardware()`` is pure detection with no side effects; the mode
-decision lives in ``aria.bootstrap.features``.
+Detection is pure with no side effects; ``aria init`` uses it to pick a
+docling device and report the detected hardware.
 """
 
 from __future__ import annotations
@@ -21,19 +19,14 @@ class HardwareProfile:
     Attributes:
         has_nvidia_gpu: True when an NVIDIA GPU with a working ``nvidia-smi``
             and non-zero total VRAM is present.
-        has_rocm: True when an AMD ROCm stack is detected (reporting only —
-            local chat is NVIDIA-only this iteration).
+        has_rocm: True when an AMD ROCm stack is detected (reporting only).
         cuda_version: CUDA driver version string (e.g. ``"12.8"``), or
             ``""`` when none.
         vram_mb: Total VRAM across all NVIDIA GPUs in MiB, 0 when none.
         per_gpu_vram_mb: Per-GPU VRAM in MiB (the most-constrained GPU),
-            0 when none. Tier selection and size warnings must use this:
-            the launch budget applies per GPU, and with the default
-            ``tensor_parallel_size=1`` a 2×8 GiB box is an 8 GiB box, not
-            a 16 GiB one.
+            0 when none.
         platform: Compute platform label: ``"nvidia"`` | ``"metal"`` |
-            ``"cpu"`` (mirrors
-            ``aria.preflight.checks_hardware._detect_compute_platform``).
+            ``"cpu"``.
     """
 
     has_nvidia_gpu: bool
@@ -52,7 +45,7 @@ def _detect_rocm() -> bool:
 
 
 def _detect_platform(has_nvidia: bool) -> str:
-    """Compute platform label, mirroring ``checks_hardware`` priority."""
+    """Compute platform label: NVIDIA if present, else Apple Metal or CPU."""
     if has_nvidia:
         return "nvidia"
     if platform.system() == "Darwin" and platform.machine().lower() in {

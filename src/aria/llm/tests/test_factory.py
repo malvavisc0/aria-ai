@@ -21,16 +21,16 @@ def test_sampling_params_sent():
 
 
 def test_reasoning_effort_included_from_config(monkeypatch) -> None:
-    from aria.config.api import Vllm as VllmConfig
+    from aria.config.api import Llm as LlmConfig
 
-    monkeypatch.setattr(VllmConfig, "reasoning_effort", "low")
+    monkeypatch.setattr(LlmConfig, "reasoning_effort", "low")
     llm = get_chat_llm(api_base="http://test:9090/v1", model="m")
     assert _extra_body(llm)["reasoning_effort"] == "low"
 
 
 def test_reasoning_effort_omitted_when_blank(monkeypatch) -> None:
-    from aria.config.api import Vllm as VllmConfig
+    from aria.config.api import Llm as LlmConfig
 
-    monkeypatch.setattr(VllmConfig, "reasoning_effort", "")
+    monkeypatch.setattr(LlmConfig, "reasoning_effort", "")
     llm = get_chat_llm(api_base="http://test:9090/v1", model="m")
     assert "reasoning_effort" not in _extra_body(llm)

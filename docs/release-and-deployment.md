@@ -105,7 +105,7 @@ The push of `vX.Y.Z` triggers `.github/workflows/release.yml`. You can monitor p
 |-----|--------|-------------|
 | `validate-version` | ubuntu-latest | Compares tag version against `__version__` |
 | `publish-pypi` | ubuntu-latest | `uv build` → `pypa/gh-action-pypi-publish` |
-| `build-docker` | ubuntu-latest | Docker matrix (×2) → GHCR: CUDA/CPU + ARM64 |
+| `build-docker` | ubuntu-latest | Docker matrix (×2) → GHCR: AMD64 + ARM64 |
 | `release` | ubuntu-latest | Creates GitHub Release |
 
 The standalone desktop GUI has been removed. Aria is terminal-first (Textual TUI + CLI) with an optional headless API.
@@ -149,37 +149,36 @@ Two Docker image variants are built and pushed to GitHub Container Registry (`gh
 
 | Variant | Base Image | Tag |
 |---------|-----------|-----|
-| CUDA/CPU | `vllm/vllm-openai:latest` | `ghcr.io/malvavisc0/aria-ai-cuda:latest` |
-| ARM64 | Debian-based (no GPU) | `ghcr.io/malvavisc0/aria-ai-arm64:latest` |
+| AMD64 | `debian:trixie-slim` | `ghcr.io/malvavisc0/aria-ai:latest` |
+| ARM64 | `debian:trixie-slim` | `ghcr.io/malvavisc0/aria-ai-arm64:latest` |
 
-The **CUDA/CPU** image includes vLLM for local model serving plus Aria's headless API. The **ARM64** image is a lightweight alternative with no GPU/vLLM — designed for users connecting to a remote LLM endpoint or running CPU-only (it targets Raspberry Pi and similar boards). Each image is tagged with both `latest` and the version number (e.g. `0.1.0`).
+Both images are lightweight Debian images containing Aria's CLI/TUI/headless API. Inference runs on the external OpenAI-compatible engine configured via `CHAT_OPENAI_API` — it is not bundled in the image. Each image is tagged with both `latest` and the version number (e.g. `0.1.0`).
 
 ### Usage
 
 ```bash
-# CUDA / CPU (local vLLM)
-docker run --gpus all -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-cuda:latest
+# AMD64
+docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai:latest
 
-# ARM64 (Raspberry Pi etc., remote LLM or CPU-only)
+# ARM64 (Raspberry Pi etc.)
 docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-arm64:latest
 ```
 
 | Flag | Purpose |
 |------|---------|
-| `--gpus all` | Expose the NVIDIA GPU to the CUDA container |
 | `-p 9876:9876` | Expose the Aria API |
 | `-v ./data:/app/data` | Persist databases, models, and config across restarts |
 
-The CUDA/CPU image builds from `Dockerfile`; the ARM64 image uses `Dockerfile.debian` (no vLLM). Authentication to GHCR uses OIDC (`packages: write` permission) — no secrets required.
+Both images build from the same `Dockerfile` (multi-arch: AMD64 and ARM64). Authentication to GHCR uses OIDC (`packages: write` permission) — no secrets required.
 
 ### Building Locally
 
 ```bash
-# CUDA / CPU
-docker build --build-arg BASE_IMAGE=vllm/vllm-openai:latest -t aria .
+# AMD64
+docker build -t aria .
 
 # ARM64 (build on an ARM64 host, or set up cross-platform builds)
-docker build -f Dockerfile.debian -t aria-arm64 .
+docker build --platform linux/arm64 -t aria-arm64 .
 ```
 
 ---

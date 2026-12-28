@@ -7,7 +7,7 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![CI](https://github.com/malvavisc0/aria-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/malvavisc0/aria-ai/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/aria-ai)](https://pypi.org/project/aria-ai/)
-[![Docker](https://img.shields.io/badge/docker-ghcr.io%2Fmalvavisc0%2Faria--ai--cuda-2496ED?logo=docker&logoColor=white)](https://github.com/malvavisc0/aria-ai/pkgs/container/aria-ai-cuda)
+[![Docker](https://img.shields.io/badge/docker-ghcr.io%2Fmalvavisc0%2Faria--ai-2496ED?logo=docker&logoColor=white)](https://github.com/malvavisc0/aria-ai/pkgs/container/aria-ai)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
@@ -23,7 +23,7 @@
 |:--|:--------|:------------|
 | 🎯 | **Unified Tool Architecture** | Centralized registry of named tools + an `ax` dispatcher routing to 10 domain families (37 commands) |
 | 🖥️ | **Terminal-first** | Textual TUI, plain REPL, one-shot CLI, and headless API |
-| 🤖 | **Local LLM Support** | Run models locally with vLLM (GPU-accelerated inference with GPTQ/AWQ quantization) |
+| 🤖 | **Any OpenAI-Compatible Engine** | Point Aria at whichever engine suits your hardware — vLLM, llama.cpp, MLX, SGLang, or a remote API |
 | 🌐 | **Browser Automation** | Obscura self-contained headless browser with CDP/Playwright, rendering, and screenshots |
 | 🔒 | **Privacy First** | Your data stays on your machine |
 | 🌐 | **Web & Academic Research** | Web search, arXiv/PubMed/Semantic Scholar, video transcripts, and more |
@@ -52,16 +52,16 @@
 ```bash
 git clone git@github.com:malvavisc0/aria-ai.git
 cd aria-ai
-uv sync   # pins CPU-only torch automatically (embeddings run on CPU; vLLM has its own isolated CUDA venv)
-aria init            # detect hardware, install binaries, download models (run once)
+uv sync   # pins CPU-only torch automatically (embeddings run on CPU)
+aria init            # configure endpoint, install binaries, download models (run once)
 aria chat            # Textual TUI; use --plain for the inline REPL
 ```
 
-`aria init` walks you through setup: it detects your GPU, picks a chat
-mode (local vLLM when an NVIDIA GPU is present, or a remote
-OpenAI-compatible endpoint), installs vLLM/Obscura/docling as
-appropriate, and downloads the required models. Re-running it is safe —
-every step is idempotent and your `.env` customizations are preserved.
+`aria init` walks you through setup: it prompts for your OpenAI-compatible
+endpoint URL, API key, and model name, installs Obscura/docling, and
+downloads the embeddings model. Your inference engine runs separately —
+locally or remotely. Re-running it is safe: every step is idempotent and
+your `.env` customizations are preserved.
 
 ### Option B — Install from PyPI
 
@@ -78,10 +78,10 @@ aria ask "summarize the attached report" --file report.pdf
 aria ask "research solid-state batteries" --json
 ```
 
-### Option D — Docker (CUDA)
+### Option D — Docker
 
 ```bash
-docker run --gpus all -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-cuda:latest
+docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai:latest
 curl http://localhost:9876/health
 ```
 
@@ -149,10 +149,10 @@ For the full inventory with parameter reference, see [`docs/tools-inventory.md`]
 - Python 3.12 or higher
 - `uv` package manager (recommended)
 - Git
-- **16 GB+ system RAM**
-- **GPU with 8 GB+ VRAM** (8 GB minimum; 12 GB+ recommended) — *only for local LLM inference.* With no GPU, point Aria at a remote OpenAI-compatible endpoint via `ARIA_VLLM_REMOTE=true`. The `aria-ai-arm64` image provides the no-GPU layout for Raspberry Pi and other ARM boards.
+- An OpenAI-compatible inference engine running locally or remotely (Aria does not launch one)
+- 16 GB+ system RAM recommended
 
-> See [`docs/memory-requirements.md`](docs/memory-requirements.md) for detailed VRAM/RAM breakdown per model.
+The `aria-ai-arm64` image supports Raspberry Pi and other ARM boards.
 
 ### Install
 
@@ -167,12 +167,12 @@ uv sync   # CPU-only torch pinned automatically via [tool.uv] index
 
 ### First Run
 
-Run `aria init` once to bootstrap ARIA_HOME, detect your hardware, pick a
-chat mode, and install/download everything needed:
+Run `aria init` once to bootstrap ARIA_HOME, configure your endpoint,
+and install/download everything needed:
 
 ```bash
-aria init            # interactive: detect, ask mode, install, download
-aria init --mode remote --remote-url https://api.openai.com/v1 --api-key sk-... --model gpt-4o
+aria init            # interactive: ask endpoint, install, download
+aria init --endpoint-url https://api.openai.com/v1 --api-key sk-... --model gpt-4o
 aria init --dry-run  # print the plan, change nothing
 aria init --non-interactive  # derive everything from env vars (Docker)
 ```
@@ -193,7 +193,7 @@ Aria ships with two CLI entry points:
 
 | CLI | Purpose | Commands |
 |:----|:--------|:---------|
-| `aria` | Assistant + management | Ask, browser, chat, config, documents, init, knowledge, llm, mcp, models, server, storage, system, threads, users |
+| `aria` | Assistant + management | Ask, browser, chat, config, documents, init, knowledge, mcp, models, server, storage, system, threads, users |
 | `ax` | Agent Experience CLI | Browser, doctor, knowledge, memory, processes, python, web |
 
 ### `aria` — Management CLI
@@ -202,8 +202,8 @@ Human-facing commands for infrastructure and system management.
 
 ```bash
 # Setup (run once before starting the server)
-aria init               # Bootstrap, detect hardware, install binaries, download models
-aria init --mode remote # Configure a remote OpenAI-compatible endpoint
+aria init               # Bootstrap, configure endpoint, install binaries, download models
+aria init --endpoint-url https://api.openai.com/v1 --api-key sk-... --model gpt-4o
 
 # Assistant
 aria chat              # Textual TUI (--plain for the inline REPL)
@@ -218,17 +218,6 @@ aria server run       # Run in foreground (preflight verifies, then serves)
 aria server start     # Start in background (no auto-install — run `aria init` first)
 aria server stop      # Stop the service
 aria server status    # Check status
-
-# Inference engine
-aria llm install         # Build isolated vLLM venv + install pinned wheel
-aria llm install --version 0.35.0  # Install a specific pinned release
-aria llm update          # Recreate the isolated venv at the latest PyPI release
-aria llm status          # Check installation status, version, venv path, and endpoint health
-aria llm info            # Show vLLM configuration details
-aria llm start           # Start the vLLM server
-aria llm stop            # Stop the vLLM server
-aria llm restart         # Restart only the vLLM server (no API side effects)
-aria llm uninstall       # Remove the isolated vLLM venv
 
 # Browser
 aria browser download     # Download the Obscura headless browser
@@ -264,7 +253,6 @@ aria config show          # Show current config
 aria config paths         # Show configured paths
 aria config database      # Show database info
 aria config api           # Show API endpoints
-aria config optimize      # Tune .env context/KV settings for your hardware
 ```
 
 ### `ax` — Agent Experience CLI
@@ -377,41 +365,37 @@ API streams the same typed `TurnEvent` values the TUI consumes.
 ### Quick start
 
 ```bash
-# NVIDIA / CUDA
-docker run --gpus all -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-cuda:latest
+# AMD64
+docker run -p 9876:9876 -v ./data:/app/data -v ./.env:/app/.env:ro ghcr.io/malvavisc0/aria-ai:latest
 
-# ARM64 (Raspberry Pi and similar boards — remote LLM or CPU-only)
-# Requires a configured .env with ARIA_VLLM_REMOTE=true (see Docker Compose).
+# ARM64 (Raspberry Pi and similar boards)
 docker run -p 9876:9876 -v ./data:/app/data -v ./.env:/app/.env:ro ghcr.io/malvavisc0/aria-ai-arm64:latest
 ```
 
 ### Docker Compose
 
 ```bash
-# Copy and configure environment. Start from the generic template at
-# src/aria/.env.example, or from a VRAM-tuned preset in docs/env/.
+# Copy and configure environment (point CHAT_OPENAI_API at your engine)
 cp src/aria/.env.example .env
-#   e.g. for a 16 GB GPU use the tuned preset instead:
-#   cp docs/env/.env.16gb.example .env
 
-# NVIDIA / CUDA
+# AMD64
 docker compose up -d
 
 # ARM64 (Raspberry Pi and similar boards)
 docker compose up -d aria-arm64
 ```
 
-| Image | Base | GPU |
-|-------|------|-----|
-| `ghcr.io/malvavisc0/aria-ai-cuda:latest` | vLLM (CUDA/CPU) | NVIDIA |
-| `ghcr.io/malvavisc0/aria-ai-arm64:latest` | Debian (no vLLM) | None — remote or CPU-only |
+| Image | Architecture |
+|-------|--------------|
+| `ghcr.io/malvavisc0/aria-ai:latest` | AMD64 |
+| `ghcr.io/malvavisc0/aria-ai-arm64:latest` | ARM64 |
 
 > **First run:** the container auto-generates an `ARIA_AUTH_SECRET` and
-> persists it to the data volume. The ARM64 image has no vLLM, so its
-> `.env` must set `ARIA_VLLM_REMOTE=true` plus `CHAT_OPENAI_API` and
-> `CHAT_MODEL`. Create a login user in the running container:
+> persists it to the data volume. Set `CHAT_OPENAI_API`, `CHAT_API_KEY`, and
+> `CHAT_MODEL` in `.env` to point at your engine. Create a login user in the
+> running container:
 > ```bash
-> docker exec -it aria aria users add --identifier admin@example.com --name "Admin" --role admin       # CUDA
+> docker exec -it aria aria users add --identifier admin@example.com --name "Admin" --role admin       # AMD64
 > docker exec -it aria-arm64 aria users add --identifier admin@example.com --name "Admin" --role admin # ARM64
 > ```
 
@@ -427,11 +411,11 @@ Aria uses environment variables stored in `$ARIA_HOME/.env` (defaults to
 #ARIA_HOME=~/.aria
 ARIA_AUTH_SECRET=<auto-generated>
 
-# Chat model — aria init picks the tier that matches your VRAM
-# (see docs/env/.env.*gb.example for the per-tier model/context)
-CHAT_MODEL = Qwen3.8-4B-Distill
-CHAT_MODEL_PATH = OpenTensorLab/Qwen3.8-4B-Distill-W4A16-AutoRound
-CHAT_CONTEXT_SIZE = 65536
+# Chat endpoint (OpenAI-compatible engine you run separately)
+CHAT_OPENAI_API = http://localhost:9090/v1
+CHAT_API_KEY = sk-aria
+CHAT_MODEL = your-served-model-name
+CHAT_CONTEXT_SIZE = 65536  # fallback; the endpoint's /models window wins
 
 # Embeddings model (CPU ONNX int8 by default; torch is the rollback)
 EMBEDDINGS_MODEL = bge-small-en-v1.5
@@ -440,41 +424,12 @@ ARIA_EMBEDDINGS_BACKEND = onnx
 ARIA_EMBEDDINGS_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 ARIA_EMBEDDINGS_DTYPE = float32
 EMBEDDINGS_CONTEXT_SIZE = 8192
-
-# vLLM engine (blank values are auto-calculated at launch)
-ARIA_VLLM_QUANT =
-ARIA_VLLM_GPU_MEMORY_UTILIZATION =
-
-# vLLM isolated venv (advanced overrides)
-#ARIA_VLLM_VERSION = 0.35.0          # pinned PyPI release tag
-#ARIA_VLLM_VENV = /opt/vllm          # use a pre-existing venv (Aria won't create/delete it)
-#ARIA_VLLM_REMOTE = true            # skip local process mgmt (external server)
 ```
 
-> **Upgrading from an in-`.venv` vLLM install (before the detach)**
-> vLLM is now an **external tool** installed into an isolated venv at
-> `~/.aria/venvs/vllm` (Aria's own dependency tree no longer imports it).
-> A vLLM copy left in Aria's `.venv` from before the detach is ignored at
-> runtime. Reclaim the multi-GB CUDA/torch stack by pruning Aria's `.venv`
-> (see the CPU-torch pin note below), then install the isolated copy with
-> `aria llm install`.
-
-> **Reclaiming unused CUDA wheels from Aria's `.venv` (CPU-torch pin)**
-> Aria's venv now installs CPU-only torch — embeddings run on CPU by default
-> (`device="cpu"`), so the multi-GB CUDA/torch wheel set was loaded but
-> never used. This is enforced automatically via the `[tool.uv]` pytorch-cpu
-> index in `pyproject.toml`; plain `uv sync` resolves `torch==+cpu`. An
-> existing `.venv` still holds the old CUDA wheels after re-syncing; prune
-> them explicitly:
-> ```bash
-> uv pip uninstall torch nvidia-cuda-runtime nvidia-cudnn-cu13 \
->     nvidia-cusparselt-cu13 nvidia-nccl-cu13 nvidia-nvshmem-cu13 \
->     cuda-toolkit cuda-bindings triton
-> uv sync
-> ```
-> vLLM's GPU stack is unaffected — it lives in its own isolated venv at
-> `~/.aria/venvs/vllm`, and the vLLM installer passes `--no-config` so Aria's
-> CPU index never leaks into it.
+> **CPU-torch pin**
+> Aria's venv installs CPU-only torch via the `[tool.uv]` pytorch-cpu index in
+> `pyproject.toml` because its embeddings run on CPU. The optional docling
+> worker installs its own torch into `~/.aria/venvs/docling`.
 
 <details>
 <summary>📁 Directory Structure</summary>
@@ -484,7 +439,7 @@ ARIA_VLLM_GPU_MEMORY_UTILIZATION =
 ├── .env                   # Configuration
 ├── workspace/             # Agent-facing workspace (uploads, reports, citations)
 ├── bin/                   # Downloaded binaries (obscura, etc.)
-├── venvs/                 # Isolated vLLM and Docling virtualenvs
+├── venvs/                 # Isolated Docling virtualenv
 ├── db/                    # SQLite (aria.db, tools.db) and ChromaDB
 ├── models/                # Downloaded model files
 ├── knowledge/             # Knowledge-hub documents

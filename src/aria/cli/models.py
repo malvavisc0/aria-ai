@@ -1,8 +1,9 @@
 """Model management commands for the Aria CLI.
 
 This module provides commands to download and inspect HuggingFace model
-snapshots used by the vLLM inference engine. Models are configured via
-environment variables and stored as local snapshot directories.
+snapshots that back Aria's embeddings and, optionally, the chat engine you
+run separately. Models are configured via environment variables and stored
+as local snapshot directories.
 
 Commands:
     download: Download a model snapshot from HuggingFace Hub

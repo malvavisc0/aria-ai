@@ -1,29 +1,46 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# Dockerfile — Aria + vLLM serving stack
+# Dockerfile — Aria assistant image (Debian-based)
 #
-# Build variants:
-#   CUDA/CPU:  docker build --build-arg BASE_IMAGE=vllm/vllm-openai:latest -t aria .
+# Aria connects to an external OpenAI-compatible engine; run your engine
+# separately and point CHAT_OPENAI_API at it. Keep `--gpus all` only if you
+# want the optional docling worker to use an NVIDIA GPU.
+#
+# Build:
+#   docker build -t aria .
 #
 # Run:
 #   docker run -p 9876:9876 \
 #     -v ./data:/app/data \
 #     --env-file .env \
-#     ghcr.io/malvavisc0/aria-ai-cuda:latest
+#     ghcr.io/malvavisc0/aria-ai:latest
 # ─────────────────────────────────────────────────────────────────────────────
 
-ARG BASE_IMAGE=vllm/vllm-openai:latest
-FROM ${BASE_IMAGE}
+FROM debian:trixie-slim
 
 LABEL org.opencontainers.image.source="https://github.com/malvavisc0/aria-ai"
 LABEL org.opencontainers.image.description="Aria — local AI assistant with a terminal UI, CLI, and API"
 LABEL org.opencontainers.image.licenses="MIT"
 
+# ── Install Python and minimal system dependencies ──────────────────────────
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    python3 \
+    python3-pip \
+    python3-venv \
+    curl \
+    tini && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# ── Install uv (fast Python package installer) ───────────────────────────────
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh && \
+    ln -s /root/.local/bin/uv /usr/local/bin/uv
+
 # ── Install Aria ──────────────────────────────────────────────────────────────
-# `--no-config` prevents Aria's [tool.uv] pytorch-cpu index (which pins CPU
-# torch for the source-tree venv) from leaking into this image. The vLLM base
-# image already ships GPU torch for vLLM inference; aria-ai's torch dep is
-# satisfied by that preinstalled copy and must NOT be downgraded to CPU.
-RUN uv pip install --no-config --system --break-system-packages --no-cache aria-ai
+# `--no-config --torch-backend cpu` pins CPU torch for Aria's own venv
+# (embeddings run on CPU). The optional docling worker installs its own
+# CUDA/CPU torch into an isolated venv at runtime.
+RUN uv pip install --no-config --torch-backend cpu --system --break-system-packages --no-cache aria-ai
 
 # ── Runtime configuration ─────────────────────────────────────────────────────
 ENV ARIA_HOME=/app/data
@@ -38,7 +55,8 @@ EXPOSE 9876
 # ── Entrypoint ────────────────────────────────────────────────────────────────
 # `aria init --non-interactive` bootstraps a fresh /app/data volume (env file,
 # dirs, binaries, models) on every boot — idempotent, so restarts with a
-# populated volume are no-ops. Then execs into `aria server run`.
+# populated volume are no-ops. Then execs into `aria server run`. `tini`
+# stays as PID 1 for signal handling.
 COPY packaging/docker-entrypoint.sh /usr/local/bin/aria-entrypoint.sh
 RUN chmod +x /usr/local/bin/aria-entrypoint.sh
-ENTRYPOINT ["/usr/local/bin/aria-entrypoint.sh"]
+ENTRYPOINT ["tini", "--", "/usr/local/bin/aria-entrypoint.sh"]

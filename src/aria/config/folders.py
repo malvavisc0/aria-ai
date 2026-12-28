@@ -7,8 +7,8 @@ is::
     ├── workspace/   agent-facing workspace (file tool BASE_DIR)
     │   └── uploads/ user-uploaded files (raw + converted markdown)
     ├── bin/         downloaded binaries (obscura, docling shim, etc.)
-    ├── venvs/       isolated tool venvs (vllm, docling)
-    ├── logs/        all runtime logs (debug, tool-calls, vllm, processes)
+    ├── venvs/       isolated tool venvs (docling)
+    ├── logs/        all runtime logs (debug, tool-calls, processes)
     ├── models/      downloaded model files
     ├── db/          sqlite, chromadb
     ├── storage/     local file storage for tool outputs
@@ -47,13 +47,12 @@ class Venvs:
     """Isolated Python virtual environments managed by Aria.
 
     Heavy tool stacks that would pollute Aria's own dependency tree
-    (e.g. vLLM's CUDA/PyTorch wheels) are installed here instead of
+    (e.g. docling's CUDA/PyTorch wheels) are installed here instead of
     into Aria's ``.venv``.  Aria never imports these tools — it only
     shells out to the isolated interpreter.
     """
 
     path = _ARIA_HOME / "venvs"
-    vllm = path / "vllm"
     docling = path / "docling"
 
 

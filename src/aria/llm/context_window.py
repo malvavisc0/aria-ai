@@ -1,9 +1,8 @@
 """Resolve the served context window from an OpenAI-compatible endpoint.
 
-``CHAT_CONTEXT_SIZE`` is only the launch knob for local vLLM; the window the
-model actually serves can differ (model cap, GPU KV-cache clamping, or a
-remote endpoint's own limits), so the ``GET {base}/models`` payload is the
-authoritative source.
+``CHAT_CONTEXT_SIZE`` is only a fallback; the window the model actually
+serves can differ (model cap or the engine's own limits), so the
+``GET {base}/models`` payload is the authoritative source.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ def _entry_window(entry: dict[str, Any]) -> int | None:
 def resolve_window(payload: Any, model: str) -> int | None:
     """Return the window a parsed ``/models`` payload advertises for ``model``.
 
-    Prefers vLLM's ``max_model_len``, falling back to OpenRouter-style
+    Prefers ``max_model_len``, falling back to OpenRouter-style
     ``context_length`` and ``max_context_length``. The model is matched by
     ``id`` or ``root``; a single-model endpoint is accepted even when the
     name differs.

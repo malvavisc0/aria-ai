@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from llama_index.core.tools import BaseTool
 
-from aria.config.api import Browser, KnowledgeHub, Search, Vllm
+from aria.config.api import Browser, KnowledgeHub, Llm, Search
 from aria.config.folders import Bin
 from aria.config.pdf import Pdf
 from aria.core.jobs import list_jobs
@@ -148,19 +148,20 @@ async def snapshot_capabilities(
         else []
     )
     model = _state.llm
-    mode = "Remote" if Vllm.remote else "Local"
     session = [
-        Capability("Chat model", Status.LOADED, f"{mode} / {model.model}")
+        Capability("Chat model", Status.LOADED, f"Endpoint / {model.model}")
         if model
-        else Capability("Chat model", Status.UNAVAILABLE, "No chat model is loaded."),
+        else Capability(
+            "Chat model", Status.UNAVAILABLE, "No chat model is connected."
+        ),
         Capability(
             "Vision",
             Status.ENABLED,
             "Image input is enabled; model support hasn't been checked.",
         )
-        if Vllm.vision_enabled
+        if Llm.vision_enabled
         else Capability(
-            "Vision", Status.DISABLED, "Image input is off (ARIA_VLLM_VISION_ENABLED)."
+            "Vision", Status.DISABLED, "Image input is off (CHAT_VISION_ENABLED)."
         ),
     ]
     if not KnowledgeHub.enabled:

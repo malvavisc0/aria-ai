@@ -64,7 +64,7 @@ User attaches files in the TUI, CLI, or API
    type or file extension, reads them, and returns base64-encoded data.
 
 2. For each image, `_describe_image()` in `message_pipeline.py` sends a
-   request to the vLLM chat completions endpoint with the image as a
+   request to the chat completions endpoint with the image as a
    `data:` URL. The prompt asks for a concise 2–3 sentence description.
 
 3. The description text is injected into the user prompt:
@@ -90,12 +90,12 @@ unchanged.
 Set the environment variable to enable vision:
 
 ```bash
-ARIA_VLLM_VISION_ENABLED=true
+CHAT_VISION_ENABLED=true
 ```
 
 When disabled, images are still detected but the prompt shows:
 ```
-[Image 1 (photo.jpg)]: <vision disabled — enable ARIA_VLLM_VISION_ENABLED>
+[Image 1 (photo.jpg)]: <vision disabled — enable CHAT_VISION_ENABLED>
 ```
 
 The model must support vision (e.g., Qwen-VL, LLaVA). If the vision API
@@ -121,7 +121,7 @@ installed). Office/HTML files are not converted at upload time; the prompt
 lists their raw path and the agent converts them on demand via
 `ax(family="documents", command="convert")`.
 
-If the GPU is busy serving the chat model (vLLM holds most VRAM), the
+If the GPU is busy serving the chat engine, the
 docling worker automatically runs on CPU instead of failing with a CUDA
 OOM; an empty conversion is reported as an error (``empty_conversion``),
 never as a zero-byte success.
@@ -176,7 +176,7 @@ Granite-Docling runs **locally** (no external OCR API) and is **PDF-only**.
 The default is `ibm-granite/granite-docling-258M`; set
 `ARIA_DOCLING_MODEL` to `ibm-granite/granite-docling-v2-500m` (recommended
 on this hardware) or `ibm-granite/granite-docling-v2-2b`. Because it pulls
-in the same heavy stack as vLLM (`torch`, `transformers`, `docling`), it is
+in the same heavy stack as an inference engine (`torch`, `transformers`, `docling`), it is
 installed into an **isolated venv** at `~/.aria/venvs/docling/` and invoked
 as a subprocess — Aria's own dependency tree never imports it. The worker
 maps the configured model ID to the matching Docling preset; Docling
@@ -250,4 +250,4 @@ resolves the Docling preset through that cache on first conversion.
 | `src/aria/scripts/docling.py` | Worker install/detect/uninstall |
 | `src/worker/` | Isolated Granite-Docling worker package |
 | `src/aria/tools/documents/` | `ax` documents family (`convert`, `extract`, `status`) |
-| `src/aria/config/api.py` | `Vllm.vision_enabled` configuration |
+| `src/aria/config/api.py` | `Llm.vision_enabled` configuration |

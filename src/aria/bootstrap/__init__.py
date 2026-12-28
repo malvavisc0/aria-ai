@@ -1,11 +1,9 @@
-"""``aria.bootstrap`` — hardware detection, tier defaults, feature gating.
+"""``aria.bootstrap`` — hardware detection and init feature application.
 
 Public API:
 
 - :func:`detect_hardware` — pure hardware detection (NVIDIA-only).
-- :func:`resolve_defaults` — VRAM-tiered model defaults from
-  ``models.json``.
-- :func:`apply_mode_to_env` — write the feature matrix to ``.env``.
+- :func:`apply_features_to_env` — write init choices to ``.env``.
 - :func:`run_init` — full orchestration used by ``aria init``
   (returns an :class:`InitReport`).
 - :func:`write_init_completed_marker` / :func:`is_init_completed` — the
@@ -23,24 +21,29 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Callable
 
-from aria.bootstrap.defaults import TierDefaults, resolve_defaults
 from aria.bootstrap.detect import HardwareProfile, detect_hardware
 from aria.bootstrap.features import (
-    CHAT_MODE_LOCAL,
-    CHAT_MODE_REMOTE,
     FeatureChoices,
-    apply_mode_to_env,
+    apply_features_to_env,
+    plan_features_to_env,
     small_gpu_warning,
-    vision_enabled_for_config,
 )
 
 ProgressFn = Callable[[str], None]
 
 _MARKER_FILENAME = ".init-completed.json"
+# Bumped when init semantics/env keys change enough that an older marker
+# must not pass the entry-point gate (old markers lacked ``schema``).
+_INIT_MARKER_SCHEMA = 2
 
 
 def _aria_home() -> Path:
     return Path(os.environ.get("ARIA_HOME", Path.home() / ".aria"))
+
+
+def env_path() -> Path:
+    """Return the path to the active ``$ARIA_HOME/.env`` file."""
+    return _aria_home() / ".env"
 
 
 def marker_path() -> Path:
@@ -49,13 +52,21 @@ def marker_path() -> Path:
 
 
 def is_init_completed() -> bool:
-    """True when the ``aria init`` completion marker exists.
+    """True when the ``aria init`` completion marker is present and current.
 
     The existing ``initializer.is_initialized()`` secret check only proves
-    the ``.env`` bootstrap ran — not that binaries/models/mode were set up.
-    Entry points gate on this marker instead (Decision 3).
+    the ``.env`` bootstrap ran — not that binaries/models were set up.
+    Entry points gate on this marker instead. Markers from an older schema
+    (pre-0.7.0) fail the check so a breaking config change forces re-init.
     """
-    return marker_path().is_file()
+    path = marker_path()
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("schema") == _INIT_MARKER_SCHEMA
 
 
 # Commands allowed before init completes (introspection / the init path
@@ -96,23 +107,17 @@ def _allowed_before_init(first_arg: str | None) -> bool:
     )
 
 
-def write_init_completed_marker(chat_mode: str, tier: TierDefaults | None) -> None:
+def write_init_completed_marker() -> None:
     """Write the ``.init-completed.json`` marker at the end of a successful init.
 
-    Records version, timestamp, chat mode, and the resolved tier so the
-    entry-point gate passes for the CLI.
+    Records version and timestamp so the entry-point gate passes for the CLI.
     """
     from aria import __version__
 
     payload = {
+        "schema": _INIT_MARKER_SCHEMA,
         "version": __version__,
         "timestamp": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "chat_mode": chat_mode,
-        "tier": {
-            "chat_model": tier.chat_model if tier else None,
-            "quant": tier.quant if tier else None,
-            "context_size": tier.context_size if tier else None,
-        },
     }
     path = marker_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -124,17 +129,13 @@ class InitReport:
     """Outcome of a successful (or dry-run) ``aria init``.
 
     Attributes:
-        chat_mode: The resolved chat mode (``"local"`` / ``"remote"``).
         hardware: The detected hardware profile.
-        tier: The resolved tier defaults (``None`` in remote mode).
         changed_env_keys: ``.env`` keys that were written/changed.
         warning: Small-GPU VRAM-contention advisory, or ``None``.
         dry_run: True when no changes were actually written to disk.
     """
 
-    chat_mode: str
     hardware: HardwareProfile
-    tier: TierDefaults | None
     changed_env_keys: list[str] = field(default_factory=list)
     warning: str | None = None
     dry_run: bool = False
@@ -148,7 +149,6 @@ def _env_writable(env_path: Path) -> bool:
 
 
 def run_init(
-    chat_mode: str,
     hardware: HardwareProfile,
     choices: FeatureChoices,
     *,
@@ -156,22 +156,21 @@ def run_init(
     progress: ProgressFn | None = None,
     write_marker: bool = True,
 ) -> InitReport:
-    """Apply the feature matrix to ``.env`` and return a report.
+    """Apply init choices to ``.env`` and return a report.
 
     This is the orchestrator used by ``aria init``. It **only** handles
-    feature application (plan step 4) and the small-GPU advisory (step 7);
-    binary installs, model downloads, and preflight (steps 5/6/8) stay in
-    the CLI flow because they need progress UI and are not idempotent
-    no-ops the way env/config writes are. The completion marker is written
-    by the caller on success — the CLI writes it after preflight passes.
+    feature application and the small-GPU advisory; binary installs, model
+    downloads, and preflight stay in the CLI flow because they need progress
+    UI and are not idempotent no-ops the way env/config writes are. The
+    completion marker is written by the caller on success — the CLI writes
+    it after preflight passes.
 
     A read-only ``.env`` (Docker ``:ro`` mount) is tolerated: the env
     write is skipped with a notice and process env vars are adopted as-is.
 
     Args:
-        chat_mode: ``"local"`` or ``"remote"``.
         hardware: Detected hardware profile.
-        choices: User opt-ins (vision/remote endpoint).
+        choices: User choices (vision and endpoint fields).
         dry_run: When True, compute the plan but write nothing.
         progress: Optional callback for human-facing progress lines.
         write_marker: Write the ``.init-completed.json`` marker at the end.
@@ -187,30 +186,43 @@ def run_init(
         if progress is not None:
             progress(msg)
 
-    env_path = _aria_home() / ".env"
-    tier = resolve_defaults(hardware) if chat_mode == CHAT_MODE_LOCAL else None
+    env_file = env_path()
 
     changed: list[str] = []
     if dry_run:
-        _say("[dry-run] would apply feature matrix to .env")
-    elif not _env_writable(env_path):
-        _say(".env is read-only (Docker mount) — adopting process env as-is")
+        _say("[dry-run] would apply init choices to .env")
     else:
-        changed = apply_mode_to_env(env_path, chat_mode, hardware, choices, tier)
-        if changed:
-            _say(f"Updated .env: {', '.join(changed)}")
+        values, raw_lines, pending = plan_features_to_env(env_file, hardware, choices)
+        writable = _env_writable(env_file)
+        if writable:
+            if pending:
+                from aria.helpers.dotenv import write_dotenv
+
+                write_dotenv(env_file, values, raw_lines)
+                changed = pending
+                _say(f"Updated .env: {', '.join(changed)}")
+        elif pending:
+            _say(
+                ".env is read-only — applying changes in memory only: "
+                f"{', '.join(pending)}"
+            )
+        else:
+            _say(".env is read-only (Docker mount) — adopting process env as-is")
+        # Make the chosen values effective for this process too: init's
+        # preflight and reload_env() must see what was just written (or,
+        # for a read-only mount, at least for this run).
+        for key in pending:
+            os.environ[key] = values[key]
 
     warning = small_gpu_warning(hardware)
     if warning:
         _say(f"⚠ {warning}")
 
     if not dry_run and write_marker:
-        write_init_completed_marker(chat_mode, tier)
+        write_init_completed_marker()
 
     return InitReport(
-        chat_mode=chat_mode,
         hardware=hardware,
-        tier=tier,
         changed_env_keys=changed,
         warning=warning,
         dry_run=dry_run,
@@ -218,20 +230,17 @@ def run_init(
 
 
 __all__ = [
-    "CHAT_MODE_LOCAL",
-    "CHAT_MODE_REMOTE",
     "FeatureChoices",
     "HardwareProfile",
     "InitReport",
     "ProgressFn",
-    "TierDefaults",
-    "apply_mode_to_env",
+    "apply_features_to_env",
     "detect_hardware",
+    "env_path",
     "is_init_completed",
     "marker_path",
-    "resolve_defaults",
+    "plan_features_to_env",
     "run_init",
     "small_gpu_warning",
-    "vision_enabled_for_config",
     "write_init_completed_marker",
 ]

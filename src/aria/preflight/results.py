@@ -8,12 +8,12 @@ class CheckResult:
     """Result of a single preflight check.
 
     Attributes:
-        name: Short name of the check (e.g. "vLLM package").
+        name: Short name of the check (e.g. "browser").
         passed: True if the check passed, False otherwise.
-        category: Group for display (environment, storage, binaries, models, hardware).
+        category: Group for display (environment, storage, binaries, models, tools, connectivity).
         error: Human-readable description of what is missing (if failed).
         hint: Remediation command or instruction for the user (if failed).
-        details: Optional extra info to display on success (e.g. "24 GB available").
+        details: Optional extra info to display on success (e.g. "installed (device=cpu)").
         warning: True for a non-blocking degradation (passed is still True,
             but the UI should render it as a warning, not a clean pass).
         informational: True for a purely informational note that is neither a

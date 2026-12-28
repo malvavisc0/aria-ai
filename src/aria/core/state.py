@@ -18,9 +18,8 @@ from pydantic import BaseModel
 from sqlalchemy import Engine
 
 from aria.agents.prompt_enhancer import PromptEnhancerAgent
-from aria.config.api import Vllm as VllmConfig
+from aria.config.api import Llm as LlmConfig
 from aria.core.store.store import ConversationStore
-from aria.server.vllm import VllmServerManager
 
 
 class AppStateNotInitializedError(RuntimeError):
@@ -33,8 +32,8 @@ class AppStateNotInitializedError(RuntimeError):
 class AppState(BaseModel):
     """Application-wide runtime state.
 
-    Holds the LLM, embeddings, vector database, agent workflow, server
-    managers, and the native conversation store.
+    Holds the LLM, embeddings, vector database, agent workflow, browser
+    manager, and the native conversation store.
     """
 
     model_config = {"arbitrary_types_allowed": True}
@@ -44,13 +43,11 @@ class AppState(BaseModel):
     vector_db: ClientAPI | None = None
     agents_workflow: AgentWorkflow | None = None
     prompt_enhancer: PromptEnhancerAgent | None = None
-    vllm_manager: VllmServerManager | None = None
     # BrowserManager stays ``Any``: importing it here would pull playwright
     # into every core import. The lifecycle module is its only consumer.
     browser_manager: Any = None
     db_engine: Engine | None = None
     store: ConversationStore | None = None
-    vllm_adopted: bool = False
     # Context window (tokens) the chat endpoint actually serves, read from
     # its ``/models`` payload at startup. ``None`` when it advertised none.
     context_window: int | None = None
@@ -63,10 +60,10 @@ class AppState(BaseModel):
         """Return the window the chat endpoint serves, or the config fallback.
 
         Prefers the window recorded from the endpoint's ``/models`` payload
-        at startup; ``CHAT_CONTEXT_SIZE`` is the launch-config fallback for
-        when the endpoint advertised nothing.
+        at startup; ``CHAT_CONTEXT_SIZE`` is the fallback for when the
+        endpoint advertised nothing.
         """
-        return self.context_window or VllmConfig.chat_context_size
+        return self.context_window or LlmConfig.chat_context_size
 
 
 # NOTE: _state is a mutable singleton accessed from multiple async coroutines.
