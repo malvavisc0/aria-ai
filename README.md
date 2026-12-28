@@ -284,11 +284,13 @@ ax browser close              # Close the page
 ax memory store "key" "v"     # Store a fact
 ax memory recall "key"        # Retrieve a fact
 
-# Knowledge hub — enable with ARIA_KNOWLEDGE_ENABLED=true
+# Knowledge hub — enable with `aria knowledge enable`
 # Add files under ~/.aria/knowledge (or ARIA_KNOWLEDGE_DIR)
-ax knowledge search "query"   # Autonomous retrieval with citations
-aria knowledge status         # Index status
-aria knowledge reindex        # Index new/changed documents
+aria knowledge enable          # Enable in ~/.aria/.env
+aria knowledge disable         # Disable in ~/.aria/.env
+ax knowledge search "query"    # Autonomous retrieval with citations
+aria knowledge status          # Index status
+aria knowledge reindex         # Index new/changed documents
 aria knowledge reindex --force
 # Reranking is enabled by default and runs in-process (ARIA_KNOWLEDGE_RERANK_ENABLED)
 
@@ -343,9 +345,9 @@ transcript, the wordmark hides, and the model block keeps the model name beside
 a compact health dot.
 Press `F2` or choose **Capabilities** from `Ctrl+K` to see which tools and
 integrations are loaded, disabled, or not yet checked. The inspector does not
-start services or run health checks. With `ARIA_KNOWLEDGE_ENABLED=true`, press
-`F3` (or choose **Knowledge** from `Ctrl+K`) to manage indexed documents: add a
-path, remove a file, reindex, or force a full reindex. Use `/knowledge on` or
+start services or run health checks. With `aria knowledge enable` (restart after
+enabling), press `F3` (or choose **Knowledge** from `Ctrl+K`) to manage indexed
+documents: add a path, remove a file, reindex, or force a full reindex. Use `/knowledge on` or
 **Knowledge for next turn** from `Ctrl+K` to ground the next reply in indexed
 documents. When the hub is disabled these shortcuts and commands stay hidden. Press `F4` or choose **Memory**
 to browse and delete the facts Aria has stored about you. `/research <question>`

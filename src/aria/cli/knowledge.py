@@ -1,6 +1,6 @@
 """Knowledge hub CLI commands.
 
-Wraps the documents knowledge hub (mini-RAG) as CLI sub-commands.
+Enable/disable the hub, inspect status, and reindex documents.
 """
 
 from __future__ import annotations
@@ -13,7 +13,10 @@ from loguru import logger
 from rich.console import Console
 from rich.table import Table
 
-app = typer.Typer(help="Knowledge hub (mini-RAG) — status and reindex.")
+from aria.bootstrap import env_path
+from aria.helpers.dotenv import parse_dotenv, write_dotenv
+
+app = typer.Typer(help="Knowledge hub (mini-RAG) — enable, status, and reindex.")
 
 console = Console()
 
@@ -53,7 +56,7 @@ def _render_status(payload: str) -> None:
         typer.echo(payload)
         return
     if not data.get("enabled"):
-        typer.echo("Knowledge hub: disabled (ARIA_KNOWLEDGE_ENABLED != 'true')")
+        typer.echo("Knowledge hub: disabled (run: aria knowledge enable)")
         return
     last = data.get("last_index_at") or "never"
     skipped = data.get("skipped") or []
@@ -72,6 +75,39 @@ def _render_status(payload: str) -> None:
             console.print(
                 f"  • {s.get('path', '')}  [dim]({s.get('reason', '')})[/dim]"
             )
+
+
+def _set_enabled(enabled: bool) -> None:
+    """Persist ``ARIA_KNOWLEDGE_ENABLED`` in the active ``.env`` file."""
+    env_file = env_path()
+    if not env_file.exists():
+        console.print("[red]✗[/red] No .env found — run: aria init")
+        raise typer.Exit(1)
+    values, raw_lines = parse_dotenv(env_file)
+    values["ARIA_KNOWLEDGE_ENABLED"] = "true" if enabled else "false"
+    try:
+        write_dotenv(env_file, values, raw_lines)
+    except OSError as exc:
+        console.print(f"[red]✗[/red] Could not update {env_file}: {exc}")
+        raise typer.Exit(1) from exc
+    state = "enabled" if enabled else "disabled"
+    console.print(f"[green]✓[/green] Knowledge hub {state} in {env_file}")
+    console.print(
+        "[dim]Restart aria chat / aria server to apply. "
+        "Index documents with: aria knowledge reindex[/dim]"
+    )
+
+
+@app.command("enable")
+def enable_cmd() -> None:
+    """Enable the knowledge hub in the active .env file."""
+    _set_enabled(True)
+
+
+@app.command("disable")
+def disable_cmd() -> None:
+    """Disable the knowledge hub in the active .env file."""
+    _set_enabled(False)
 
 
 @app.command("status")

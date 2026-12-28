@@ -848,6 +848,7 @@ subcommands.
 | Check / stop a background job | `ax processes status` / `logs` / `stop` |
 | Persistent memory | `ax memory <action>` |
 | Reindex knowledge hub | `aria knowledge reindex` or `ax knowledge reindex` |
+| Enable/disable knowledge hub | `aria knowledge enable` / `aria knowledge disable` |
 | Convert office/PDF to markdown | `ax(family="documents", command="convert")` |
 | OCR an image to text | `ax(family="documents", command="extract")` |
 | Check Granite-Docling converter | `aria documents status` or `ax(family="documents", command="status")` |

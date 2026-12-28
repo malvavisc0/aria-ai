@@ -1,8 +1,12 @@
-"""Tests for the human-facing knowledge reindex command."""
+"""Tests for the human-facing knowledge hub commands."""
 
+from pathlib import Path
+
+import pytest
 from typer.testing import CliRunner
 
 from aria.cli.knowledge import app
+from aria.helpers.dotenv import parse_dotenv
 
 runner = CliRunner()
 
@@ -38,3 +42,45 @@ def test_reindex_reports_disabled_hub(monkeypatch) -> None:
 
     assert result.exit_code == 1
     assert "Knowledge hub is disabled" in result.output
+
+
+def test_enable_updates_env_preserving_comment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "CHAT_MODEL = demo\nARIA_KNOWLEDGE_ENABLED = false  # keep me\n"
+    )
+
+    result = runner.invoke(app, ["enable"])
+
+    assert result.exit_code == 0
+    assert "Knowledge hub enabled" in result.output
+    values, raw = parse_dotenv(env_file)
+    assert values["ARIA_KNOWLEDGE_ENABLED"] == "true"
+    assert "ARIA_KNOWLEDGE_ENABLED = true  # keep me" in raw
+
+
+def test_disable_updates_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
+    env_file = tmp_path / ".env"
+    env_file.write_text("ARIA_KNOWLEDGE_ENABLED = true\n")
+
+    result = runner.invoke(app, ["disable"])
+
+    assert result.exit_code == 0
+    assert "Knowledge hub disabled" in result.output
+    values, _ = parse_dotenv(env_file)
+    assert values["ARIA_KNOWLEDGE_ENABLED"] == "false"
+
+
+def test_enable_without_env_tells_user_to_init(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
+
+    result = runner.invoke(app, ["enable"])
+
+    assert result.exit_code == 1
+    assert "aria init" in result.output

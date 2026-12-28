@@ -1551,7 +1551,7 @@ class AriaTUI(App[None]):
         if command == "/knowledge":
             if not KnowledgeHub.enabled:
                 self._set_status(
-                    "Knowledge hub is disabled — set ARIA_KNOWLEDGE_ENABLED=true"
+                    "Knowledge hub is disabled — run: aria knowledge enable"
                 )
                 return
             argument = text.partition(" ")[2].strip().lower()
@@ -1874,9 +1874,7 @@ class AriaTUI(App[None]):
 
     def action_knowledge(self) -> None:
         if not KnowledgeHub.enabled:
-            self._set_status(
-                "Knowledge hub is disabled — set ARIA_KNOWLEDGE_ENABLED=true"
-            )
+            self._set_status("Knowledge hub is disabled — run: aria knowledge enable")
             return
         if self.screen is self._notebook:
             self.push_screen(KnowledgeScreen())
@@ -1887,9 +1885,7 @@ class AriaTUI(App[None]):
 
     def action_toggle_knowledge(self) -> None:
         if not KnowledgeHub.enabled:
-            self._set_status(
-                "Knowledge hub is disabled — set ARIA_KNOWLEDGE_ENABLED=true"
-            )
+            self._set_status("Knowledge hub is disabled — run: aria knowledge enable")
             return
         self._knowledge_next_turn = not self._knowledge_next_turn
         state = "on" if self._knowledge_next_turn else "off"
