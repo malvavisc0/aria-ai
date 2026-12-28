@@ -93,7 +93,7 @@ def _set_enabled(enabled: bool) -> None:
     state = "enabled" if enabled else "disabled"
     console.print(f"[green]✓[/green] Knowledge hub {state} in {env_file}")
     console.print(
-        "[dim]Restart aria chat / aria server to apply. "
+        "[dim]Restart aria chat (or aria server if you use the API) to apply. "
         "Index documents with: aria knowledge reindex[/dim]"
     )
 
