@@ -120,7 +120,7 @@ class Embeddings:
     )
     onnx_file = _Lazy(lambda: get_optional_env("ARIA_EMBEDDINGS_ONNX_FILE", "").strip())
     token_limit_ratio = _Lazy(
-        lambda: float(get_optional_env("TOKEN_LIMIT_RATIO", "0.85"))
+        lambda: float(get_optional_env("TOKEN_LIMIT_RATIO", "0.25"))
     )
     token_limit = _Lazy(
         lambda: int(LlmConfig.chat_context_size * Embeddings.token_limit_ratio)

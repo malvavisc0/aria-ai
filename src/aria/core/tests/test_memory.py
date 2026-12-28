@@ -85,7 +85,7 @@ class TestDrainMemory:
 
 
 class TestEffectiveTokenLimit:
-    """``_effective_token_limit`` — queue budget clamped to the served window."""
+    """``_effective_token_limit`` — queue budget scaled to the served window."""
 
     def test_falls_back_to_config_when_no_served_window(
         self, monkeypatch: pytest.MonkeyPatch
@@ -94,12 +94,14 @@ class TestEffectiveTokenLimit:
         monkeypatch.setattr(_state, "context_window", None)
         assert memory_mod._effective_token_limit() == 1000
 
-    def test_clamped_when_served_window_smaller(
+    def test_scaled_when_served_window_smaller(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """A small served window must still reserve room for non-memory use."""
         monkeypatch.setattr(memory_mod.EmbeddingsConfig, "token_limit", 1000)
+        monkeypatch.setattr(memory_mod.EmbeddingsConfig, "token_limit_ratio", 0.25)
         monkeypatch.setattr(_state, "context_window", 400)
-        assert memory_mod._effective_token_limit() == 400
+        assert memory_mod._effective_token_limit() == 100
 
     def test_unclamped_when_served_window_larger(
         self, monkeypatch: pytest.MonkeyPatch

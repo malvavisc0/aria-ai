@@ -194,9 +194,7 @@ def _convert(
 async def _shoot(name: str, size: tuple[int, int], theme: str, scene: str) -> None:
     store, user, conversation, engine = _build()
     Llm.chat_context_size = 131072
-    app = AriaTUI(
-        engine, store, user, conversation, model="Qwen3.6-35B-A3B", remote=True
-    )
+    app = AriaTUI(engine, store, user, conversation, model="Qwen3.6-35B-A3B")
     app.animation_level = "none"
     async with app.run_test(size=size) as pilot:
         for _ in range(50):

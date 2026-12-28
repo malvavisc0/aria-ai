@@ -31,16 +31,22 @@ in a single request:
 | Component | What it is | Typical size | Configurable? |
 |---|---|---|---|
 | **System prompt** | Agent instructions, tool schemas, runtime extras | 8-12k tokens | Via agent markdown files |
-| **Memory** | Recent history buffer + memory blocks (FactExtraction, Vector) | `CHAT_CONTEXT_SIZE × TOKEN_LIMIT_RATIO` | ✅ `TOKEN_LIMIT_RATIO` |
-| **Scratchpad** | Tool call results accumulated during a single agent turn | 0 – 50k+ tokens | ❌ No limit (grows during agent loop) |
+| **Memory** | Recent history buffer + memory blocks (vector retrieval) | `CHAT_CONTEXT_SIZE × TOKEN_LIMIT_RATIO` | ✅ `TOKEN_LIMIT_RATIO` |
+| **Scratchpad** | Tool call results accumulated during a single agent turn | Compacts when prompt exceeds 60% of served window | ✅ `ARIA_SCRATCHPAD_COMPACTION_THRESHOLD` |
 | **Output** | Tokens reserved for the model's response | 8,192 tokens | `max_tokens` in LLM factory |
+
+When the prompt (history + scratchpad) crosses
+`ARIA_SCRATCHPAD_COMPACTION_THRESHOLD` (default `0.60`) of the served window,
+the oldest tool results are saved to `storage/context_output/` and replaced
+by a short head/tail preview, so tool outputs keep the protocol valid while
+staying bounded.
 
 ### The Key Formula
 
 ```
 Effective context = served window from endpoint /models (fallback: CHAT_CONTEXT_SIZE)
 
-Memory token_limit = Effective context × TOKEN_LIMIT_RATIO
+Memory token_limit = min(CHAT_CONTEXT_SIZE, Effective context) × TOKEN_LIMIT_RATIO
 
 Chat history buffer = token_limit × CHAT_HISTORY_TOKEN_RATIO  (~50%)
 Memory blocks       = token_limit × (1 - CHAT_HISTORY_TOKEN_RATIO)  (~50%)
@@ -82,9 +88,10 @@ semantic retrieval:
    old messages are injected as system context
 
 This means the LLM mostly sees **retrieved context** (relevant old
-messages), not raw conversation history. Old messages are never lost
-while the Chroma collection persists — but they are *not* compressed
-into derived facts; the original text is what is retrieved.
+messages), not raw conversation history. Old messages are preserved in
+Chroma; each recalled message is capped to ~800 characters before
+injection so a long old answer cannot fill the budget. They are *not*
+compressed into derived facts — the original text is what is retrieved.
 
 > ⚠️ **Do not lower `CHAT_HISTORY_TOKEN_RATIO` below ~0.50.** A
 > smaller buffer drives the waterfall to flush on every turn, paying
@@ -145,9 +152,9 @@ Memory uses a **waterfall** approach:
    old messages are injected as system context
 
 This means the **original old messages** are preserved (in Chroma) and
-retrieved verbatim. The `token_limit` controls the *total memory
-budget*, while `CHAT_HISTORY_TOKEN_RATIO` controls how much of that
-goes to raw recent text vs. the vector block.
+recalled with a per-message character cap. The `token_limit` controls the
+*total memory budget*, while `CHAT_HISTORY_TOKEN_RATIO` controls how much
+of that goes to raw recent text vs. the vector block.
 
 ---
 
@@ -243,7 +250,8 @@ payload at startup and records it:
 
 **Always keep `CHAT_CONTEXT_SIZE` aligned** with what your engine serves so
 preflight estimates stay honest. A mismatch no longer overfills Memory,
-because Aria clamps the budget to the advertised served window.
+because Aria caps the memory budget at `served window × TOKEN_LIMIT_RATIO`
+when that is smaller than the configured budget.
 
 ---
 
@@ -254,3 +262,5 @@ because Aria clamps the budget to the advertised served window.
 | `CHAT_CONTEXT_SIZE` | `65536` | Fallback context window when the endpoint advertises none |
 | `TOKEN_LIMIT_RATIO` | `0.25` | Fraction of context window reserved for Memory (history + blocks) |
 | `CHAT_HISTORY_TOKEN_RATIO` | `0.50` | Fraction of Memory budget for recent raw messages (~8-10 interactions) |
+| `ARIA_SCRATCHPAD_PRESSURE_THRESHOLD` | `0.40` | Fraction of served window where the agent is warned to consolidate |
+| `ARIA_SCRATCHPAD_COMPACTION_THRESHOLD` | `0.60` | Fraction of served window where oldest tool results are compacted |

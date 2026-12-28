@@ -11,7 +11,7 @@
 # Run:
 #   docker run -p 9876:9876 \
 #     -v ./data:/app/data \
-#     --env-file .env \
+#     -v ./.env:/app/.env:ro \
 #     ghcr.io/malvavisc0/aria-ai:latest
 # ─────────────────────────────────────────────────────────────────────────────
 

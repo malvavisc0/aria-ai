@@ -424,6 +424,34 @@ def test_endpoint_flags_partial_rejected() -> None:
     assert "--model" in message
 
 
+def test_interactive_init_skips_prompts_when_endpoint_configured(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Re-running init keeps an existing endpoint instead of asking again."""
+    monkeypatch.setenv("ARIA_HOME", str(tmp_path))
+    _copy_template_env(tmp_path)
+    _set_endpoint_env(monkeypatch)
+
+    with (
+        _isolated_reloaded_config(),
+        patch("aria.cli.init.detect_hardware", return_value=_gpu()),
+        patch("aria.cli.init_mode._stdin_is_tty", return_value=True),
+        patch("typer.prompt", side_effect=AssertionError("must not prompt")),
+        patch("aria.cli.init._install_binaries", return_value=[]),
+        patch("aria.cli.init._download_models", return_value=[]),
+        patch(
+            "aria.preflight.run_preflight_checks",
+            return_value=_passed_preflight(),
+        ),
+    ):
+        result = runner.invoke(app, [])
+
+    assert result.exit_code == 0, result.output
+    assert "Using existing endpoint configuration" in result.output
+    assert "gpt-4o" in result.output
+    assert (tmp_path / ".init-completed.json").exists()
+
+
 def test_endpoint_flags_write_endpoint(monkeypatch, tmp_path: Path) -> None:
     """All three flags given → endpoint is probed, normalized, persisted."""
     monkeypatch.setenv("ARIA_HOME", str(tmp_path))

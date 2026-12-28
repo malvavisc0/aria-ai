@@ -22,17 +22,20 @@ _RESUME_BUDGET_HEADROOM = 0.9
 
 
 def _effective_token_limit() -> int:
-    """Memory queue budget clamped to the served context window.
+    """Memory queue budget scaled to the served context window.
 
     ``EmbeddingsConfig.token_limit`` derives from the config-time window
     estimate; when startup learned the endpoint actually serves a smaller
-    window, the queue budget must not exceed what the model really allows
-    or turns hard-fail with ``context_length_exceeded``.
+    window, scale the budget by the same ``TOKEN_LIMIT_RATIO`` so memory
+    never consumes the whole context (leaving room for system prompt,
+    tools, scratchpad and the reply).
     """
     limit = EmbeddingsConfig.token_limit
     served = _state.context_window
-    if served is not None and served < limit:
-        return served
+    if served is not None:
+        served_budget = int(served * EmbeddingsConfig.token_limit_ratio)
+        if served_budget < limit:
+            return max(1, served_budget)
     return limit
 
 

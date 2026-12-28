@@ -16,7 +16,8 @@ This module wraps the live ``Memory`` instance so:
   stores user/assistant turns only — tool-role messages are raw JSON
   blobs that bloat CPU embedding and poison retrieval — and queries
   the vector store with the latest user text (capped) instead of the
-  base implementation's trailing-message concatenation.
+  base implementation's trailing-message concatenation.  Recalled nodes
+  are capped per message so a long old answer cannot be re-injected whole.
 
 At most one flush runs at a time.  Requests that arrive while a flush
 is in flight set a dirty flag and are re-scheduled when it completes,
@@ -34,8 +35,13 @@ from typing import Any, NoReturn
 
 from llama_index.core.base.llms.types import ChatMessage, MessageRole
 from llama_index.core.memory import Memory, VectorMemoryBlock
-from llama_index.core.schema import TextNode
+from llama_index.core.schema import NodeWithScore, TextNode
 from llama_index.core.storage.chat_store.base_db import MessageStatus
+from llama_index.core.vector_stores.types import (
+    MetadataFilter,
+    MetadataFilters,
+    VectorStoreQuery,
+)
 from loguru import logger
 
 # Upper bound on drain re-scheduling rounds.  Each round awaits one
@@ -47,6 +53,9 @@ _DRAIN_MAX_ROUNDS = 5
 #: Retrieval queries are capped to this many characters so embedding
 #: cost on the critical path stays flat regardless of message size.
 _QUERY_CHAR_LIMIT = 200
+#: Each recalled memory node is truncated to this many characters so a
+#: long old assistant answer cannot be injected back in full.
+_RETRIEVED_NODE_CHAR_LIMIT = 800
 
 _SYNC_UNSUPPORTED = (
     "BackgroundFlushMemory exposes the async memory API only: the sync "
@@ -143,7 +152,12 @@ class IdempotentVectorMemoryBlock(VectorMemoryBlock):
         session_id: str | None = None,
         **block_kwargs: Any,
     ) -> str:
-        """Retrieve relevant turns using the latest user text as the query."""
+        """Retrieve relevant turns using the latest user text as the query.
+
+        Each recalled node is truncated to ``_RETRIEVED_NODE_CHAR_LIMIT``
+        characters so a long old message can never be re-injected whole.
+        """
+        del block_kwargs
         user_text = ""
         for message in reversed(messages or []):
             if message.role == MessageRole.USER:
@@ -151,11 +165,55 @@ class IdempotentVectorMemoryBlock(VectorMemoryBlock):
                 break
         if not user_text:
             return ""
-        query = ChatMessage(
-            role=MessageRole.USER,
-            content=user_text[:_QUERY_CHAR_LIMIT],
+        query_text = user_text[:_QUERY_CHAR_LIMIT]
+        query_embedding = await self.embed_model.aget_query_embedding(query_text)
+        query_kwargs = dict(self.query_kwargs)
+        if session_id is not None:
+            filters = query_kwargs.get("filters")
+            if isinstance(filters, MetadataFilters):
+                session_filter_exists = any(
+                    isinstance(f, MetadataFilter) and f.key == "session_id"
+                    for f in filters.filters
+                )
+                if not session_filter_exists:
+                    query_kwargs["filters"] = MetadataFilters(
+                        filters=[
+                            *filters.filters,
+                            MetadataFilter(key="session_id", value=session_id),
+                        ]
+                    )
+            else:
+                query_kwargs["filters"] = MetadataFilters(
+                    filters=[MetadataFilter(key="session_id", value=session_id)]
+                )
+        query = VectorStoreQuery(
+            query_str=query_text,
+            query_embedding=query_embedding,
+            similarity_top_k=self.similarity_top_k,
+            **query_kwargs,
         )
-        return await super()._aget([query], session_id=session_id, **block_kwargs)
+        results = await self.vector_store.aquery(query)
+        nodes_with_scores = [
+            NodeWithScore(node=node, score=score)
+            for node, score in zip(results.nodes or [], results.similarities or [])
+        ]
+        if not nodes_with_scores:
+            return ""
+        for postprocessor in self.node_postprocessors:
+            nodes_with_scores = await postprocessor.apostprocess_nodes(
+                nodes_with_scores, query_str=query_text
+            )
+        chunks: list[str] = []
+        for node_with_score in nodes_with_scores:
+            content = node_with_score.node.get_content()
+            if len(content) > _RETRIEVED_NODE_CHAR_LIMIT:
+                omitted = len(content) - _RETRIEVED_NODE_CHAR_LIMIT
+                content = (
+                    f"{content[:_RETRIEVED_NODE_CHAR_LIMIT]}"
+                    f"\n[... {omitted} chars omitted ...]"
+                )
+            chunks.append(content)
+        return self.format_template.format(text="\n\n".join(chunks))
 
 
 class BackgroundFlushMemory:

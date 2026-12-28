@@ -20,13 +20,15 @@ services:
     volumes:
       - ./data:/app/data
       - ./.env:/app/.env:ro
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+    # Optional: expose an NVIDIA GPU so the docling worker can use CUDA.
+    # Requires the NVIDIA container runtime on the host; uncomment to enable.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
     restart: unless-stopped
 
   # ── Aria ARM64 (Raspberry Pi and similar boards) ───────────────────────────

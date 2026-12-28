@@ -202,6 +202,22 @@ def _counts_as_failure(output: str | dict[str, Any]) -> bool:
     return error_code(output) not in _NON_OUTAGE_ERROR_CODES
 
 
+def _paragraph_break_after_tool(answer_parts: list[str]) -> str:
+    """Separator between pre-tool narration and the post-tool answer.
+
+    Models often stream "Let me verify X before comparing." and then call a
+    tool; the next step's answer starts immediately with no whitespace, so
+    the rendered markdown glues the two together. Return a blank-line break
+    unless the text already ends with one.
+    """
+    text = "".join(answer_parts)
+    if not text.strip() or text.endswith("\n\n"):
+        return ""
+    if text.endswith("\n"):
+        return "\n"
+    return "\n\n"
+
+
 async def stream_agent_response(
     handler: Any,
     accumulator: StreamAccumulator,
@@ -218,11 +234,16 @@ async def stream_agent_response(
     # Set after a final answer (no tool calls) was emitted: if steering made
     # the workflow run another step, the next AgentInput separates answers.
     answer_complete = False
+    # Models can narrate before invoking a tool; the next step's answer needs
+    # a paragraph break so it does not run straight into that narration.
+    separator_pending = False
 
     try:
         async for event in handler.stream_events():
             if isinstance(event, ToolCall):
                 accumulator.tools_called.append(event.tool_name or "unknown")
+                if content_emitted and "".join(answer_parts).strip():
+                    separator_pending = True
                 yield ToolCallStarted(
                     tool_id=event.tool_id or "",
                     name=event.tool_name or "tool",
@@ -265,13 +286,22 @@ async def stream_agent_response(
                     thinking_parts.append(event.thinking_delta)
                     yield ThinkingDelta(event.thinking_delta)
                 if event.delta:
+                    if separator_pending:
+                        separator_pending = False
+                        separator = _paragraph_break_after_tool(answer_parts)
+                        if separator:
+                            answer_parts.append(separator)
+                            yield AnswerDelta(separator)
                     content_emitted = True
                     answer_parts.append(event.delta)
                     yield AnswerDelta(event.delta)
                 continue
 
             if isinstance(event, AgentOutput):
-                if not event.tool_calls:
+                if event.tool_calls:
+                    if content_emitted and "".join(answer_parts).strip():
+                        separator_pending = True
+                else:
                     answer_complete = True
                 if not content_emitted:
                     final = event.response.content or ""

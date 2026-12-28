@@ -4,6 +4,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from aria.tools.development import python
 
 
@@ -290,3 +292,22 @@ print(f'Fibonacci(5) = {result}')
         )
         data = json.loads(result)
         assert data["status"] == "error"
+
+    def test_error_traceback_is_capped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A recursive traceback stays bounded in the tool context."""
+        import importlib
+
+        from aria.tools.development.python import _error_response
+
+        python_module = importlib.import_module("aria.tools.development.python")
+
+        monkeypatch.setattr(
+            python_module.traceback,
+            "format_exc",
+            lambda: "Traceback\n" + "frame\n" * 1000,
+        )
+        result = _error_response(RuntimeError("boom"), "x.py", 10, "code")
+        data = json.loads(result)
+        tb = data["context"]["traceback"]
+        assert len(tb) <= 2000
+        assert tb.startswith("…")

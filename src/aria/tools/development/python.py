@@ -21,6 +21,10 @@ from aria.tools.development._internals import (
 from aria.tools.development.decorators import with_runner_error_handling
 from aria.tools.development.exceptions import PythonArgumentsError
 
+# Keep the useful tail of a failed script's traceback inline; the full
+# traceback can otherwise be dozens of frames for recursive code.
+_MAX_TRACEBACK_CHARS = 2_000
+
 
 def _has_content(file_path: str) -> bool:
     """Return True if *file_path* exists and has non-zero size."""
@@ -153,11 +157,14 @@ def _error_response(
     Returns:
         JSON response string.
     """
+    tb = traceback.format_exc()
+    if len(tb) > _MAX_TRACEBACK_CHARS:
+        tb = "…" + tb[-(_MAX_TRACEBACK_CHARS - 1) :]
     context: dict[str, Any] = {
         "filename": filename,
         "timeout": timeout,
         "source": source,
-        "traceback": traceback.format_exc(),
+        "traceback": tb,
     }
     if error_type:
         context["error_type"] = error_type

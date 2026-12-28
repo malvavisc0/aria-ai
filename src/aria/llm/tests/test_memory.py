@@ -52,8 +52,8 @@ class _FakeEmbedding(BaseEmbedding):
 class _RecordingVectorStore(BasePydanticVectorStore):
     """Vector store stub that records every inserted TextNode."""
 
-    def __init__(self) -> None:
-        super().__init__(stores_text=True)
+    def __init__(self, stores_text: bool = True) -> None:
+        super().__init__(stores_text=stores_text)
         self._nodes: list[TextNode] = []
         self._queries: list[Any] = []
 
@@ -304,6 +304,48 @@ class TestVectorRetrievalQuery:
         result = await block._aget([_msg(MessageRole.ASSISTANT, "hi")])
         assert result == ""
         assert store.queries == []
+
+    @pytest.mark.asyncio
+    async def test_filters_session_without_mutating_query_kwargs(self) -> None:
+        store, block = self._make_block()
+        await block._aget([_msg(MessageRole.USER, "hello")], session_id="thread-1")
+
+        filters = store.queries[-1].filters
+        assert filters is not None
+        assert any(
+            getattr(item, "key", None) == "session_id"
+            and getattr(item, "value", None) == "thread-1"
+            for item in filters.filters
+        )
+        assert "filters" not in block.query_kwargs
+
+
+class TestVectorRetrievalTruncation:
+    """Recalled nodes are capped so long old messages stay thin."""
+
+    @pytest.mark.asyncio
+    async def test_long_retrieved_node_is_truncated(self) -> None:
+        class _ResultStore(_RecordingVectorStore):
+            async def aquery(self, query: Any, **kwargs: Any) -> Any:
+                self.queries.append(query)
+                return VectorStoreQueryResult(
+                    nodes=[
+                        TextNode(
+                            text="<message role='user'>" + "x" * 5000 + "</message>"
+                        )
+                    ],
+                    similarities=[0.9],
+                )
+
+        store = _ResultStore(stores_text=True)
+        block = IdempotentVectorMemoryBlock(
+            name="vector_memory",
+            vector_store=store,
+            embed_model=_FakeEmbedding(),
+        )
+        result = await block._aget([_msg(MessageRole.USER, "query")])
+        assert "chars omitted" in result
+        assert len(result) < 1000
 
 
 class TestBackgroundFlushMemory:

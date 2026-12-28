@@ -6,7 +6,11 @@ domain-specific capabilities (web search, documents, research, and more).
 """
 
 from llama_index.core.agent import FunctionAgent
+from llama_index.core.agent.workflow import AgentOutput
+from llama_index.core.base.llms.types import ChatMessage, MessageRole
 from llama_index.core.llms import LLM
+from llama_index.core.memory import BaseMemory
+from llama_index.core.workflow import Context
 from loguru import logger
 
 from aria.agents.instructions import load_agent_instructions
@@ -21,6 +25,36 @@ class ChatterAgent(FunctionAgent):
     directly. Domain-specific tasks (web search, documents, research,
     memory, and more) are delegated to the ``ax`` dispatcher.
     """
+
+    async def finalize(
+        self, ctx: Context, output: AgentOutput, memory: BaseMemory
+    ) -> AgentOutput:
+        """Save only durable turns to memory — not the turn's tool traffic.
+
+        LlamaIndex's default ``FunctionAgent.finalize`` writes the whole
+        scratchpad (assistant tool-call blocks plus tool-role JSON results)
+        into memory. Those messages then ride along in every later turn
+        until the history budget flushes them, wasting thousands of tokens.
+        Keep only steered user messages (which are durable turns) and the
+        final assistant response; tool outputs remain in ``tool_runs``.
+
+        Args:
+            ctx: Workflow context holding the agent scratchpad.
+            output: Agent output whose response is the final assistant turn.
+            memory: Conversation memory to persist durable turns into.
+
+        Returns:
+            The unchanged *output*.
+        """
+        scratchpad: list[ChatMessage] = await ctx.store.get(
+            self.scratchpad_key, default=[]
+        )
+        steered = [m for m in scratchpad if m.role == MessageRole.USER]
+        if steered:
+            await memory.aput_messages(steered)
+        await memory.aput(output.response)
+        await ctx.store.set(self.scratchpad_key, [])
+        return output
 
     @staticmethod
     def get_system_prompt(extras: str | None = None) -> str:

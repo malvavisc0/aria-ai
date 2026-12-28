@@ -32,6 +32,12 @@ from aria.llm._guards import (
     shrink_tool_output,
 )
 
+_DEDUPE_READ_TOOLS = frozenset({"read_file"})
+_DUPLICATE_READ_NOTICE = (
+    "[Duplicate read_file call — identical result already returned earlier "
+    "in this turn; refer to the previous tool output.]"
+)
+
 
 def _env_float(key: str, default: float) -> float:
     try:
@@ -43,6 +49,123 @@ def _env_float(key: str, default: float) -> float:
 # Per-turn scratchpad pressure threshold (fraction of context_size).
 # When exceeded, the agent is told to consolidate and produce a final answer.
 SCRATCHPAD_PRESSURE_THRESHOLD = _env_float("ARIA_SCRATCHPAD_PRESSURE_THRESHOLD", 0.40)
+# Hard compaction threshold for the scratchpad. Older tool results are
+# persisted and replaced by a short preview once this fraction is reached.
+SCRATCHPAD_COMPACTION_THRESHOLD = _env_float(
+    "ARIA_SCRATCHPAD_COMPACTION_THRESHOLD", 0.60
+)
+COMPACTION_PREVIEW_CHARS = 600
+_COMPACTED_PREFIX = "[Tool output compacted"
+
+
+def _block_chars(block: Any) -> int:
+    if block is None:
+        return 0
+    text = getattr(block, "text", None)
+    if isinstance(text, str):
+        return len(text)
+    return len(str(block))
+
+
+def _message_chars(message: ChatMessage) -> int:
+    return sum(_block_chars(block) for block in message.blocks)
+
+
+def _message_text(message: ChatMessage) -> str:
+    parts: list[str] = []
+    for block in message.blocks:
+        text = getattr(block, "text", None)
+        if isinstance(text, str):
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def _persist_compacted_output(text: str) -> str | None:
+    try:
+        # Lazy: aria.tools imports aria.llm, so a top-level import would
+        # create an import cycle.
+        from aria.tools._output import write_tool_output
+
+        return write_tool_output("context", "tool_result", text)
+    except OSError:
+        logger.warning("Could not persist compacted tool output")
+        return None
+
+
+def compact_scratchpad(
+    scratchpad: list[ChatMessage],
+    *,
+    context_size: int | None,
+    extra_chars: int = 0,
+    threshold: float = SCRATCHPAD_COMPACTION_THRESHOLD,
+) -> list[ChatMessage]:
+    """Persist and preview the oldest tool results when a turn gets large.
+
+    A single tool output is capped per call, but many tool steps in one
+    turn can still add up past the context window. Once the prompt
+    (history + scratchpad) crosses *threshold* of the served window, walk
+    the scratchpad oldest-first and replace tool-role messages with a
+    saved-file path and a short head/tail preview. Tool-call ids stay
+    intact so the OpenAI message protocol remains valid.
+
+    Args:
+        scratchpad: Current turn scratchpad messages.
+        context_size: Served context window in tokens, or ``None`` to skip.
+        extra_chars: Characters outside the scratchpad included in the prompt.
+        threshold: Fraction of *context_size* that triggers compaction.
+
+    Returns:
+        A new list when at least one message was compacted, otherwise the
+        original *scratchpad* list.
+    """
+    if not context_size or not scratchpad:
+        return scratchpad
+    budget_chars = int(context_size * threshold * 4)
+    total_chars = extra_chars + sum(_message_chars(m) for m in scratchpad)
+    if total_chars <= budget_chars:
+        return scratchpad
+
+    compacted: list[ChatMessage] = list(scratchpad)
+    changed = False
+    for index, message in enumerate(compacted):
+        if total_chars <= budget_chars:
+            break
+        if message.role != MessageRole.TOOL:
+            continue
+        text = _message_text(message)
+        if (
+            not text
+            or text.startswith(_COMPACTED_PREFIX)
+            or len(text) <= COMPACTION_PREVIEW_CHARS * 2
+        ):
+            continue
+        path = _persist_compacted_output(text)
+        half = COMPACTION_PREVIEW_CHARS // 2
+        preview = f"{text[:half]}\n...\n{text[-half:]}"
+        if path:
+            notice = (
+                f"{_COMPACTED_PREFIX}: saved {len(text)} chars to {path}; "
+                f"use read_file if needed.]\n{preview}"
+            )
+        else:
+            notice = (
+                f"{_COMPACTED_PREFIX}: {len(text)} chars; preview only.]\n{preview}"
+            )
+        replacement = ChatMessage(
+            role=message.role,
+            content=notice,
+            additional_kwargs=dict(message.additional_kwargs),
+        )
+        old_chars = _message_chars(message)
+        new_chars = _message_chars(replacement)
+        total_chars -= max(0, old_chars - new_chars)
+        compacted[index] = replacement
+        changed = True
+    if changed:
+        logger.info(
+            f"Compacted scratchpad tool outputs to fit {context_size:,}-token context"
+        )
+    return compacted if changed else scratchpad
 
 
 class WorkflowState(TypedDict):
@@ -211,17 +334,9 @@ class StatefulAgentWorkflow(AgentWorkflow):
         ``str()`` only for non-text block shapes.
         """
 
-        def block_chars(block: Any) -> int:
-            if block is None:
-                return 0
-            text = getattr(block, "text", None)
-            if isinstance(text, str):
-                return len(text)
-            return len(str(block))
-
         total = 0
         for m in messages:
-            total += sum(block_chars(b) for b in m.blocks)
+            total += sum(_block_chars(b) for b in m.blocks)
         return total // 4
 
     def _scratchpad_key(self, agent_name: str) -> str:
@@ -229,6 +344,21 @@ class StatefulAgentWorkflow(AgentWorkflow):
         agents = getattr(self, "agents", None) or {}
         agent = agents.get(agent_name)
         return getattr(agent, "scratchpad_key", "scratchpad")
+
+    @staticmethod
+    def _served_context_size() -> int | None:
+        try:
+            # Lazy: importing aria.core.state here would complete an
+            # aria.llm <-> aria.core import cycle.
+            from aria.core.state import get_state
+
+            return get_state().served_context_window()
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Could not resolve the served context window; "
+                "skipping scratchpad accounting"
+            )
+            return None
 
     async def _pressure_warning(
         self, ctx: Any, ev: AgentSetup, scratchpad: list[ChatMessage]
@@ -251,17 +381,8 @@ class StatefulAgentWorkflow(AgentWorkflow):
         """
         if not await ctx.store.get("has_tool_result", default=False):
             return None
-        try:
-            # Lazy: importing aria.core.state here would complete an
-            # aria.llm ↔ aria.core import cycle.
-            from aria.core.state import get_state
-
-            context_size = get_state().served_context_window()
-        except Exception:
-            logger.opt(exception=True).warning(
-                "Could not resolve the served context window; "
-                "skipping the scratchpad pressure warning"
-            )
+        context_size = self._served_context_size()
+        if context_size is None:
             return None
 
         approx_tokens = self._approx_tokens(ev.input) + self._approx_tokens(scratchpad)
@@ -345,9 +466,18 @@ class StatefulAgentWorkflow(AgentWorkflow):
         # (not into ev.input, which precedes the scratchpad in the prompt):
         # a changing block before the scratchpad would invalidate the prefix
         # cache for every tool result on each step.
-        scratchpad = list(
-            await ctx.store.get(self._scratchpad_key(ev.current_agent_name), default=[])
+        scratchpad_key = self._scratchpad_key(ev.current_agent_name)
+        scratchpad = list(await ctx.store.get(scratchpad_key, default=[]))
+        context_size = self._served_context_size()
+        compacted = await asyncio.to_thread(
+            compact_scratchpad,
+            scratchpad,
+            context_size=context_size,
+            extra_chars=sum(_message_chars(m) for m in ev.input),
         )
+        if compacted is not scratchpad:
+            scratchpad = compacted
+            await ctx.store.set(scratchpad_key, scratchpad)
         hints: list[ChatMessage] = []
         state_msg = await self._state_block(ctx)
         if state_msg is not None:
@@ -452,8 +582,9 @@ class StatefulAgentWorkflow(AgentWorkflow):
 
         Identical-call and non-recoverable-repeat guardrails are enforced
         here as tool feedback so the model can adapt, oversized outputs are
-        persisted before the model sees them, and unexpected exceptions are
-        wrapped in an error result so the workflow survives.
+        persisted before the model sees them, repeated successful read_file
+        results are collapsed to a short notice, and unexpected exceptions
+        are wrapped in an error result so the workflow survives.
         """
         counts: dict[str, int] = await ctx.store.get("tool_call_counts", default={})
         blocked: set[str] = await ctx.store.get("blocked_tool_calls", default=set())
@@ -489,10 +620,32 @@ class StatefulAgentWorkflow(AgentWorkflow):
         original = str(
             result.tool_output.raw_output or result.tool_output.content or ""
         )
-        if output_is_error(original) and not error_is_recoverable(original):
+        is_error = bool(result.tool_output.is_error) or output_is_error(original)
+        if is_error and not error_is_recoverable(original):
             blocked.add(call_signature(ev.tool_name, ev.tool_kwargs))
             await ctx.store.set("blocked_tool_calls", blocked)
         await ctx.store.set("has_tool_result", True)
+
+        if ev.tool_name in _DEDUPE_READ_TOOLS:
+            if not is_error:
+                signature = call_signature(ev.tool_name, ev.tool_kwargs)
+                seen_reads = set(
+                    await ctx.store.get("read_result_signatures", default=set())
+                )
+                if signature in seen_reads:
+                    result.tool_output = ToolOutput(
+                        content=_DUPLICATE_READ_NOTICE,
+                        tool_name=result.tool_output.tool_name,
+                        raw_input=result.tool_output.raw_input,
+                        raw_output=result.tool_output.raw_output,
+                        is_error=False,
+                    )
+                else:
+                    seen_reads.add(signature)
+                    await ctx.store.set("read_result_signatures", seen_reads)
+        else:
+            if await ctx.store.get("read_result_signatures", default=None):
+                await ctx.store.set("read_result_signatures", set())
 
         await self.reduce_state(ctx, result)
         return result

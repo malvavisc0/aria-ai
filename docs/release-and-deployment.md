@@ -157,19 +157,25 @@ Both images are lightweight Debian images containing Aria's CLI/TUI/headless API
 ### Usage
 
 ```bash
-# AMD64
-docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai:latest
+# Configure .env first (CHAT_OPENAI_API / CHAT_API_KEY / CHAT_MODEL)
+cp src/aria/.env.example .env
 
-# ARM64 (Raspberry Pi etc.)
-docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai-arm64:latest
+# AMD64
+docker run -p 9876:9876 -v ./data:/app/data \
+  -v ./.env:/app/.env:ro ghcr.io/malvavisc0/aria-ai:latest
+
+# ARM64 (Raspberry Pi, Jetson, etc.)
+docker run -p 9876:9876 -v ./data:/app/data \
+  -v ./.env:/app/.env:ro ghcr.io/malvavisc0/aria-ai-arm64:latest
 ```
 
 | Flag | Purpose |
 |------|---------|
 | `-p 9876:9876` | Expose the Aria API |
-| `-v ./data:/app/data` | Persist databases, models, and config across restarts |
+| `-v ./data:/app/data` | Persist databases, models, and runtime data across restarts |
+| `-v ./.env:/app/.env:ro` | Mount the configured environment file read-only |
 
-Both images build from the same `Dockerfile` (multi-arch: AMD64 and ARM64). Authentication to GHCR uses OIDC (`packages: write` permission) — no secrets required.
+Both images build from the same `Dockerfile`, one per platform (AMD64 and ARM64). Authentication to GHCR uses OIDC (`packages: write` permission) — no secrets required.
 
 ### Building Locally
 

@@ -116,7 +116,7 @@
                 </div>
 
                 <ul class="spec-strip" aria-label="Project details">
-                    <li><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><div><span class="micro">Inference</span><strong>Local by default</strong></div></li>
+                    <li><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><div><span class="micro">Inference</span><strong>Local or remote</strong></div></li>
                     <li><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg><div><span class="micro">License</span><strong>MIT open source</strong></div></li>
                     <li><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><div><span class="micro">Hardware</span><strong>GPU optional</strong></div></li>
                     <li><svg class="icon" aria-hidden="true"><use href="#i-box"/></svg><div><span class="micro">Deployment</span><strong>Python 3.12+ / Docker</strong></div></li>
@@ -207,7 +207,7 @@
                 <ul class="feature-grid">
                     <li class="feature">
                         <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg></div>
-                        <h3>Private by default</h3><p>Use local inference with no cloud service required. Your workspace, memory, and document index stay on your machine.</p>
+                        <h3>Private by default</h3><p>Connect a local engine and no cloud service is required. Your workspace, memory, and document index stay on your machine.</p>
                     </li>
                     <li class="feature">
                         <div class="feature-top"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg></div>
@@ -315,15 +315,15 @@
                     </div>
                     <div class="install-pane" id="tab-2" role="tabpanel" aria-labelledby="install-tab-docker">
                         <h3 class="install-heading">Docker</h3>
-                        <pre><code><span class="comment"># CUDA/CPU image</span>
+                        <pre><code><span class="comment"># Configure .env first (CHAT_OPENAI_API / CHAT_API_KEY / CHAT_MODEL).</span>
 <span class="command">docker</span> run -d -p 9876:9876 \
   -v ./data:/app/data \
-  ghcr.io/malvavisc0/aria-ai-cuda:latest
+  -v ./.env:/app/.env:ro \
+  ghcr.io/malvavisc0/aria-ai:latest
 
 <span class="comment"># On ARM64, use ghcr.io/malvavisc0/aria-ai-arm64:latest.</span>
-<span class="comment"># For a remote model, pass --env-file .env.</span>
 
-<span class="comment"># After initialization:</span>
+<span class="comment"># Check health:</span>
 <span class="command">curl</span> http://localhost:9876/health</code></pre>
                     </div>
                     <p class="copy-feedback" id="copy-feedback" role="status"></p>

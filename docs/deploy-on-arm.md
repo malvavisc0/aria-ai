@@ -1,9 +1,12 @@
-# Deploy Aria on a Raspberry Pi
+# Deploy Aria on ARM64 (Raspberry Pi, Jetson, and other ARM boards)
 
-This guide walks through deploying Aria on a Raspberry Pi (ARM64) using Docker. Web search is provided by webserp — a metasearch CLI that queries multiple search engines in parallel with browser impersonation, so no additional SearXNG service is required. An optional Byparr proxy can be added for bypassing search engine blocks.
+This guide walks through deploying Aria on a 64-bit ARM host using Docker — a Raspberry Pi, an NVIDIA Jetson, another ARM64 single-board computer, or an ARM64 server/VM. Aria runs on CPU and connects to an external OpenAI-compatible LLM endpoint, so it does not need a GPU. Web search is provided by webserp — a metasearch CLI that queries multiple search engines in parallel with browser impersonation — or Tavily when `TAVILY_API_KEY` is set, so no additional SearXNG service is required.
+
+> The examples below use `/home/ubuntu/...` paths and the `ubuntu` user; adjust them to your host's user/home directory.
 
 ## Table of Contents
 
+- [Supported ARM64 hosts](#supported-arm64-hosts)
 - [Hardware Requirements](#hardware-requirements)
 - [Architecture Overview](#architecture-overview)
 - [Prerequisites](#prerequisites)
@@ -21,16 +24,30 @@ This guide walks through deploying Aria on a Raspberry Pi (ARM64) using Docker. 
 
 ---
 
+## Supported ARM64 hosts
+
+The `aria-ai-arm64` Docker image is a Linux ARM64 (`linux/arm64`) Debian image. Common places to run it:
+
+| Host | Examples | Notes |
+|------|----------|-------|
+| **Raspberry Pi** | Pi 4 (2–8 GB), Pi 5 (4–8 GB) | 64-bit Raspberry Pi OS, Ubuntu, or DietPi; use a USB SSD when possible |
+| **NVIDIA Jetson** | Jetson Nano, Orin Nano, Orin NX, AGX Orin | ARM64 Ubuntu/JetPack; Aria's own stack runs on CPU and uses an external LLM endpoint. Jetson GPUs are only relevant if you opt into the isolated Docling worker |
+| **Other ARM64 SBCs** | Orange Pi 5, Radxa Rock 5, Khadas VIM/Edge | 64-bit Linux with 4 GB+ RAM recommended; SSD storage strongly recommended |
+| **ARM64 servers / VMs** | Ampere Altra, AWS Graviton, Hetzner ARM64 | CPU-only host for a shared or multi-user API; no local GPU needed |
+| **Apple Silicon (Docker Desktop)** | M1–M4 Macs | Handy for local testing with the `linux/arm64` image; production hosts are usually Linux |
+
+> **No GPU required.** Aria's ARM64 image connects to a self-hosted or remote OpenAI-compatible engine and runs in CPU-only mode. Local LLM inference on a Pi is not practical, and Jetson GPUs are not required for Aria itself.
+
+---
+
 ## Hardware Requirements
 
 | Component | Minimum | Recommended |
 |-----------|---------|-------------|
-| **Board** | Raspberry Pi 4 (2 GB) | Raspberry Pi 4 (4 GB+) or Pi 5 |
+| **Host** | 64-bit ARM64 Linux, 2 GB RAM (Pi 4 2 GB / small ARM board) | 4 GB+ RAM (Pi 4/5, Jetson Orin, ARM64 VM) |
 | **Storage** | 16 GB microSD | 32 GB+ microSD or USB SSD |
 | **Network** | Ethernet or Wi-Fi | Ethernet (for stability) |
-| **OS** | 64-bit Raspberry Pi OS / Ubuntu / DietPi | Raspberry Pi OS Lite (64-bit) |
-
-> **No GPU required.** The Pi ARM64 image connects to a remote LLM endpoint or runs in CPU-only mode. Local model inference on the Pi is not practical — you must point Aria at a self-hosted OpenAI-compatible engine or a remote API such as OpenRouter.
+| **OS** | 64-bit Raspberry Pi OS / Ubuntu / DietPi / JetPack | Raspberry Pi OS Lite (64-bit) or Ubuntu Server ARM64 |
 
 ---
 
@@ -38,12 +55,12 @@ This guide walks through deploying Aria on a Raspberry Pi (ARM64) using Docker. 
 
 ```
 ┌──────────────────────────────────────────┐
-│            Raspberry Pi (ARM64)          │
+│       ARM64 host (Pi / Jetson / VM)      │
 │                                          │
-│  ┌──────────┐    ┌───────────────┐        │
-│  │  Aria    │───▶│   Byparr      │        │
-│  │  :9876   │    │   :8191       │        │
-│  └────┬─────┘    └───────────────┘        │
+│  ┌──────────┐                            │
+│  │  Aria    │                            │
+│  │  :9876   │                            │
+│  └────┬─────┘                            │
 │       │                                  │
 └───────┼──────────────────────────────────┘
         │
@@ -55,8 +72,7 @@ This guide walks through deploying Aria on a Raspberry Pi (ARM64) using Docker. 
 ```
 
 - **Aria** — the AI assistant API on port 9876
-- **Byparr** — optional headless browser proxy to bypass CAPTCHA/rate-limit blocks
-- Web search is handled by **webserp** — a metasearch CLI that queries Google, DuckDuckGo, Brave, and others in parallel with browser impersonation.
+- Web search is handled by **webserp** — a metasearch CLI that queries Google, DuckDuckGo, Brave, and others in parallel with browser impersonation; set `TAVILY_API_KEY` to try Tavily first.
 
 ---
 
@@ -64,7 +80,7 @@ This guide walks through deploying Aria on a Raspberry Pi (ARM64) using Docker. 
 
 ### 1. Install Docker and Docker Compose
 
-On Raspberry Pi OS (64-bit) or Ubuntu:
+On a 64-bit ARM Linux host (Raspberry Pi OS, Ubuntu, JetPack, DietPi):
 
 ```bash
 # Install Docker
@@ -116,14 +132,6 @@ Create `docker-compose.yml` in the project directory (`/home/ubuntu/docker/proje
 
 ```yaml
 services:
-  byparr:
-    image: ghcr.io/thephaseless/byparr:main
-    container_name: byparr
-    hostname: byparr
-    environment:
-      TZ: ${TZ:-Europe/Berlin}
-    restart: unless-stopped
-
   aria:
     image: ghcr.io/malvavisc0/aria-ai-arm64:latest
     container_name: aria
@@ -133,9 +141,8 @@ services:
     volumes:
       - ${DATA_PATH}/aria:/app
     environment:
+      ARIA_HOME: /app
       TZ: ${TZ:-Europe/Berlin}
-    depends_on:
-      - byparr
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:9876/health"]
       interval: 30s
@@ -161,7 +168,7 @@ DATA_PATH=/home/ubuntu/docker/data
 PROJECTS_PATH=/home/ubuntu/docker/projects
 ```
 
-> **Tip:** Run `id` on the Pi to find your `UID` and `GID`.
+> **Tip:** Run `id` on the host to find your `UID` and `GID`.
 
 ---
 
@@ -182,34 +189,33 @@ ARIA_SERVER_HOST = 0.0.0.0
 ARIA_SERVER_PORT = 9876
 
 # ── Aria auth secret ────────────────────────────────────────────────────────
-# Generate with: python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-ARIA_AUTH_SECRET = <your-generated-secret>
+# Leave blank to auto-generate on first boot, or set a generated secret:
+# python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+ARIA_AUTH_SECRET =
 
 # ── Agent loop safety ───────────────────────────────────────────────────────
 MAX_ITERATIONS = 50
-TOKEN_LIMIT_RATIO = 0.90
+TOKEN_LIMIT_RATIO = 0.25
 
 # ── LLM endpoint (OpenAI-compatible engine) ────────────────────────────────
 CHAT_OPENAI_API = https://freellm.getalife.foundation/v1
 CHAT_MODEL = auto
 CHAT_CONTEXT_SIZE = 262144
-ARIA_MAX_TOKENS = 8192
+ARIA_MAX_TOKENS = 16384
 CHAT_API_KEY = <your-api-key>
 
-# ── Embeddings model (loaded in-process via HuggingFace) ────────────────────
-# Use a lightweight model for Raspberry Pi to avoid OOM.
+# ── Embeddings model (in-process ONNX/FastEmbed on CPU) ─────────────────────
+# Use a lightweight model for 2–4 GB ARM boards to avoid OOM.
 # all-MiniLM-L6-v2 (~90 MB) is fast and low-memory; for multilingual
 # support use intfloat/multilingual-e5-small (~470 MB) instead.
 EMBEDDINGS_MODEL = all-MiniLM-L6-v2
 EMBED_MODEL_PATH = sentence-transformers/all-MiniLM-L6-v2
-EMBEDDINGS_CONTEXT_SIZE = 512
+ARIA_EMBEDDINGS_BACKEND = onnx
+EMBEDDINGS_CONTEXT_SIZE = 8192
 
 # ── Database ────────────────────────────────────────────────────────────────
 ARIA_DB_FILENAME = aria.db
 CHROMADB_PERSISTENT_PATH = chromadb
-
-# ── Byparr (optional — remove if not using) ──────────────────────────────
-BYPARR_API_URL = http://byparr:8191
 ```
 
 ### LLM Backend Options
@@ -247,8 +253,7 @@ CHAT_API_KEY = sk-or-YOUR-KEY
 |----------|-------------|
 | `ARIA_HOME = /app` | Must match the container volume mount path |
 | `ARIA_SERVER_HOST = 0.0.0.0` | Must bind to all interfaces inside Docker |
-| `BYPARR_API_URL = http://byparr:8191` | Uses Docker hostname `byparr` |
-| `TOKEN_LIMIT_RATIO = 0.90` | Fraction of context window reserved for memory (0.90 = 90%) |
+| `TOKEN_LIMIT_RATIO = 0.25` | Fraction of context window reserved for memory (0.25 = 25%) |
 | `EMBEDDINGS_CONTEXT_SIZE` | Chat-history token flush budget per overflow cycle — not the model's input window |
 
 ---
@@ -266,9 +271,10 @@ nano /home/ubuntu/docker/data/aria/.env
 
 ### Pre-download the embedding model (recommended)
 
-On the first launch Aria auto-downloads the embedding model from HuggingFace.
-On a Raspberry Pi this can take several minutes and blocks the server from
-starting.  Pre-downloading avoids startup timeouts and potential OOM issues:
+On first launch the container entrypoint runs `aria init`, which downloads
+the embedding model. On a Pi or other small ARM board this can take several minutes and
+blocks the server from starting. Pre-downloading avoids startup timeouts and
+potential OOM issues:
 
 ```bash
 cd /home/ubuntu/docker/projects/aria
@@ -279,7 +285,7 @@ docker compose run --rm aria aria models download --model embeddings
 > **Tip:** The model is stored under `${DATA_PATH}/aria/models/` and persists
 > across container restarts. You only need to run this once.
 
-### Start all services
+### Start the service
 
 From the project directory:
 
@@ -288,14 +294,13 @@ cd /home/ubuntu/docker/projects/aria
 docker compose up -d
 ```
 
-This starts Aria and optionally Byparr. If Byparr is present in `docker-compose.yml`, the `aria` service depends on it.
+This starts Aria.
 
 ### What gets launched
 
 | Container | Image | Port | Purpose |
 |-----------|-------|------|---------|
 | `aria` | `ghcr.io/malvavisc0/aria-ai-arm64:latest` | `9876` | Aria API |
-| `byparr` | `ghcr.io/thephaseless/byparr:main` | `8191` (internal) | Browser proxy (optional) |
 
 ### Check status
 
@@ -333,7 +338,7 @@ docker exec aria ax doctor preflight
 The container runs the headless API. Check that it is serving:
 
 ```
-curl http://<pi-ip-address>:9876/health
+curl http://<arm-host-ip-address>:9876/health
 ```
 
 ### Authentication
@@ -363,7 +368,7 @@ docker exec -it aria aria users delete --identifier <email>
 
 ## Running Without Docker
 
-If you prefer to run Aria directly on the Pi (without Docker), install it from uv:
+If you prefer to run Aria directly on the ARM host (without Docker), install it from uv:
 
 ```bash
 # Install uv if you haven't already
@@ -371,6 +376,9 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Install Aria
 uv tool install aria-ai
+
+# Configure the endpoint and download models
+aria init
 ```
 
 No additional search service is needed — webserp is bundled as a dependency and runs as a subprocess.
@@ -381,9 +389,8 @@ No additional search service is needed — webserp is bundled as a dependency an
 
 ### Raspberry Pi 4 (2–4 GB RAM)
 
-- Use a lightweight LLM via the remote endpoint to minimize response latency
+- Use a lightweight LLM on a remote/self-hosted endpoint to minimize response latency
 - Keep `MAX_ITERATIONS` at the default (50) or lower to prevent runaway tool loops
-- Consider removing the `byparr` service from `docker-compose.yml` if search engines aren't blocking your requests (saves ~200 MB RAM)
 - **Use a small embedding model.** The default `BAAI/bge-small-en-v1.5` (~150 MB RAM) works on 4 GB boards; `all-MiniLM-L6-v2` (~100 MB RAM) is the lightest option. Do **not** use the 311M Granite embedding model (~1.2 GB disk / ~600 MB+ RAM) on boards with less than 4 GB.
 
 ### Embedding model alternatives
@@ -403,6 +410,17 @@ Aria's `.env`, then re-run the pre-download step.
 
 - The Pi 5's faster CPU and I/O will noticeably improve search response times
 - Use a USB SSD instead of a microSD card for better database and Docker performance
+
+### NVIDIA Jetson
+
+- Jetson boards (Nano, Orin Nano/NX, AGX Orin) run the same ARM64 image; use Ubuntu/JetPack's 64-bit userland.
+- Point `CHAT_OPENAI_API` at an engine on another GPU machine (or a local engine if you run one separately); Aria's own embeddings/reranker stay on CPU.
+- The optional Docling worker auto-detects CUDA and installs a generic PyTorch wheel. If that wheel is incompatible with your JetPack release, set `ARIA_PDF_BACKEND=markitdown` or install a JetPack-compatible PyTorch into `~/.aria/venvs/docling`.
+
+### Other ARM64 boards and servers
+
+- 4 GB+ RAM and SSD storage are recommended for comfortable long-running use.
+- ARM64 VMs/servers (Graviton, Ampere, etc.) are a good fit for a shared headless API; tune `TOKEN_LIMIT_RATIO` and embedding model size like any CPU-only host.
 
 ### Storage
 
@@ -459,13 +477,13 @@ uv tool upgrade aria-ai
 
 ### Web search returns no results
 
-1. Some engines block ARM64/datacenter IPs — try using Byparr (headless browser proxy) to bypass CAPTCHA blocks
-2. If using Byparr, ensure `BYPARR_API_URL=http://byparr:8191` is set in Aria's `.env`
+1. Search engines can block or rate-limit ARM64/datacenter IPs — set `TAVILY_API_KEY` in Aria's `.env` to query Tavily first, or continue with another source
+2. Check `docker compose logs aria` for provider cooldown/failure notes
 
 ### Aria can't reach the remote LLM
 
-1. Verify the endpoint from the Pi: `curl -H "Authorization: Bearer YOUR_KEY" http://YOUR-SERVER/v1/models`
-3. Check the Aria logs: `docker compose logs aria`
+1. Verify the endpoint from the host: `curl -H "Authorization: Bearer YOUR_KEY" http://YOUR-SERVER/v1/models`
+2. Check the Aria logs: `docker compose logs aria`
 
 ### Aria fails to bind on an address
 
@@ -504,17 +522,17 @@ Monitor container memory usage:
 docker stats --no-stream
 ```
 
-If the Pi runs out of memory, consider:
+If the host runs out of memory, consider:
 - Switching to a smaller embedding model (see [Embedding model alternatives](#embedding-model-alternatives))
-- Removing the Byparr service from `docker-compose.yml`
 - Limiting Aria's memory allocation (see Performance Tuning)
-- Using a Pi 5 with more RAM
+- Using a host with more RAM
 
 ### Embedding model download takes too long
 
-The first startup auto-downloads the embedding model from HuggingFace. On slow
-networks this can block for 10+ minutes, during which the `/health` endpoint is
-unavailable. Pre-download the model before starting the stack:
+On first startup `aria init` downloads the embedding model (FastEmbed ONNX
+cache). On slow networks this can block for 10+ minutes, during which the
+`/health` endpoint is unavailable. Pre-download the model before starting the
+stack:
 
 ```bash
 docker compose run --rm aria aria models download --model embeddings

@@ -41,6 +41,13 @@
 
 ### Option A — Run from source
 
+> **Breaking changes in v0.7.0:** local vLLM management is retired —
+> `aria llm`, `aria config optimize`, the vLLM launch settings, and the
+> `aria-ai-cuda` image are gone. Aria now connects to an external
+> OpenAI-compatible engine. Re-run `aria init` after upgrading (older
+> completion markers are rejected) and rename old `ARIA_VLLM_*` settings
+> to `CHAT_*` (`CHAT_API_KEY`, `CHAT_VISION_ENABLED`, sampling vars).
+>
 > **Breaking change in v0.5.0:** the browser UI and desktop GUI are gone,
 > and chat history is **not** migrated. Before the first run, delete the
 > old database (`rm -rf ~/.aria/db/aria.db ~/.aria/db/chromadb/` — or point
@@ -81,7 +88,9 @@ aria ask "research solid-state batteries" --json
 ### Option D — Docker
 
 ```bash
-docker run -p 9876:9876 -v ./data:/app/data ghcr.io/malvavisc0/aria-ai:latest
+# .env must set CHAT_OPENAI_API, CHAT_API_KEY, and CHAT_MODEL
+docker run -p 9876:9876 -v ./data:/app/data \
+  -v ./.env:/app/.env:ro ghcr.io/malvavisc0/aria-ai:latest
 curl http://localhost:9876/health
 ```
 
@@ -152,7 +161,7 @@ For the full inventory with parameter reference, see [`docs/tools-inventory.md`]
 - An OpenAI-compatible inference engine running locally or remotely (Aria does not launch one)
 - 16 GB+ system RAM recommended
 
-The `aria-ai-arm64` image supports Raspberry Pi and other ARM boards.
+The `aria-ai-arm64` image supports Raspberry Pi, NVIDIA Jetson, and other ARM64 hosts — see the [ARM64 deployment guide](docs/deploy-on-arm.md).
 
 ### Install
 
@@ -365,10 +374,13 @@ API streams the same typed `TurnEvent` values the TUI consumes.
 ### Quick start
 
 ```bash
+# Copy and configure environment (point CHAT_OPENAI_API at your engine)
+cp src/aria/.env.example .env
+
 # AMD64
 docker run -p 9876:9876 -v ./data:/app/data -v ./.env:/app/.env:ro ghcr.io/malvavisc0/aria-ai:latest
 
-# ARM64 (Raspberry Pi and similar boards)
+# ARM64 (Raspberry Pi, Jetson, and similar boards)
 docker run -p 9876:9876 -v ./data:/app/data -v ./.env:/app/.env:ro ghcr.io/malvavisc0/aria-ai-arm64:latest
 ```
 
@@ -381,7 +393,7 @@ cp src/aria/.env.example .env
 # AMD64
 docker compose up -d
 
-# ARM64 (Raspberry Pi and similar boards)
+# ARM64 (Raspberry Pi, Jetson, and similar boards)
 docker compose up -d aria-arm64
 ```
 
@@ -416,6 +428,7 @@ CHAT_OPENAI_API = http://localhost:9090/v1
 CHAT_API_KEY = sk-aria
 CHAT_MODEL = your-served-model-name
 CHAT_CONTEXT_SIZE = 65536  # fallback; the endpoint's /models window wins
+TOKEN_LIMIT_RATIO = 0.25   # share of the context window reserved for memory
 
 # Embeddings model (CPU ONNX int8 by default; torch is the rollback)
 EMBEDDINGS_MODEL = bge-small-en-v1.5

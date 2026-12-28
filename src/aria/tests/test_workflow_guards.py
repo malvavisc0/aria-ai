@@ -377,6 +377,95 @@ class TestCallToolGuards:
         )
 
 
+class TestScratchpadCompaction:
+    def test_compacts_oldest_tool_results_with_preview(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from aria.llm._state import compact_scratchpad
+
+        monkeypatch.setattr(
+            "aria.llm._state._persist_compacted_output",
+            lambda _text: "/tmp/compacted.txt",
+        )
+        messages = [
+            ChatMessage(
+                role=MessageRole.TOOL,
+                content="a" * 8000,
+                additional_kwargs={"tool_call_id": "c1"},
+            ),
+            ChatMessage(
+                role=MessageRole.TOOL,
+                content="b" * 8000,
+                additional_kwargs={"tool_call_id": "c2"},
+            ),
+        ]
+        # 8000 chars per tool msg = 2000 tokens; threshold at 60% of 1500
+        # tokens = 900 tokens => both results must be compacted.
+        out = compact_scratchpad(messages, context_size=1500)
+
+        assert out is not messages
+        assert str(out[0].content).startswith("[Tool output compacted")
+        assert "/tmp/compacted.txt" in str(out[0].content)
+        assert out[0].additional_kwargs["tool_call_id"] == "c1"
+        assert len(str(out[0].content)) < 1000
+        assert str(out[1].content).startswith("[Tool output compacted")
+
+    def test_leaves_small_scratchpad_untouched(self) -> None:
+        from aria.llm._state import compact_scratchpad
+
+        messages = [ChatMessage(role=MessageRole.TOOL, content="small")]
+        assert compact_scratchpad(messages, context_size=131072) is messages
+
+    def test_preview_only_when_persist_fails(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from aria.llm._state import compact_scratchpad
+
+        monkeypatch.setattr(
+            "aria.llm._state._persist_compacted_output", lambda _text: None
+        )
+        messages = [ChatMessage(role=MessageRole.TOOL, content="a" * 8000)]
+
+        out = compact_scratchpad(messages, context_size=1500)
+
+        assert str(out[0].content).startswith("[Tool output compacted")
+        assert "preview only" in str(out[0].content)
+
+
+class TestReadDedupe:
+    async def test_duplicate_read_file_returns_short_notice(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        workflow = _make_workflow()
+        runs = 0
+
+        async def fake_call_tool(self, ctx, ev):
+            nonlocal runs
+            runs += 1
+            return _result_for(ev, '{"status":"success","data":{"lines":["x"]}}')
+
+        monkeypatch.setattr(AgentWorkflow, "call_tool", fake_call_tool)
+        ctx = _FakeCtx(_FakeStore({"tool_call_counts": {}}))
+        ev = _tool_call(
+            name="read_file",
+            kwargs={"reason": "read", "file_name": "/tmp/a.py", "offset": 0},
+        )
+
+        first = await workflow.call_tool(ctx, ev)
+        second = await workflow.call_tool(ctx, ev)
+
+        assert runs == 2
+        assert "Duplicate read_file call" in str(second.tool_output.content)
+        assert "Duplicate" not in str(first.tool_output.content)
+
+        # A different tool invalidates the per-turn read cache.
+        await workflow.call_tool(
+            ctx, _tool_call(name="shell", kwargs={"reason": "ls", "commands": "ls"})
+        )
+        third = await workflow.call_tool(ctx, ev)
+        assert "Duplicate" not in str(third.tool_output.content)
+
+
 class TestPressureWarning:
     async def test_pressure_warning_counts_tool_scratchpad_tokens(
         self, monkeypatch: pytest.MonkeyPatch

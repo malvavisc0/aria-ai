@@ -135,6 +135,12 @@ def _resolve_endpoint(
                 "--endpoint-url / --api-key / --model"
             )
         return FeatureChoices()
+    if not _missing_endpoint_env():
+        console.print(
+            "[dim]Using existing endpoint configuration "
+            f"(model: {os.environ.get('CHAT_MODEL', '').strip()}).[/dim]"
+        )
+        return FeatureChoices()
     return _prompt_endpoint_interactive()
 
 

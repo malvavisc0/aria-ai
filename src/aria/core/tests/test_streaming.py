@@ -287,8 +287,8 @@ async def test_answer_continued_after_steering_is_separated():
     assert any(getattr(e, "text", "") == "\n\n" for e in events)
 
 
-async def test_answer_with_tool_step_has_no_separator():
-    """Ordinary tool-call steps after text do not insert a separator."""
+async def test_answer_after_tool_step_starts_new_paragraph():
+    """Pre-tool narration and the post-tool answer get a paragraph break."""
     from llama_index.core.agent.workflow import AgentInput, AgentOutput
     from llama_index.core.base.llms.types import ChatMessage, MessageRole
     from llama_index.core.llms.llm import ToolSelection
@@ -334,8 +334,8 @@ async def test_answer_with_tool_step_has_no_separator():
 
     accumulator = StreamAccumulator()
     events = [event async for event in stream_agent_response(Handler(), accumulator)]
-    assert accumulator.answer_text == "let me checkit is 42"
-    assert not any(getattr(e, "text", "") == "\n\n" for e in events)
+    assert accumulator.answer_text == "let me check\n\nit is 42"
+    assert any(getattr(e, "text", "") == "\n\n" for e in events)
 
 
 def _error_result_with_code(code: str, tool_id: str) -> ToolCallResult:

@@ -272,26 +272,25 @@ jobs:
 
             ```bash
             pip install aria-ai==${{ steps.tag.outputs.version }}
+            aria init
             ```
 
             ### Docker
+
+            Create `.env` from `src/aria/.env.example` and set
+            `CHAT_OPENAI_API`, `CHAT_API_KEY`, and `CHAT_MODEL` before starting.
+            The container entrypoint runs `aria init --non-interactive` on boot.
 
             ```bash
             # AMD64 (run your OpenAI-compatible engine separately)
             docker run -p 9876:9876 \
               -v ./data:/app/data \
-              --env-file .env \
+              -v ./.env:/app/.env:ro \
               ghcr.io/malvavisc0/aria-ai:latest
 
-            # ARM64 — Raspberry Pi 4 etc.
+            # ARM64 — Raspberry Pi, Jetson, etc.
             docker run -p 9876:9876 \
               -v ./data:/app/data \
-              --env-file .env \
+              -v ./.env:/app/.env:ro \
               ghcr.io/malvavisc0/aria-ai-arm64:latest
             ```
-
-            ### First Run
-
-            On first launch, Aria writes its configuration to
-            `$ARIA_HOME/.env` (default `~/.aria/.env`). Edit it to set your LLM
-            API URLs and ports.

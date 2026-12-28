@@ -172,7 +172,8 @@ never as a zero-byte success.
 
 ### Granite-Docling worker
 
-Granite-Docling runs **locally** (no external OCR API) and is **PDF-only**.
+Granite-Docling runs **locally** (no external OCR API) and handles PDFs plus
+image OCR via `ax(family="documents", command="extract")`.
 The default is `ibm-granite/granite-docling-258M`; set
 `ARIA_DOCLING_MODEL` to `ibm-granite/granite-docling-v2-500m` (recommended
 on this hardware) or `ibm-granite/granite-docling-v2-2b`. Because it pulls
