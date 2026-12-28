@@ -68,6 +68,14 @@ from aria.tui.theme import (
 from aria.tui.transcript import EvidenceScreen, NotebookTable, TurnAnswer
 
 
+@pytest.fixture(autouse=True)
+def _knowledge_hub_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Most TUI tests exercise flows with the knowledge hub enabled."""
+    from aria.config.api import KnowledgeHub
+
+    monkeypatch.setattr(KnowledgeHub, "enabled", True)
+
+
 def _fixtures() -> tuple[
     ConversationStore, UserRecord, ConversationRecord, ConversationEngine
 ]:
@@ -888,9 +896,10 @@ async def test_session_panel_shows_model_context_tools_and_attention(
         assert "◈ 64k/128k  █████░░░░░ 50%" in text.replace("\u200c", "")
         assert "▲ Browser" in text and "not running" in text
         assert "Web search" not in text
-        assert not list(app.query(".session-more"))
+        more = app.query_one(".session-more", Label)
+        assert "4 tools ready" in str(more.content)
         masthead = str(app.query_one("#model", Button).label)
-        assert "qwen-test" in masthead and "▲ 1 fix" in masthead
+        assert "qwen-test" in masthead and "▲" not in masthead
         sidebar = app.query_one("#sidebar").region
         threads = app.query_one("#threads").region
         assert app.query_one("#session").region.y < threads.y < sidebar.bottom
@@ -1103,6 +1112,83 @@ async def test_theme_picker_previews_restores_and_applies() -> None:
         await pilot.pause()
         assert not isinstance(app.screen, ThemePicker)
         assert app.theme == "aria-paper"
+
+
+async def test_question_mark_on_empty_prompt_opens_help() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("question_mark")
+        await pilot.pause()
+        assert isinstance(app.screen, HelpScreen)
+
+
+async def test_question_mark_in_draft_is_typed_literally() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        prompt = app.query_one("#prompt", PromptArea)
+        prompt.value = "ready"
+        prompt.cursor_position = len(prompt.text)
+        await pilot.press("question_mark")
+        await pilot.pause()
+        assert app.screen is not HelpScreen
+        assert prompt.text == "ready?"
+
+
+async def test_speed_row_is_reserved_before_the_first_turn() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(210, 48)) as pilot:
+        await pilot.pause()
+        speed = app.query_one("#session-speed", Label)
+        assert speed.display
+        assert "—" in str(speed.content)
+
+
+async def test_disabled_knowledge_hub_hides_f3_and_knowledge_commands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from aria.config.api import KnowledgeHub
+    from aria.tui.knowledge import KnowledgeScreen
+
+    monkeypatch.setattr(KnowledgeHub, "enabled", False)
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(220, 48)) as pilot:
+        await pilot.pause()
+        assert "F3" not in str(app._hints_content())
+        titles = [command.title for command in app.get_system_commands(app.screen)]
+        assert "Knowledge" not in titles
+        assert "Knowledge for next turn" not in titles
+        await pilot.press("f3")
+        await pilot.pause()
+        assert not isinstance(app.screen, KnowledgeScreen)
+        assert "Knowledge hub is disabled" in str(
+            app.query_one("#status", Static).content
+        )
+        await pilot.press("f1")
+        await pilot.pause()
+        help_keys = [
+            str(label.content) for label in app.screen.query(Label).filter(".help-key")
+        ]
+        assert "F3" not in help_keys
+
+
+async def test_command_palette_hides_absent_evidence_and_activity() -> None:
+    store, user, conversation, engine = _fixtures()
+    app = AriaTUI(engine, store, user, conversation)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        titles = [command.title for command in app.get_system_commands(app.screen)]
+        assert "Evidence" not in titles
+        assert "Activity" not in titles
+        assert "Enhance prompt" not in titles
 
 
 async def test_help_overlay_lists_keys_and_restores_focus() -> None:
@@ -1416,7 +1502,7 @@ async def test_numeric_table_columns_align_right() -> None:
         assert headers[2].styles.text_align == "right"
 
 
-async def test_model_label_follows_the_resize_breakpoint() -> None:
+async def test_model_label_keeps_the_model_name_at_every_width() -> None:
     store, user, conversation, engine = _fixtures()
     app = AriaTUI(engine, store, user, conversation, model="qwen-test")
 
@@ -1425,7 +1511,7 @@ async def test_model_label_follows_the_resize_breakpoint() -> None:
         assert "qwen-test" in str(label.label)
         await pilot.resize_terminal(60, 20)
         await pilot.pause()
-        assert "qwen-test" not in str(label.label)
+        assert "qwen-test" in str(label.label)
         assert "▾" in str(label.label)
         await pilot.resize_terminal(140, 40)
         await pilot.pause()
@@ -1890,6 +1976,7 @@ async def test_endpoint_row_and_status_report_unreachable_endpoint(
         assert row.display is True
         assert "✗" in str(row.content)
         assert "not reachable" in str(app.query_one("#status", Static).content)
+        assert app._ui_state == "error"
 
 
 async def test_inconclusive_probe_is_not_reported_as_an_outage(

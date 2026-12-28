@@ -51,6 +51,7 @@ class Row:
     state: str
     tone: str  # ok | off | fix | wait | live
     detail: str = ""
+    extra_class: str = ""
 
 
 def _not_installed(item: Capability) -> bool:
@@ -194,7 +195,7 @@ class SessionPanel(Vertical):
     """
 
     _jobs_signature: tuple[tuple[str, str, str, str, str], ...] | None = None
-    _tools_signature: tuple[tuple[str, str, str, str, str], ...] | None = None
+    _tools_signature: tuple[tuple[str, str, str, str, str, str], ...] | None = None
 
     def compose(self) -> ComposeResult:
         yield Label("SESSION", classes="section")
@@ -205,7 +206,11 @@ class SessionPanel(Vertical):
             id="session-endpoint",
             classes="session-row -off",
         )
-        yield Label("", id="session-speed", classes="session-row -off")
+        yield Label(
+            Content.assemble(("◷ ", "$text-muted"), ("—", "$text-muted")),
+            id="session-speed",
+            classes="session-row -off",
+        ).with_tooltip("Decode speed appears after the first completed turn")
         yield Label(
             Content.assemble(("◈ ", "$text-muted"), ("—", "$text-muted")),
             id="session-context",
@@ -244,7 +249,7 @@ class SessionPanel(Vertical):
         if not url:
             content = Content.assemble(
                 ("• ", "$text-muted"),
-                ("endpoint not configured", "$text-muted"),
+                ("no endpoint — run aria init", "$text-muted"),
             )
         elif reachable is False:
             content = Content.assemble(
@@ -293,7 +298,9 @@ class SessionPanel(Vertical):
         except NoMatches:
             return
         if tokens_per_second is None or tokens_per_second <= 0:
-            label.display = False
+            label.update(Content.assemble(("◷ ", "$text-muted"), ("—", "$text-muted")))
+            label.tooltip = "Decode speed appears after the first completed turn"
+            label.display = True
             return
         value = (
             f"{tokens_per_second:.0f}"
@@ -314,22 +321,34 @@ class SessionPanel(Vertical):
         label.display = True
 
     async def show_tools(self, rows: list[Row]) -> None:
-        """Show only tools that need the user to fix something."""
+        """Show failures plus a folded summary of healthy tools."""
         tools = self.query_one("#session-tools", Vertical)
         alerts = [row for row in rows if row.tone in _ATTENTION]
+        ready = [row for row in rows if row.tone == "ok"]
+        visible_rows = list(alerts)
+        if ready:
+            summary = Row(
+                "✓",
+                f"{len(ready)} tools ready",
+                "",
+                "off",
+                "All listed tools are ready · F2 Capabilities for the full inventory",
+                extra_class="session-more",
+            )
+            visible_rows.append(summary)
         # _refresh_capabilities runs at the end of every turn: skip the
-        # remove/remount churn when the alerts did not change (the same
-        # signature guard show_jobs uses).
+        # remove/remount churn when alerts and the ready count did not change.
         signature = tuple(
-            (row.glyph, row.name, row.state, row.tone, row.detail) for row in alerts
+            (row.glyph, row.name, row.state, row.tone, row.detail, row.extra_class)
+            for row in visible_rows
         )
         if signature == self._tools_signature:
             return
         self._tools_signature = signature
         async with tools.batch():
             await tools.remove_children()
-            if alerts:
-                await tools.mount_all(self._labels(alerts, align=True))
+            if visible_rows:
+                await tools.mount_all(self._labels(visible_rows, align=True))
 
     async def show_jobs(self, rows: list[Row]) -> None:
         """Show only the background jobs that the registry reports."""
@@ -346,14 +365,19 @@ class SessionPanel(Vertical):
 
     @staticmethod
     def _labels(rows: list[Row], *, align: bool) -> list[Label]:
-        return [
-            Label(
-                SessionPanel._content(row, align=align),
-                classes=f"session-row -{row.tone}",
-                markup=False,
-            ).with_tooltip(row.detail or row.name)
-            for row in rows
-        ]
+        labels: list[Label] = []
+        for row in rows:
+            classes = f"session-row -{row.tone}"
+            if row.extra_class:
+                classes += f" {row.extra_class}"
+            labels.append(
+                Label(
+                    SessionPanel._content(row, align=align),
+                    classes=classes,
+                    markup=False,
+                ).with_tooltip(row.detail or row.name)
+            )
+        return labels
 
     @staticmethod
     def _content(row: Row, *, align: bool) -> Content:

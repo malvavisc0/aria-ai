@@ -13,6 +13,7 @@ from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from typing import cast
 
 from loguru import logger
 from textual import events, on
@@ -37,6 +38,7 @@ from textual.widgets import (
 )
 
 from aria import __version__
+from aria.config.api import KnowledgeHub
 from aria.core.attachments import process_attachments
 from aria.core.capabilities import Capability, snapshot_capabilities
 from aria.core.engine import ConversationEngine
@@ -169,6 +171,13 @@ class PromptArea(TextArea):
         self.move_cursor((len(lines) - 1, len(lines[-1])))
 
     async def _on_key(self, event: events.Key) -> None:
+        # TextArea consumes printable keys before app bindings see them, so
+        # route ``?`` through the smart Help/type action here.
+        if event.character == "?":
+            event.stop()
+            event.prevent_default()
+            cast(AriaTUI, self.app).action_help_key()
+            return
         if event.key == "enter":
             event.stop()
             event.prevent_default()
@@ -299,10 +308,12 @@ class AriaTUI(App[None]):
         Binding("ctrl+r", "rename_thread", "Rename thread", show=False),
         Binding("r", "retry_turn", "Retry", show=False),
         Binding("f1", "help", "Help", key_display="?"),
+        Binding("question_mark", "help_key", show=False, priority=True),
         Binding("f2", "capabilities", "Capabilities", show=False),
         Binding("f3", "knowledge", "Knowledge", key_display="F3"),
         Binding("f4", "memory", "Memory", key_display="F4"),
         Binding("ctrl+q", "quit", "Quit", show=False),
+        Binding("ctrl+d", "quit", "Quit", show=False, priority=True),
         Binding("ctrl+w", "show_jobs", "Jobs", show=False),
         Binding("ctrl+c", "cancel_turn", "Cancel", key_display="^C", priority=True),
         Binding("delete", "delete_thread", "Delete thread", show=False),
@@ -350,7 +361,10 @@ class AriaTUI(App[None]):
         self._speed: float | None = None
         self._speed_tokens: int | None = None
         self._speed_seconds: float | None = None
-        self._ui_state = "idle"
+        self._ui_state = "checking"
+        self._chat_view: VerticalScroll | None = None
+        self._new_reply_button: Button | None = None
+        self._new_reply_visible = False
         self._hint_timer: Timer | None = None
         self._knowledge_next_turn = False
         self._enhance_next_turn = False
@@ -449,6 +463,8 @@ class AriaTUI(App[None]):
 
     async def on_mount(self) -> None:
         self._apply_layout(self.size.width)
+        self._chat_view = self._notebook.query_one("#chat", VerticalScroll)
+        self._new_reply_button = self._notebook.query_one("#new-reply", Button)
         self._set_state(self._model_state())
         self._notebook.query_one("#prompt", PromptArea).focus()
         self._job_refresh = self.set_interval(3, self._refresh_jobs, pause=True)
@@ -537,30 +553,41 @@ class AriaTUI(App[None]):
         yield SystemCommand(
             "Threads", "Browse and resume a recent thread", self._focus_threads
         )
-        yield SystemCommand(
-            "Evidence", "Inspect sources and artifacts", self.action_inspect_evidence
-        )
-        yield SystemCommand(
-            "Activity", "Expand or fold tool steps", self.action_toggle_activity
-        )
+        has_evidence, has_activity = self._thread_signals()
+        if has_evidence:
+            yield SystemCommand(
+                "Evidence",
+                "Inspect sources and artifacts",
+                self.action_inspect_evidence,
+            )
+        if has_activity:
+            yield SystemCommand(
+                "Activity", "Expand or fold tool steps", self.action_toggle_activity
+            )
         yield SystemCommand(
             "Theme", "Preview and choose a color theme", self.action_choose_theme
         )
-        yield SystemCommand(
-            "Knowledge",
-            "Manage indexed documents and reindex",
-            self.action_knowledge,
-        )
-        yield SystemCommand(
-            "Knowledge for next turn",
-            "Ground the next reply in indexed documents",
-            self.action_toggle_knowledge,
-        )
-        yield SystemCommand(
-            "Enhance prompt",
-            "Rewrite the current draft with the prompt enhancer",
-            self.action_enhance_prompt,
-        )
+        if KnowledgeHub.enabled:
+            yield SystemCommand(
+                "Knowledge",
+                "Manage indexed documents and reindex",
+                self.action_knowledge,
+            )
+            yield SystemCommand(
+                "Knowledge for next turn",
+                "Ground the next reply in indexed documents",
+                self.action_toggle_knowledge,
+            )
+        try:
+            prompt = self._notebook.query_one("#prompt", PromptArea)
+        except NoMatches:
+            prompt = None
+        if prompt is not None and prompt.text.strip():
+            yield SystemCommand(
+                "Enhance prompt",
+                "Rewrite the current draft with the prompt enhancer",
+                self.action_enhance_prompt,
+            )
         yield SystemCommand(
             "Memory",
             "Browse and delete what Aria remembers",
@@ -873,19 +900,33 @@ class AriaTUI(App[None]):
         status.set_class(error, "-error")
         busy = self._can_cancel() and not error
         pulse.set_running(busy)
-        state = "error" if error else "busy" if busy else "idle"
-        if state != self._ui_state:
-            self._set_state(state)
+        self._set_state(self._model_state())
 
     def _model_state(self) -> str:
-        """The model dot: a failed turn outranks busy, which outranks idle."""
+        """The model dot reflects the session's real health, not just the turn.
+
+        Precedence: failed turn -> busy turn -> endpoint outage/auth ->
+        tool attention -> endpoint unknown/checking -> healthy idle.
+        """
         try:
             status = self._notebook.query_one("#status", Static)
         except NoMatches:
             return "idle"
         if status.has_class("-error"):
             return "error"
-        return "busy" if self._can_cancel() else "idle"
+        if self._can_cancel():
+            return "busy"
+        endpoint = self._endpoint_status
+        if endpoint is not None:
+            if endpoint.reachable is False:
+                return "error"
+            if not endpoint.authorized:
+                return "warning"
+        if attention_count(self._capabilities):
+            return "warning"
+        if endpoint is None or endpoint.reachable is None:
+            return "checking"
+        return "idle"
 
     def _update_send_button(self) -> None:
         """Keep the primary action honest: send when idle, stop while running."""
@@ -929,9 +970,15 @@ class AriaTUI(App[None]):
         enhance.display = self._enhance_next_turn
         row.display = self._knowledge_next_turn or self._enhance_next_turn
 
-    def _model_tooltip(self) -> str:
-        """Name the active model even when narrow chrome hides the label."""
-        return f"{self._model or 'no model'} — capabilities"
+    def _model_tooltip(self, state: str = "idle") -> str:
+        """Name the active model and its state, even in narrow layouts."""
+        state_label = {
+            "busy": "responding",
+            "error": "needs attention",
+            "warning": "check session",
+            "checking": "checking endpoint",
+        }.get(state, "ready")
+        return f"{self._model or 'no model'} · {state_label} — capabilities"
 
     @on(TextArea.Changed, "#prompt")
     def _prompt_changed(self) -> None:
@@ -989,10 +1036,11 @@ class AriaTUI(App[None]):
             (
                 (6, "new_thread", 64),
                 (7, "choose_theme", 72),
-                (8, "knowledge", 72),
                 (9, "memory", 72),
             )
         )
+        if KnowledgeHub.enabled:
+            candidates.append((8, "knowledge", 72))
 
         selected: set[str] = set()
         used = 0
@@ -1135,54 +1183,56 @@ class AriaTUI(App[None]):
             return
         self._set_status(f"deleted '{title}'")
 
+    def _set_new_reply_visible(self, visible: bool) -> None:
+        if self._new_reply_button is None or visible == self._new_reply_visible:
+            return
+        self._new_reply_visible = visible
+        self._new_reply_button.display = visible
+
     def _show_new_reply_cue(self) -> None:
-        chat = self._notebook.query_one("#chat", VerticalScroll)
+        chat = self._chat_view
+        if chat is None:
+            return
         # Scrolling up during a turn releases the anchor without clearing it.
         released = getattr(chat, "_anchor_released", False)
         away = bool(released) and not chat.is_vertical_scroll_end
-        self._notebook.query_one("#new-reply", Button).display = away
+        self._set_new_reply_visible(away)
 
     @on(Button.Pressed, "#new-reply")
     def action_jump_to_latest(self) -> None:
-        chat = self._notebook.query_one("#chat", VerticalScroll)
-        chat.anchor()
-        chat.scroll_end(animate=False)
-        self._notebook.query_one("#new-reply", Button).display = False
+        chat = self._chat_view
+        if chat is not None:
+            chat.anchor()
+            chat.scroll_end(animate=False)
+        self._set_new_reply_visible(False)
         self._notebook.query_one("#prompt", PromptArea).focus()
 
     def _session(self) -> SessionPanel:
         return self._notebook.query_one("#session", SessionPanel)
 
-    def _model_label(self, state: str = "idle", attention: int = 0) -> Content:
-        """``● qwen3.8-flash  ▲ 1 fix  ▾`` — dot, model, and fixes due."""
-        dot = {"busy": ("◌ ", "$warning"), "error": ("● ", "$error")}.get(
-            state, ("● ", "$success")
-        )
-        if self._notebook.has_class("-narrow"):
-            parts: list[tuple[str, str] | str] = [dot]
-            if attention:
-                noun = "fix" if attention == 1 else "fixes"
-                parts.append((f"{attention} {noun}", "$warning"))
-            parts.append((" ▾", "$text-muted"))
-            return Content.assemble(*parts)
-        parts = [
+    def _model_label(self, state: str = "idle") -> Content:
+        """``● model  ▾`` — one health dot, the model name, and dropdown cue."""
+        dot = {
+            "busy": ("◌ ", "$warning"),
+            "error": ("● ", "$error"),
+            "warning": ("● ", "$warning"),
+            "checking": ("○ ", "$text-muted"),
+        }.get(state, ("● ", "$success"))
+        return Content.assemble(
             dot,
             self._model or "no model",
-        ]
-        if attention:
-            noun = "fix" if attention == 1 else "fixes"
-            parts.extend([("  ", "$text-muted"), (f"▲ {attention} {noun}", "$warning")])
-        parts.append(("  ▾", "$text-muted"))
-        return Content.assemble(*parts)
+            ("  ▾", "$text-muted"),
+        )
 
     def _set_state(self, state: str) -> None:
         try:
             button = self._notebook.query_one("#model", Button)
         except NoMatches:
             return
-        label = self._model_label(state, attention_count(self._capabilities))
+        label = self._model_label(state)
         self._ui_state = state
         button.label = label
+        button.tooltip = self._model_tooltip(state)
         # width:auto measures once; keep the box in step with the label.
         button.styles.width = label.cell_length
 
@@ -1222,6 +1272,7 @@ class AriaTUI(App[None]):
             if epoch != self._endpoint_epoch:
                 return
             self._endpoint_status = status
+            self._set_state(self._model_state())
             panels = self._notebook.query(SessionPanel)
             if not panels:
                 return
@@ -1268,6 +1319,7 @@ class AriaTUI(App[None]):
             reachable=True,
             detail="last turn completed",
         )
+        self._set_state(self._model_state())
         try:
             session = self._session()
         except NoMatches:
@@ -1497,6 +1549,11 @@ class AriaTUI(App[None]):
             self.action_help()
             return
         if command == "/knowledge":
+            if not KnowledgeHub.enabled:
+                self._set_status(
+                    "Knowledge hub is disabled — set ARIA_KNOWLEDGE_ENABLED=true"
+                )
+                return
             argument = text.partition(" ")[2].strip().lower()
             if argument in {"on", "use"}:
                 self._knowledge_next_turn = True
@@ -1581,7 +1638,7 @@ class AriaTUI(App[None]):
                     self.refresh_bindings()
                     self._update_send_button()
                     self._update_hints()
-                    self._notebook.query_one("#new-reply", Button).display = False
+                    self._set_new_reply_visible(False)
                     await self._refresh_jobs()
                     self.run_worker(
                         self._refresh_capabilities(), exclusive=True, group="session"
@@ -1592,8 +1649,8 @@ class AriaTUI(App[None]):
     async def _handle_event(self, event: TurnEvent, answer: TurnAnswer) -> None:
         activity_was_visible = answer.activity.display
         if isinstance(event, ThinkingDelta):
-            self._set_status("Thinking · Ctrl+C to cancel")
-            await answer.think()
+            if await answer.think():
+                self._set_status("Thinking · Ctrl+C to cancel")
         elif isinstance(event, AnswerDelta):
             if not answer.started_writing:
                 answer.started_writing = True
@@ -1804,7 +1861,23 @@ class AriaTUI(App[None]):
         if self.screen is self._notebook:
             self.push_screen(HelpScreen())
 
+    def action_help_key(self) -> None:
+        """Press ?: type it into a non-empty draft, otherwise open Help."""
+        try:
+            prompt = self._notebook.query_one("#prompt", PromptArea)
+        except NoMatches:
+            prompt = None
+        if prompt is not None and prompt.has_focus and prompt.text:
+            prompt.insert("?")
+            return
+        self.action_help()
+
     def action_knowledge(self) -> None:
+        if not KnowledgeHub.enabled:
+            self._set_status(
+                "Knowledge hub is disabled — set ARIA_KNOWLEDGE_ENABLED=true"
+            )
+            return
         if self.screen is self._notebook:
             self.push_screen(KnowledgeScreen())
 
@@ -1813,6 +1886,11 @@ class AriaTUI(App[None]):
             self.push_screen(MemoryScreen(self.user.identifier))
 
     def action_toggle_knowledge(self) -> None:
+        if not KnowledgeHub.enabled:
+            self._set_status(
+                "Knowledge hub is disabled — set ARIA_KNOWLEDGE_ENABLED=true"
+            )
+            return
         self._knowledge_next_turn = not self._knowledge_next_turn
         state = "on" if self._knowledge_next_turn else "off"
         self._set_status(f"Knowledge grounding {state} for next turn")

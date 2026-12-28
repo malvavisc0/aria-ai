@@ -309,6 +309,10 @@ class UserPrompt(Horizontal):
 class TurnAnswer(Vertical):
     """A streamed answer with its activity disclosure below it."""
 
+    _FLUSH_INTERVAL = 0.08
+    _LONG_FLUSH_INTERVAL = 0.14
+    _LONG_ANSWER_CHARS = 4_000
+
     def __init__(self, heading: Horizontal, *, live: bool = False) -> None:
         super().__init__(classes="message answer-message")
         self._heading = heading
@@ -353,7 +357,15 @@ class TurnAnswer(Vertical):
         if safe:
             self._stream_pending.append(safe)
         if self._flush_timer is None:
-            self._flush_timer = self.set_timer(0.08, self._flush_on_timer)
+            pending_chars = len(self.answer.source) + sum(
+                len(chunk) for chunk in self._stream_pending
+            )
+            interval = (
+                self._LONG_FLUSH_INTERVAL
+                if pending_chars > self._LONG_ANSWER_CHARS
+                else self._FLUSH_INTERVAL
+            )
+            self._flush_timer = self.set_timer(interval, self._flush_on_timer)
 
     async def _flush_on_timer(self) -> None:
         self._flush_timer = None
@@ -384,17 +396,19 @@ class TurnAnswer(Vertical):
             self._flush_timer.stop()
             self._flush_timer = None
 
-    async def think(self) -> None:
+    async def think(self) -> bool:
         """Reveal the activity area with a reasoning marker, at most once.
 
         Only the first ``ThinkingDelta`` of a turn opens it; later calls are
-        no-ops so streaming does not spam duplicate rows.
+        no-ops so streaming does not spam duplicate rows. Returns True when
+        this call actually opened the thinking state.
         """
         if self._thought:
-            return
+            return False
         self._thought = True
         await self._steps.mount(Static("·  Reasoning", classes="activity-step"))
         self._show_activity()
+        return True
 
     async def start_step(self, tool_id: str, label: str) -> None:
         row = Static(f"◌  {label}", classes="activity-step -running", markup=False)

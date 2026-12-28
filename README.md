@@ -327,7 +327,7 @@ enhancer, and `/enhance` toggles enhancement for the next send. Armed
 knowledge or enhancement modes stay visible as **◆ Knowledge** / **✦ Enhance**
 chips above the composer until the turn starts. `Ctrl+T` previews the Aria Ink, Paper, Sage, and Mono
 themes, including system light/dark detection; `^R` renames the current
-thread. Press `?` or `F1` for the full keyboard reference. While a turn runs, the primary button becomes **Stop**
+thread. Press `F1` for the full keyboard reference, or `?` when the draft is empty (`?` types normally inside a draft). While a turn runs, the primary button becomes **Stop**
 (`Ctrl+C` also cancels). A failed turn keeps its partial answer and offers
 **Retry** (or press `r`). Long threads open on the latest page; **Load earlier
 messages** at the top fetches the previous page. The session panel shows chat endpoint health
@@ -337,15 +337,17 @@ or `? endpoint host` when a probe is inconclusive), context as a charge gauge
 speed (`◷ 43 tok/s`). Turns fail fast when the connection is refused or the
 API key is rejected; a slow probe never blocks a turn by itself. It keeps
 failures visible while folding healthy tools
-behind **N more tools**. Evidence and Activity hints appear only
+behind a **✓ N tools ready** summary. Evidence and Activity hints appear only
 when they apply. On narrow terminals, the Threads drawer opens over the
-transcript, the wordmark hides, and the model block compacts to **N fixes**.
+transcript, the wordmark hides, and the model block keeps the model name beside
+a compact health dot.
 Press `F2` or choose **Capabilities** from `Ctrl+K` to see which tools and
 integrations are loaded, disabled, or not yet checked. The inspector does not
-start services or run health checks. Press `F3` or choose **Knowledge** to
-manage indexed documents: add a path, remove a file, reindex, or force a
-full reindex. Use `/knowledge on` or **Knowledge for next turn** from `Ctrl+K`
-to ground the next reply in indexed documents. Press `F4` or choose **Memory**
+start services or run health checks. With `ARIA_KNOWLEDGE_ENABLED=true`, press
+`F3` (or choose **Knowledge** from `Ctrl+K`) to manage indexed documents: add a
+path, remove a file, reindex, or force a full reindex. Use `/knowledge on` or
+**Knowledge for next turn** from `Ctrl+K` to ground the next reply in indexed
+documents. When the hub is disabled these shortcuts and commands stay hidden. Press `F4` or choose **Memory**
 to browse and delete the facts Aria has stored about you. `/research <question>`
 runs the deep-research pipeline and writes a cited report to the workspace.
 

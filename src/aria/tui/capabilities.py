@@ -49,7 +49,7 @@ class CapabilitiesScreen(ModalScreen[None]):
     def on_mount(self) -> None:
         self.set_class(self.size.width < 74, "-narrow")
         self.query_one(VerticalScroll).focus()
-        self.run_worker(self._load())
+        self.run_worker(self._load(), group="capabilities", exclusive=True)
 
     def on_resize(self, event: events.Resize) -> None:
         self.set_class(event.size.width < 74, "-narrow")

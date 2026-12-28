@@ -10,6 +10,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Label, OptionList, Static
 from textual.widgets.option_list import Option
 
+from aria.config.api import KnowledgeHub
 from aria.tui.theme import DEFAULT_THEME, THEME_CHOICES, THEMES, resolve_theme
 
 
@@ -116,8 +117,8 @@ class HelpScreen(ModalScreen[None]):
                 ("^T", "Choose a theme"),
                 ("^N", "Start a new thread"),
                 ("^C", "Cancel the current turn"),
-                ("^Q", "Quit Aria"),
-                ("? / F1", "This keyboard reference"),
+                ("^Q / ^D", "Quit Aria"),
+                ("? / F1", "Help (? when draft is empty)"),
             ),
         ),
         (
@@ -163,6 +164,8 @@ class HelpScreen(ModalScreen[None]):
                 for section, rows in self.SECTIONS:
                     yield Label(section, classes="help-section")
                     for key, description in rows:
+                        if key == "F3" and not KnowledgeHub.enabled:
+                            continue
                         with Horizontal(classes="help-row"):
                             yield Label(key, classes="help-key")
                             yield Static(
