@@ -342,7 +342,7 @@ async def _chat_loop(
     user_id: str,
     show_thinking: bool,
 ) -> None:
-    await startup(console_logs=False, progress=_startup_progress, start_background=True)
+    await startup(console_logs=False, progress=_startup_progress)
     engine: ConversationEngine | None = None
     try:
         store = get_state().store
@@ -559,7 +559,7 @@ async def _tui_loop(
     # dependency-direction carve-out in docs/coding-standards.md §5).
     from aria.tui import run_tui
 
-    await startup(console_logs=False, progress=_startup_progress, start_background=True)
+    await startup(console_logs=False, progress=_startup_progress)
     engine: ConversationEngine | None = None
     try:
         store = get_state().store

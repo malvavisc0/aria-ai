@@ -68,7 +68,7 @@ Four sources were used:
 
 - `~/.aria/logs/tools.log` — decorated tool calls from the last week (1,178 lines, 153 `ax` calls).
 - `~/.aria/logs/debug.log` — 589 tool-start entries across the same window.
-- `~/.aria/db/aria.db` (`tool_runs`, 15 rows) and `~/.aria/db/tools.db` (reasoning sessions, memory, knowledge index, research schedules).
+- `~/.aria/db/aria.db` (`tool_runs`, 15 rows) and `~/.aria/db/tools.db` (reasoning sessions, memory, knowledge index, and research schedules, which were later removed).
 - Static inspection: registry payload sizes, `AX_DESCRIPTION`, dispatcher command matrix, test pins, dependencies, and workspace artifacts.
 
 The limitation is important: this is one user over seven days, and logs rotate. Zero use is suggestive, not proof. The conclusions below lean hardest on cases where there is both zero recorded use and a maintenance or dependency cost. The IMDb case is stronger than that: an IMDb task did occur, and the model chose the generic fetch path anyway.
@@ -100,7 +100,7 @@ Guardrails in `src/aria/tools/tests/test_tool_schemas.py`: direct-tool descripti
 | `web` | search, academic, fetch, visit, click, close, weather, youtube | 118 |
 | `memory` | store, recall, search, list, update, delete | 3 |
 | `knowledge` | status, search, reindex | 0 |
-| `research` | run, schedule_add, schedule_list, schedule_remove, schedule_pause, schedule_resume | 0 |
+| `research` | run | 0 |
 | `finance` | stock, company, news | 0 |
 | `imdb` | search, movie, person, filmography, episodes, reviews, trivia | 0 |
 | `http` | request | 7 |
@@ -242,7 +242,7 @@ These do not require deleting code:
 - **Gate disabled families out of the description.** `knowledge` is advertised even when `ARIA_KNOWLEDGE_ENABLED` is off, and `mcp` is advertised even with no servers. Omit disabled families from `AX_DESCRIPTION` and the `AxSchema` family list at runtime. (Combined with §4.1's enum, build the enum from the enabled set.)
 - **Drop `check extras` from `ax`.** It can be done with `shell` (`ls .venv/bin`, `command -v`) and the CLI mirrors still exist — both `aria check extras` and `ax check extras` (`src/aria/cli/check.py:318`, mounted in `src/aria/ax_cli/app.py`). It had one recorded call. Full touch list if removed: the `check` family in `_DISPATCH` (`:230-232`), the `AX_DESCRIPTION` line (`:77`), `check` in the AxSchema family list, the `_extras` factory in `target_factories.py:190`, the `("check", "extras")` label in `streaming.py:96`, and the `base/tools.md` row plus its mention in the Resolution Order text.
 - **Weather and YouTube.** Both commands had zero calls. Weather is trivially replaceable with `http`/`web search`; YouTube is not, and the model's failed `web fetch` attempts on a YouTube URL on 7 December suggest the command is buried rather than useless. Either remove weather, or keep both and shorten the `web` description line (242 chars — the longest line in `AX_DESCRIPTION`; `research` is second at 240). Weather/YouTube removal touches `src/aria/tools/search/weather.py` / `youtube.py`, their `search/__init__.py` exports, the `_weather`/`_youtube` factories, the `web` entries in `_DISPATCH`, the words in the `web` description line, `streaming.py:69-70`, the rows in `ax_commands.md:35-36` and `base/tools.md`, and the CLI mirrors `aria web weather` / `aria web youtube` (`src/aria/cli/web.py:145-170`, mounted in `ax_cli`). YouTube removal also drops `youtube-transcript-api` from `pyproject.toml`.
-- **`research` schedule tail.** The five `schedule_*` commands have zero use and occupy most of the 240-char research line. Keep the capability, but the arg detail belongs in `help` lookup, not the per-turn description.
+- **`research` schedule tail.** The five `schedule_*` commands had zero use and occupied most of the 240-char research line. They were removed along with the research scheduler.
 
 ### 4.8 Documentation drift — fix now, independent of any removal
 

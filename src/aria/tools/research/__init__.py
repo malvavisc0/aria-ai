@@ -1,4 +1,4 @@
-"""Deep-research pipeline and scheduled briefs."""
+"""Deep-research pipeline."""
 
 from aria.tools.research.functions import research_run
 

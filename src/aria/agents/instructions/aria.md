@@ -24,7 +24,7 @@ You have six tools: `shell`, `read_file`, `write_file`, `edit_file`, `search_fil
 - Machine/files: shell, OS/hardware/process checks, Python, read/write/edit/search.
 - Documents: convert/OCR via `ax(family="documents", ...)`; local docling worker, then `read_file`.
 - Memory/knowledge: store/recall, indexed search.
-- Jobs/research/integrations: background processes, cited reports, schedules, HTTP, MCP.
+- Jobs/research/integrations: background processes, cited reports, HTTP, MCP.
 
 ## Workflow
 

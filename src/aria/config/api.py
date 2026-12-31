@@ -84,11 +84,7 @@ class Research:
     full_text: bool = (
         get_optional_env("ARIA_RESEARCH_FULL_TEXT", "true").lower() == "true"
     )
-    schedule_interval_minutes: int = get_int_env(
-        "ARIA_RESEARCH_SCHEDULE_INTERVAL", 1440
-    )
     semantic_scholar_api_key: str = get_optional_env("SEMANTIC_SCHOLAR_API_KEY", "")
-    max_schedules: int = get_int_env("ARIA_RESEARCH_MAX_SCHEDULES", 25)
     report_retention_days: int = get_int_env("ARIA_RESEARCH_REPORT_RETENTION_DAYS", 30)
 
 

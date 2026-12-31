@@ -68,13 +68,8 @@ Call `ax` with four top-level JSON fields: `reason` (string), `family` (string),
 | Command | Required | Optional |
 |---------|----------|----------|
 | `run` | `question` | `max_sources`, `depth` |
-| `schedule_add` | `name`, `question` | `interval_minutes` |
-| `schedule_list` | — | — |
-| `schedule_remove` | `schedule_id` | — |
-| `schedule_pause` | `schedule_id` | — |
-| `schedule_resume` | `schedule_id` | — |
 
-> **Deep research:** `research run` plans sub-questions, searches web + arXiv/PubMed/Semantic Scholar + the knowledge hub, extracts claim/quote evidence, verifies quotes against fetched text, and writes a cited Markdown report plus an evidence JSON bundle to `workspace/reports/`. Read the report with `read_file` before answering. Schedules run while the Aria API server (or interactive TUI/REPL) is running; each run writes a new report and records its path in `schedule_list`.
+> **Deep research:** `research run` plans sub-questions, searches web + arXiv/PubMed/Semantic Scholar + the knowledge hub, extracts claim/quote evidence, verifies quotes against fetched text, and writes a cited Markdown report plus an evidence JSON bundle to `workspace/reports/`. Read the report with `read_file` before answering.
 
 ## http
 

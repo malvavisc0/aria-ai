@@ -30,7 +30,7 @@
 | 🔬 | **Deep Research** | `ax(family="research", command="run")` plans sub-questions, searches web + papers + your documents, fetches open-access full text, verifies quotes, audits citations, and writes a cited report |
 | 💻 | **Code Execution** | Safe Python sandbox and shell commands |
 | 📊 | **Knowledge & Memory** | Hybrid RRF retrieval + in-process reranker, verified citations, automatic memory capture with a TUI browser |
-| ⏳ | **Background Jobs & Briefs** | Long crawls, downloads, and scheduled research briefs keep going after Aria replies (`ax processes`, `ax(family="research", command="schedule_add")`) |
+| ⏳ | **Background Jobs & Briefs** | Long crawls and downloads keep going after Aria replies (`ax processes`); research runs write cited reports |
 | 📄 | **Document Conversion** | Convert office/HTML/PDF uploads to markdown on demand via `ax(family="documents", command="convert")` (MarkItDown + optional local Granite-Docling for scanned PDFs) |
 | 🔌 | **MCP Integration** | Connect stdio, SSE, and streamable-HTTP MCP servers from the CLI, TUI, and API |
 | 🔧 | **CLI Tool Commands** | Domain-specific CLI commands for web, memory, processes, knowledge, and more |
@@ -138,7 +138,7 @@ Aria registers a small set of named tools and route everything else through a si
 | `browser` | visit, click, screenshot, close |
 | `memory` | store, recall, search, list, update, delete |
 | `knowledge` | status, search, reindex |
-| `research` | run, schedule_add, schedule_list, schedule_remove, schedule_pause, schedule_resume |
+| `research` | run |
 | `http` | request |
 | `python` | run |
 | `processes` | start, stop, status, logs, list, restart, signal |
@@ -302,7 +302,7 @@ ax processes list             # List background processes
 ax doctor preflight            # Verify installation
 ```
 
-Deep research (`run`, `schedule_add`, `schedule_list`) and academic search are
+Deep research (`run`) and academic search are
 agent tool families, not `ax` CLI subcommands: the agent calls
 `ax(family="research", command="run")` or `ax(family="web", command="academic")`,
 and the chat accepts `/research <question>`.

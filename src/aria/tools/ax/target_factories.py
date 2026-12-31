@@ -44,31 +44,6 @@ _TARGETS: dict[str, dict[str, tuple[str, str, bool]]] = {
     },
     "research": {
         "run": ("aria.tools.research.functions", "research_run", False),
-        "schedule_add": (
-            "aria.tools.research.functions",
-            "research_schedule_add",
-            False,
-        ),
-        "schedule_list": (
-            "aria.tools.research.functions",
-            "research_schedule_list",
-            False,
-        ),
-        "schedule_remove": (
-            "aria.tools.research.functions",
-            "research_schedule_remove",
-            False,
-        ),
-        "schedule_pause": (
-            "aria.tools.research.functions",
-            "research_schedule_pause",
-            False,
-        ),
-        "schedule_resume": (
-            "aria.tools.research.functions",
-            "research_schedule_resume",
-            False,
-        ),
     },
     "http": {
         "request": ("aria.tools.http.functions", "http_request", False),

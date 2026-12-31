@@ -478,11 +478,6 @@ VRAM); it is enabled by default and can be disabled with
 | Command | Description |
 |---------|-------------|
 | `run` | Plan sub-questions, search web + academic + knowledge, fetch open-access full text when available, extract claim/quote evidence, verify quotes, audit cited sentences, measure sub-question coverage, and write a cited report + evidence JSON to `workspace/reports/` |
-| `schedule_add` | Create a recurring brief (name, question, interval_minutes) |
-| `schedule_list` | List schedules and their last report path |
-| `schedule_remove` / `schedule_pause` / `schedule_resume` | Manage schedules |
-
-Scheduled briefs run while the API server or an interactive TUI/REPL is running.
 
 ---
 
@@ -711,7 +706,7 @@ Unified dispatcher that routes `family`/`command` pairs to native Python functio
 | `browser` | `visit`, `click`, `screenshot`, `close` | Render pages, click elements, capture screenshots, close the page |
 | `memory` | `store`, `recall`, `search`, `list`, `update`, `delete` | Persistent key-value memory across sessions (SQLite-backed) |
 | `knowledge` | `status`, `search`, `reindex` | Knowledge hub retrieval/indexing (requires `ARIA_KNOWLEDGE_ENABLED`) |
-| `research` | `run`, `schedule_add`, `schedule_list`, `schedule_remove`, `schedule_pause`, `schedule_resume` | Deep research reports and recurring briefs |
+| `research` | `run` | Deep research reports |
 | `http` | `request` | REST API calls (GET/POST/PUT/DELETE/PATCH). Responses persisted to disk |
 | `python` | `run` | Execute Python code or file in a sandboxed subprocess |
 | `processes` | `start`, `stop`, `status`, `logs`, `list`, `restart`, `signal` | Manage background processes (dev servers, build watchers, pipelines) |

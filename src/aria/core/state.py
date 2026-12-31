@@ -53,7 +53,6 @@ class AppState(BaseModel):
     context_window: int | None = None
     digest_task: asyncio.Task[dict[str, Any]] | None = None
     knowledge_watch_task: asyncio.Task[None] | None = None
-    schedule_task: asyncio.Task[None] | None = None
     startup_complete: bool = False
 
     def served_context_window(self) -> int | None:

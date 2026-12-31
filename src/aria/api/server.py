@@ -79,7 +79,7 @@ class ApiError(HTTPException):
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    await startup(console_logs=False, start_background=True)
+    await startup(console_logs=False)
     try:
         yield
     finally:

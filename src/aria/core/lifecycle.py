@@ -262,7 +262,6 @@ async def _reset_app_state() -> None:
     _state.prompt_enhancer = None
     _state.digest_task = None
     _state.knowledge_watch_task = None
-    _state.schedule_task = None
     _state.startup_complete = False
     if _state.store is not None:
         await asyncio.to_thread(_state.store.dispose)
@@ -299,7 +298,6 @@ async def startup(
     *,
     console_logs: bool = False,
     progress: ProgressFn | None = None,
-    start_background: bool = False,
 ) -> None:
     """Initialize the runtime once. Safe to call from any frontend.
 
@@ -404,18 +402,13 @@ async def startup(
                 )
                 if progress is not None:
                     progress("Knowledge hub disabled")
-
-            if start_background:
-                from aria.tools.research.scheduler import schedule_loop
-
-                _state.schedule_task = asyncio.create_task(schedule_loop())
         except StartupError:
             # An abort inside a step already cleaned everything up.
             raise
         except Exception as exc:
-            # Phases outside a _startup_step (embed load, knowledge hub,
-            # scheduler) must tear the runtime down exactly like step
-            # failures, and the embed loader must not keep running.
+            # Phases outside a _startup_step (embed load, knowledge hub)
+            # must tear the runtime down exactly like step failures, and
+            # the embed loader must not keep running.
             if embed_task is not None:
                 await _cancel_embed_task(embed_task)
             await _abort_startup(exc, "startup")
@@ -432,7 +425,6 @@ async def shutdown() -> None:
     if _state.store is None and not _state.startup_complete:
         return
     logger.info("Shutting down Aria runtime...")
-    await _cancel_task(_state.schedule_task, "Research scheduler")
     await _cancel_task(_state.knowledge_watch_task, "Knowledge watcher")
     await _cancel_digest_task()
     await _stop_browser()

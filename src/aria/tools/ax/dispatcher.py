@@ -43,7 +43,7 @@ _FAMILY_LINES: dict[str, str] = {
         "start {name, command, args?, working_dir?, timeout?} | status {name} | "
         "logs {name} | stop {name} | list | restart {name} | signal {name, signal_name}"
     ),
-    "research": "run {question, max_sources?, depth?} | schedule_* (args via help)",
+    "research": "run {question, max_sources?, depth?}",
     "python": "run {code}",
     "http": "request {method, url, headers?, body?}",
     "knowledge": "status | search {query, top_k?} | reindex",
